@@ -1,0 +1,43 @@
+import re
+
+import numpy as np
+
+from codetrade_ml import dataset, dataset_tf, llm_data
+from tests.test_dataset import synthetic_candles
+
+
+def _prompt():
+    bars = dataset_tf.resample(synthetic_candles(n=3000), "D")
+    ind = dataset.indicators(bars, "US100")
+    arr = {c: bars[c].to_numpy(np.float64) for c in ("open", "high", "low", "close")}
+    return llm_data.build_prompt("US100", "BOS_BREAKOUT", 1, arr, 100, ind, None), arr
+
+
+def test_prompt_is_anonymized():
+    prompt, arr = _prompt()
+    assert not re.search(r"\b(19|20)\d\d\b", prompt), "prompt contains a year"
+    assert not re.search(r"\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)", prompt)
+    price = f"{arr['close'][100]:.0f}"
+    assert price not in prompt, "prompt contains an absolute price"
+
+
+def test_parse_rejects_invalid_output():
+    assert llm_data.parse('{"decision": "BUY", "confidence": 0.5, "reason": "x"}') is None
+    assert llm_data.parse('{"decision": "TAKE", "confidence": 1.7, "reason": "x"}') is None
+    assert llm_data.parse("not json") is None
+    assert llm_data.parse('ok {"decision": "SKIP", "confidence": 0.2, "reason": "x"}')
+
+
+def test_reward():
+    take = '{"decision": "TAKE", "confidence": 0.7, "reason": "trend"}'
+    skip = '{"decision": "SKIP", "confidence": 0.7, "reason": "chop"}'
+    assert llm_data.reward(take, 1.9) == 1.9
+    assert llm_data.reward(take, -1.04) == -1.04
+    assert llm_data.reward(take, 9.0) == 3.0           # clipped
+    assert llm_data.reward(skip, 1.9) == 0.0
+    assert llm_data.reward("garbage", 1.9) == -0.5     # invalid is never an action
+
+
+def test_target_never_mentions_outcome():
+    t = llm_data.target({"evidence": "with the EMA trend; ADX 30"}, outcome_r=1.9)
+    assert '"TAKE"' in t and "1.9" not in t

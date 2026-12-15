@@ -97,3 +97,35 @@ Reported cutoffs: Gemini 3.5 Flash **January 2025**, 3.5 Flash-Lite **March 2026
 Google Cloud project with Vertex AI enabled, and the exact list of Gemini
 versions that support supervised tuning in our region, with their knowledge
 cutoffs.
+
+## Dataset (built 2026-12-15, `ml/scripts/build_llm_dataset.py`)
+
+Daily-bar candidates, exit `x20`. Prompts average about 400 tokens and contain no
+dates, years or absolute prices (checked by a test and by a scan of the file).
+
+| Split | Use | NATURALGAS | US100 |
+|---|---|---|---|
+| train (2018–2024) | supervised and RL tuning | 1,378 | 1,238 |
+| val (2025) | choose prompt, model and settings | 228 | 191 |
+| test (2026) | scored once at the end | 227 | 133 |
+
+Tuning size: about 1.1M tokens per epoch (3.3M for 3 epochs).
+
+Baselines on val (2025): taking every candidate lost (-0.30R per trade, mostly
+US100). The ML arm looks good on val (+0.28R) but its threshold was chosen on val,
+so only its test result is a fair comparison.
+
+## Runbook (once the Google Cloud project exists)
+
+```
+pip install -e .[llm]
+gcloud auth application-default login
+# arm 2: base model, no tuning
+python scripts/eval_llm.py --arm gemini --split val --model gemini-3.5-flash \
+    --project <project> --location us-central1 --tag base
+# arm 3: upload data/llm/sft_train.jsonl and sft_val.jsonl to GCS, start a
+#        supervised tuning job in the console, then score the tuned endpoint:
+python scripts/eval_llm.py --arm gemini --split val --model <endpoint> --tag sft1 ...
+# arm 3b: reinforcement tuning with llm_data.reward over the train prompts
+# final: every arm once on --split test
+```

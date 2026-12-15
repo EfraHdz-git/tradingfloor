@@ -14,6 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 export = ["pyodbc>=5.1"]          # only for the one-off TradeLab export
+llm = ["google-genai>=1.0"]       # Gemini on Vertex AI
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [build-system]
