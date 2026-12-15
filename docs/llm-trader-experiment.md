@@ -56,6 +56,42 @@ better per trade while keeping ≥ 70% of the winning trades), with ≥ 100 trad
 If it does, it goes to shadow trading like any model. If not, the LLM keeps its
 other roles: reviewing trades, reading reports, explaining decisions.
 
+## How Gemini learns on Vertex AI (researched 2026-12-15, verify in the console)
+
+Vertex AI (renamed Gemini Enterprise Agent Platform in April 2026) tunes Gemini
+from **examples**, not from reading books. Three methods:
+
+| Method | Input | Role for us |
+|---|---|---|
+| Supervised fine-tuning | prompt → ideal answer pairs | Teach the format and the analysis style: candles in, structured decision out |
+| Preference tuning | prompt + preferred and dispreferred answer | Prefer decisions that made money over ones that lost |
+| **Reinforcement learning tuning** (Gemini 3.5 Flash, 3.1 Flash-Lite) | prompts + **our own reward function** | **The real "learn by trading" step.** The reward is the simulated R outcome of its decision |
+
+Knowledge (strategies, how markets work, what EIA numbers mean) is better given
+through **retrieval** (a searchable library the agent reads when deciding) than
+baked in by tuning. Base Gemini already knows the general trading literature.
+
+## Curriculum
+
+1. **Library (retrieval, no tuning):** TradeLab's 28 playbooks; EIA's natural gas
+   guides and weekly reports (US government, public domain); CFTC COT explanations
+   (public domain); open-access research on trend following, momentum and
+   seasonality; and **our own research docs, including what failed**.
+   Copyrighted books and paid courses are not copied into the library or into
+   training data.
+2. **Skill (supervised tuning):** examples from 2018–2024 candidates. Each
+   analysis is written from pre-trade information only, never from the outcome,
+   so the model doesn't learn hindsight.
+3. **Judgment (reinforcement tuning):** reward = R of the decision under the same
+   simulator, spread and funding as the ML; small penalty for invalid output; a
+   coverage rule so "skip everything" earns nothing.
+
+## Knowledge cutoff (decides the test window)
+
+Reported cutoffs: Gemini 3.5 Flash **January 2025**, 3.5 Flash-Lite **March 2026**
+(check the model card before starting). With 3.5 Flash, February 2025 to December
+2026 is clean test data (about 23 months), so tuning uses 2018–2024 only.
+
 ## Needs
 
 Google Cloud project with Vertex AI enabled, and the exact list of Gemini
