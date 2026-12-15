@@ -1,0 +1,27 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.pem
+*-key.json
+service-account*.json
+
+# Data and model artifacts (live in GCS / BigQuery / Vertex AI, not git)
+data/
+*.parquet
+*.pkl
+*.joblib
+models/
+
+# Build and tooling
+bin/
+dist/
+__pycache__/
+.venv/
+*.egg-info/
+.pytest_cache/
+.terraform/
+*.tfstate
+*.tfstate.*
+node_modules/
+.ruff_cache/

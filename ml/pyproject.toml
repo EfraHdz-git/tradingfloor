@@ -1,0 +1,31 @@
+[project]
+name = "codetrade-ml"
+version = "0.1.0"
+description = "CodeTrade model training, evaluation and inference"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=2.2",
+    "numpy>=2.0",
+    "pyarrow>=17",
+    "scikit-learn>=1.5",
+    "xgboost>=2.1",
+    "xlrd>=2.0",            # reads the EIA storage history (.xls)
+]
+
+[project.optional-dependencies]
+export = ["pyodbc>=5.1"]          # only for the one-off TradeLab export
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

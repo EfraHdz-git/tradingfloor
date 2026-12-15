@@ -1,0 +1,72 @@
+# Push to main -> version (release-please) -> build -> Artifact Registry -> Cloud Run.
+# Authenticates with Workload Identity Federation: no service-account keys in GitHub.
+# Inactive until the repository variables below are set (Settings > Variables):
+#   GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_DEPLOY_SA
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+concurrency: deploy-main
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      tag: ${{ steps.rp.outputs.tag_name }}
+    steps:
+      - id: rp
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  deploy:
+    needs: release
+    if: ${{ vars.GCP_PROJECT_ID != '' }}
+    runs-on: ubuntu-latest
+    env:
+      REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/codetrade
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: v
+        run: |
+          if [ -n "${{ needs.release.outputs.tag }}" ]; then echo "version=${{ needs.release.outputs.tag }}" >> "$GITHUB_OUTPUT";
+          else echo "version=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push
+        run: |
+          gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
+          for svc in api worker; do
+            docker build --build-arg CMD=$svc --build-arg VERSION=${{ steps.v.outputs.version }} \
+              -t "$REGISTRY/$svc:${{ steps.v.outputs.version }}" .
+            docker push "$REGISTRY/$svc:${{ steps.v.outputs.version }}"
+          done
+
+      # Cloud Run keeps the previous revision; a failed health probe never takes traffic.
+      - name: Deploy api
+        run: |
+          gcloud run deploy codetrade-api --region "${{ vars.GCP_REGION }}" \
+            --image "$REGISTRY/api:${{ steps.v.outputs.version }}" --quiet
+
+      - name: Deploy worker
+        run: |
+          gcloud run deploy codetrade-worker --region "${{ vars.GCP_REGION }}" \
+            --image "$REGISTRY/worker:${{ steps.v.outputs.version }}" --quiet

@@ -1,0 +1,176 @@
+# Training protocol (fixed before any results were seen, 2026-12-15)
+
+Searching many models and settings will eventually find one that looks good by
+luck. This protocol limits that: the search space, the test and the bar are
+fixed here, every configuration's result is reported, and the final holdout is
+used once.
+
+## Data
+
+- Hourly closed candles, 2018-01 to 2026-12, from the TradeLab database copy.
+- Instruments: **US100** and **NATURALGAS** (US500 kept as a third experiment).
+- Candidates are the events TradeLab's rules detect (EMA bounces, BOS, range
+  breakout, sweep-reclaim, momentum expansion, session impulse, RSI reversal, EMA
+  crossover). Features come from the same causal code (`tl_features.py`).
+- Entry is the **next bar's open** after the signal bar closes. Spread is charged
+  on every trade.
+
+## Outcomes (labels)
+
+Each event is simulated under three exits, fixed in advance (R = stop distance):
+
+| Exit | Stop | Target | Max hold |
+|---|---|---|---|
+| `b10` | 1.0 ATR | 1.0 ATR | 12 bars |
+| `b15` | 1.0 ATR | 1.5 ATR | 24 bars |
+| `b20` | 1.0 ATR | 2.0 ATR | 48 bars |
+
+Label = the trade made money under that exit (R > 0). When stop and target fall
+in the same bar, the stop counts first.
+
+## Models (fixed settings, no tuning)
+
+Logistic regression, random forest, histogram gradient boosting, XGBoost.
+Search space: 2 instruments × 3 exits × 4 models = 24 configurations, plus a
+no-ML baseline per exit.
+
+## Test: walk-forward 2021–2025
+
+For each test year Y: train on years before Y-1, pick the threshold on year Y-1
+(the threshold that maximises expectancy with at least 30 trades), then trade
+year Y untouched. One position at a time. The five test years are combined.
+
+## "Solid" (all must hold, on the combined 2021–2025 out-of-sample trades)
+
+1. At least 150 trades
+2. Profit factor ≥ 1.3
+3. Expectancy ≥ +0.10R per trade
+4. Positive in at least 4 of the 5 years
+5. Better expectancy than the no-ML baseline on the same exit
+
+## Then
+
+- Finalists are scored **once** on 2026 (Jan to Dec). 2026 was used to judge
+  TradeLab's old models, but no new model or setting is chosen with it.
+- A model passing everything goes to paper trading (shadow) before real money.
+- Later runs on Vertex AI (AutoML Tabular, sequence models) are judged by this
+  same protocol and the same bar.
+
+## Results, run 1 (2026-12-15): nothing passed
+
+All 24 configurations failed the bar. Full tables: `ml/data/walkforward/results_*.csv`.
+
+- **US100:** best was XGBoost with the `b20` exit: 1,431 trades, PF 1.07, +0.044R per
+  trade, positive in all 5 years. Consistent, but far below the bar (PF 1.3, +0.10R).
+  Every other configuration was near zero or negative.
+- **NATURALGAS:** negative everywhere (PF 0.60 to 0.87).
+
+Why: **before costs, the hourly events have almost no edge** (all events, gross:
+-0.02R to +0.02R per trade). The ML filters improve on taking every event, but
+they can't create an edge that isn't there. Costs then decide the result:
+
+| | Spread cost per trade (median) |
+|---|---|
+| US100, 1 ATR(H1) stop | 0.04R |
+| NATURALGAS, 1 ATR(H1) stop | **0.26R** (assumed spread 0.006; to verify) |
+
+Conclusion: changing the algorithm (deep learning, AutoML) is not the lever.
+The lever is the **trade structure**: a timeframe and stop size where an edge
+exists before costs and the spread is a small fraction of the risk.
+
+## Round 2 protocol (fixed before results, 2026-12-15)
+
+Same walk-forward test, models and "solid" bar as round 1, with these changes:
+
+- **Timeframes:** 4-hour (H4) and daily (D) bars, built from the hourly history
+  (UTC buckets; an H4 bucket needs ≥ 3 hourly bars, a daily bucket ≥ 12).
+  Events and features are computed on those bars with the same causal code.
+- **Entry:** the first hourly open after the signal bar closes.
+- **Exits** (in ATR of the signal timeframe), simulated bar by bar on the hourly
+  candles inside each H4 or daily bar:
+
+  | Exit | Stop | Target | Max hold H4 | Max hold D |
+  |---|---|---|---|---|
+  | `x15` | 1 ATR | 1.5 ATR | 18 bars (3 days) | 10 bars |
+  | `x20` | 1 ATR | 2 ATR | 30 bars (5 days) | 15 bars |
+  | `x30` | 1 ATR | 3 ATR | 48 bars (8 days) | 30 bars |
+
+- **Costs:** spread as before, plus **overnight funding of 0.02% of notional per
+  day held** (assumed; charged in both directions).
+- **Instruments and direction:** US100 both directions and long-only; NATURALGAS
+  both directions; US500 both directions and long-only (third candidate).
+- **Minimum trades:** 150 for H4, **100 for daily** (daily bars give far fewer
+  signals; each one risks a larger move). Threshold selection needs 30 (H4) or
+  15 (D) validation trades.
+- Search space: (US100 2 + NG 1 + US500 2) × 2 timeframes × 3 exits × 4 models =
+  120 configurations. Because so many are tried, a pass also has to hold on the
+  2026 holdout before it counts.
+
+## Results, round 2 (2026-12-15): one pass, failed the holdout
+
+120 configurations. Full table: `ml/data/walkforward/round2_results.csv`.
+
+- **One pass on 2021–2025:** US500, H4, long-only, `x30`, random forest: 164 trades,
+  PF 1.39, +0.273R, 5 of 5 years positive, max drawdown 10.7R.
+- **2026 holdout (scored once):** 74 trades, PF 0.86, **-0.115R**, worse than the no-ML
+  baseline (-0.048R). With 120 configurations tried, a lucky pass was expected; the
+  holdout caught it. **Rejected.**
+
+What round 2 did show (patterns, not proof):
+
+- Longer timeframes are better: the no-ML baselines on daily bars are near or
+  above zero after costs, while H1 and H4 are clearly negative.
+- Natural gas on daily bars is positive with no ML at all (PF 1.07 to 1.10).
+- Long-only on indices is better than both directions. That may just be the
+  indices' upward drift, which buy-and-hold captures more cheaply, so any
+  long-only strategy must be compared with buy-and-hold.
+- Daily strategies produce only 20–30 trades a year per instrument. The ML
+  filters cut that further, below the 100-trade minimum.
+
+Conclusion after two rounds: ML filters on top of TradeLab's technical events give
+small, unstable gains. More searching over the same features would only find
+more luck. A real improvement needs **information the price features don't
+have**.
+
+## Round 3 protocol (fixed before results, 2026-12-15)
+
+Question: do natural gas fundamentals add an edge that price features don't have?
+
+- **Instrument and timeframe:** NATURALGAS, daily bars, both directions. Same
+  exits (`x15`, `x20`, `x30` daily), costs, models, walk-forward 2021–2025 and bar
+  as round 2 (100 trades minimum on daily).
+- **New features** (`fundamentals.py`, each joined only once it was public):
+  storage vs 5-year average, weekly change vs 5-year average (1 and 4 weeks),
+  year-on-year storage, heating/cooling degree days (7 days) and their anomaly vs
+  normal (7 and 30 days), seasonal sine/cosine.
+- **Variants:**
+  - `A` events + technical features only (control; repeats round 2)
+  - `B` events + technical + fundamentals
+  - `C` **a decision every day**: long and short are both candidates on every
+    daily bar, with a compact feature set (returns, RSI, ADX, EMA distance,
+    Bollinger position) plus fundamentals. Fundamentals don't need a chart
+    pattern to matter, and this gives enough trades.
+- Search space: 3 variants × 3 exits × 4 models = 36 configurations. Any pass
+  must also hold on the 2026 holdout.
+- Data caveats: storage values are EIA's revised figures, not the first print;
+  weather is realized, not the forecasts traders saw at the time.
+
+## Results, round 3 (2026-12-15): nothing passed
+
+36 configurations. Full table: `ml/data/walkforward/round3_results.csv`.
+
+- **Fundamentals didn't help consistently.** Adding them improved some
+  configurations and hurt others (best: XGBoost `x15`, PF 1.37, +0.19R, but only
+  3 of 5 years positive). The same models without fundamentals did about as well
+  (best: logistic regression `x15`, PF 1.27, 4 of 5 years).
+- **A decision every day (variant C) was worse** than the event-based variants.
+- The no-ML baselines on daily natural gas stay slightly positive (+0.03R to +0.13R)
+  but not stable year to year.
+
+## Summary after three rounds (192 configurations, 2026-12-15)
+
+No ML model built on TradeLab's events, at any timeframe, with or without natural
+gas fundamentals, has shown a stable edge after costs. The best results come and
+go between years, which is what noise looks like. Each new round adds more tries,
+which makes a lucky pass more likely, not less. Further rounds need a genuinely
+new information source or a different kind of strategy, not new settings.

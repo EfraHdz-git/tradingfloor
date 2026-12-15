@@ -1,0 +1,17 @@
+# Decision log
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-15 | Go for services, Python only for ML | Hourly decisions don't need Rust's speed; Go is simpler and has first-class GCP SDKs. XGBoost and Vertex AI training live in Python. |
+| 2026-12-15 | Gemini on Vertex AI as the LLM | The whole stack is on Google Cloud; Gemini supports supervised tuning on Vertex AI. |
+| 2026-12-15 | Postgres (Cloud SQL), not SQLite | Multiple users and multiple Cloud Run instances need a shared database. |
+| 2026-12-15 | LLM starts in shadow mode | It must beat the ML on unseen data before it can act. |
+| 2026-12-15 | LLM proposes ML changes; a validation gate and a human approve them | Keeps the live model's behaviour auditable. |
+| 2026-12-15 | Keyless CI (Workload Identity Federation) | No long-lived GCP keys in GitHub. |
+| 2026-12-15 | Start with US100 and US500; gold out; natural gas MFE only if it passes the 2026 replay | See model-selection.md. |
+| 2026-12-15 | LLM year-one targets | See llm-charter.md. |
+| 2026-12-15 | Choose the champion on the 2026 replay, verified against live trades | Live trades alone are too few; stored backtests overlap training data. |
+| 2026-12-15 | Don't adopt USOII or QUINI as-is; retrain US100 with a profit-based label on closed candles | 2026 replay: US500 negative everywhere, US100 marginal and unstable across thresholds. See model-selection.md. |
+| 2026-12-15 | CodeTrade decides only on closed candles | TradeLab scored a ~2-minute-old forming candle at hh:02. |
+| 2026-12-15 | No champion yet: round 1 (H1) and round 2 (H4/D) produced no model that survives the protocol and the 2026 holdout | See training-protocol.md. Stop searching the same features. |
+| 2026-12-15 | Round 3 (natural gas fundamentals) produced no pass | See training-protocol.md. Stop running new ML rounds on these features. |
