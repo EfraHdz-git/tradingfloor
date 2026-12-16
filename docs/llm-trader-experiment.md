@@ -180,3 +180,29 @@ Lesson: don't teach decisions by imitating outcome labels with template text.
 Learn from outcomes with **reinforcement tuning** from the base model (it keeps
 its own reasoning and is only rewarded for decisions that paid), or by tuning on
 the base model's own answers where its decision proved right.
+
+## Decision-level comparison on val (2025), all TAKE decisions
+
+Sequenced trades (one position at a time) leave only ~46 trades per arm, too few
+to tell arms apart. Scoring every TAKE decision on the same 419 candidates gives
+more power (paired bootstrap, 4,000 resamples):
+
+| Arm | TAKEs | Mean R | 90% range |
+|---|---|---|---|
+| Take everything | 419 | -0.152 | -0.256 to -0.044 |
+| ML | 216 | +0.000 | -0.151 to +0.155 |
+| **Base Gemini** | 153 | **+0.137** | -0.043 to +0.326 |
+| SFT v1 | 168 | -0.136 | -0.299 to +0.042 |
+
+Probability the difference is zero or worse: base vs take-everything 0.00, base vs
+SFT v1 0.00, base vs ML 0.09. **Base Gemini is the best selector on 2025 so far.**
+Decision-level mean R is the primary comparison metric from here on.
+
+## Reinforcement tuning: cost check before running (docs read 2026-12-16)
+
+Defaults: 16 sampled answers per prompt, 32 prompts per step, thinking `HIGH`,
+up to 500 steps. A default run on 2,616 prompts samples about 56,000 answers
+(roughly 85M tokens). The docs say "training-phase" tokens are billed but don't
+say whether sampled answers and thinking are; if they are, a default run could
+cost several hundred dollars. Any RL run is therefore capped (samples per prompt,
+steps, prompts) and preceded by a small pilot whose real cost is read from billing.
