@@ -153,3 +153,11 @@ Reading:
   differently.
 - It kept 49% of the winning setups, below the charter's 70% coverage guard.
   That guard was defined against the ML's winners; to be revisited with arm 3.
+
+## Arm 3 run log
+
+- 2026-12-16: supervised tuning job started on `gemini-3.5-flash`, 3 epochs, data
+  `gs://codetrend-personal-tradelab-codetrade-llm/sft/v1/` (2,616 train, 419 val).
+  Job: `projects/1056679835250/locations/us-central1/tuningJobs/979908067166519296`.
+  A duplicate job in location `us` was started by mistake and cancelled while
+  still pending.
