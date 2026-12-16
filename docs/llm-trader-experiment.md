@@ -206,3 +206,17 @@ up to 500 steps. A default run on 2,616 prompts samples about 56,000 answers
 say whether sampled answers and thinking are; if they are, a default run could
 cost several hundred dollars. Any RL run is therefore capped (samples per prompt,
 steps, prompts) and preceded by a small pilot whose real cost is read from billing.
+
+## RL pilot (2026-12-16)
+
+- Reward: `llm_data.RL_REWARD_SNIPPET` (TAKE earns R/2 clipped to [-1, 1], SKIP 0,
+  invalid -1). Validated on Vertex (`validateReinforcementTuningReward`):
+  a TAKE with outcome 1.9R scored 0.95, as expected.
+- Data: 320 training prompts (2018–2024, 160 per instrument, seed 7),
+  `gs://codetrend-personal-tradelab-codetrade-llm/rl/pilot1/`.
+- Caps: 20 steps × 16 prompts × 4 samples = 1,280 sampled answers; thinking
+  `HIGH`; max output 2,048 tokens including thinking. (`thinkingBudget` is
+  rejected for gemini-3.5-flash; only `thinkingLevel` works.)
+- Job: `projects/1056679835250/locations/us-central1/tuningJobs/5401844766918836224`.
+- Purpose: measure the real cost per sampled answer from billing, and check the
+  reward moves in the right direction, before deciding on a full run.

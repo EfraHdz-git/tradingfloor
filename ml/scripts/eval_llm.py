@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
@@ -57,7 +58,7 @@ def ml_decisions(cands: pd.DataFrame, split: str) -> pd.Series:
 
 
 def gemini_decisions(cands: pd.DataFrame, model: str, project: str, location: str,
-                     tag: str) -> pd.Series:
+                     tag: str, workers: int = 8) -> pd.Series:
     from google import genai
     from google.genai import types
 
@@ -78,23 +79,33 @@ def gemini_decisions(cands: pd.DataFrame, model: str, project: str, location: st
             cache.to_parquet(cache_path, index=False)
             new = []
 
+    def ask(r: dict) -> dict:
+        for attempt in range(8):
+            try:
+                resp = client.models.generate_content(model=model, contents=r["prompt"],
+                                                      config=config)
+                return {**{k: r[k] for k in KEY}, "response": resp.text or ""}
+            except Exception as e:  # rate limits and transient errors: back off, retry
+                if attempt == 7:
+                    raise
+                print(f"retry {attempt + 1}: {str(e)[:160]}", flush=True)
+                time.sleep(min(2 ** attempt * 3, 30))
+        raise RuntimeError("unreachable")
+
+    # Workers only call the API; the main thread owns `new` and the cache file.
     try:
-        for n, r in enumerate(todo, 1):
-            for attempt in range(8):
-                try:
-                    resp = client.models.generate_content(model=model, contents=r["prompt"],
-                                                          config=config)
-                    text = resp.text or ""
-                    break
-                except Exception as e:  # rate limits and transient errors: back off, retry
-                    if attempt == 7:
-                        raise
-                    print(f"retry {attempt + 1}: {str(e)[:160]}")
-                    time.sleep(min(2 ** attempt * 3, 30))
-            new.append({**{k: r[k] for k in KEY}, "response": text})
-            if n % 10 == 0 or n == len(todo):
-                flush()
-                print(f"{n}/{len(todo)} answered", flush=True)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(ask, r) for r in todo]
+            try:
+                for n, fut in enumerate(as_completed(futures), 1):
+                    new.append(fut.result())
+                    if n % 20 == 0 or n == len(todo):
+                        flush()
+                        print(f"{n}/{len(todo)} answered", flush=True)
+            except BaseException:
+                for f in futures:  # stop queued calls instead of paying for discarded answers
+                    f.cancel()
+                raise
     finally:
         flush()  # keep every paid answer, even when the run stops early
     merged = cands[KEY].merge(cache, on=KEY, how="left")
@@ -126,7 +137,8 @@ def score(cands: pd.DataFrame, decision: pd.Series) -> pd.DataFrame:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--arm", choices=["all", "ml", "gemini"], required=True)
-    ap.add_argument("--split", choices=["val", "test"], required=True)
+    ap.add_argument("--split", choices=["train", "val", "test"], required=True)
+    ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--model", default="gemini-3.5-flash")
     ap.add_argument("--project")
     ap.add_argument("--location", default="global")  # Gemini 3.x serves from global
@@ -143,7 +155,7 @@ def main():
         if not args.project:
             ap.error("--project is required for --arm gemini")
         decision = gemini_decisions(cands, args.model, args.project, args.location,
-                                    args.tag or args.model.split("/")[-1])
+                                    args.tag or args.model.split("/")[-1], args.workers)
     print(f"\n{args.arm} on {args.split} ({len(cands)} candidates, exit {EXIT}):")
     print(score(cands, decision).to_string(index=False))
 

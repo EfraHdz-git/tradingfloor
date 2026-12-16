@@ -106,3 +106,38 @@ def evidence(direction: int, ind: dict, i: int, fund: dict | None) -> str:
         surplus = fund["stor_vs_5y_pct"] > 0
         parts.append("storage surplus (bearish)" if surplus else "storage deficit (bullish)")
     return "; ".join(parts)
+
+
+# Reward for Vertex AI reinforcement tuning (code-execution scorer). It runs on
+# Google's side with the standard library only, so it is kept as source text.
+# Scale [-1, 1]: a taken trade earns R/2 (a full loss is about -0.55, a target hit
+# about +0.95), a skip earns 0, invalid output -1 so it is never worth it.
+RL_REWARD_SNIPPET = '''
+import json
+
+
+def evaluate(example, response):
+    parts = response.get("parts", []) or []
+    text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+    try:
+        out = json.loads(text[text.index("{"): text.rindex("}") + 1])
+    except ValueError:
+        return -1.0
+    decision = out.get("decision")
+    conf = out.get("confidence")
+    if decision not in ("TAKE", "SKIP") or not isinstance(conf, (int, float)) or not 0 <= conf <= 1:
+        return -1.0
+    if decision == "SKIP":
+        return 0.0
+    r = float(example.get("references", {}).get("outcome_r", "0"))
+    return max(-1.0, min(1.0, r / 2.0))
+'''
+
+
+def rl_line(prompt: str, outcome_r: float) -> str:
+    """One reinforcement-tuning JSONL line; the outcome travels in `references`."""
+    return json.dumps({
+        "systemInstruction": {"role": "system", "parts": [{"text": SYSTEM}]},
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "references": {"outcome_r": f"{outcome_r:.4f}"},
+    })

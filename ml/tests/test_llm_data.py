@@ -41,3 +41,29 @@ def test_reward():
 def test_target_never_mentions_outcome():
     t = llm_data.target({"evidence": "with the EMA trend; ADX 30"}, outcome_r=1.9)
     assert '"TAKE"' in t and "1.9" not in t
+
+
+def _rl_evaluate():
+    ns = {}
+    exec(llm_data.RL_REWARD_SNIPPET, ns)  # noqa: S102 - our own constant, run as Vertex runs it
+    return ns["evaluate"]
+
+
+def test_rl_reward_snippet():
+    evaluate = _rl_evaluate()
+    ex = {"references": {"outcome_r": "1.9"}}
+    take = {"parts": [{"text": "thinking...", "thought": True},
+                      {"text": '{"decision": "TAKE", "confidence": 0.7, "reason": "x"}'}]}
+    skip = {"parts": [{"text": '{"decision": "SKIP", "confidence": 0.7, "reason": "x"}'}]}
+    assert evaluate(ex, take) == 0.95
+    assert evaluate({"references": {"outcome_r": "-1.1"}}, take) == -0.55
+    assert evaluate(ex, skip) == 0.0
+    assert evaluate(ex, {"parts": [{"text": "no json"}]}) == -1.0
+    assert evaluate({"references": {"outcome_r": "9"}}, take) == 1.0
+
+
+def test_rl_line_carries_outcome_not_in_prompt():
+    import json
+    line = json.loads(llm_data.rl_line("prompt text", -1.0412))
+    assert line["references"] == {"outcome_r": "-1.0412"}
+    assert "-1.04" not in line["contents"][0]["parts"][0]["text"]
