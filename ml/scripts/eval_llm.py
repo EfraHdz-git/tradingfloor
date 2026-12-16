@@ -80,17 +80,17 @@ def gemini_decisions(cands: pd.DataFrame, model: str, project: str, location: st
 
     try:
         for n, r in enumerate(todo, 1):
-            for attempt in range(5):
+            for attempt in range(8):
                 try:
                     resp = client.models.generate_content(model=model, contents=r["prompt"],
                                                           config=config)
                     text = resp.text or ""
                     break
                 except Exception as e:  # rate limits and transient errors: back off, retry
-                    if attempt == 4:
+                    if attempt == 7:
                         raise
                     print(f"retry {attempt + 1}: {str(e)[:160]}")
-                    time.sleep(2 ** attempt * 5)
+                    time.sleep(min(2 ** attempt * 3, 30))
             new.append({**{k: r[k] for k in KEY}, "response": text})
             if n % 10 == 0 or n == len(todo):
                 flush()

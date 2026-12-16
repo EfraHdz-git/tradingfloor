@@ -129,3 +129,27 @@ python scripts/eval_llm.py --arm gemini --split val --model <endpoint> --tag sft
 # arm 3b: reinforcement tuning with llm_data.reward over the train prompts
 # final: every arm once on --split test
 ```
+
+## Results: arm 2, base Gemini 3.5 Flash on val (2025), 2026-12-16
+
+No tuning; system prompt only; temperature 0; anonymized prompts. 419 candidates,
+0% invalid answers. One position at a time per instrument, exit `x20`.
+
+| Arm | Trades | Win | PF | Exp. per trade | Total | Max DD | t-stat | P(mean ≤ 0) |
+|---|---|---|---|---|---|---|---|---|
+| Take everything | 69 | 27.5% | 0.61 | -0.297R | -20.5R | 32.6R | -1.96 | 0.98 |
+| ML (threshold chosen on 2025) | 46 | 47.8% | 1.53 | +0.279R | +12.8R | 6.5R | +1.34 | 0.08 |
+| **Base Gemini** | 46 | 47.8% | 1.45 | **+0.237R** | +10.9R | 5.3R | +1.16 | 0.12 |
+
+By instrument, base Gemini: NATURALGAS +0.38R (PF 1.78), US100 +0.10R (PF 1.18).
+
+Reading:
+- Untuned Gemini nearly matched an ML filter whose threshold was optimized on
+  this same year. Gemini saw 2025 for the first time.
+- It avoided almost all of the 2025 US100 losses (-21.9R when taking everything).
+- **Not yet statistically convincing:** 46 trades, about a 12% chance the true
+  edge is zero or negative.
+- Gemini and ML agree on only 56% of decisions, so they read the setups
+  differently.
+- It kept 49% of the winning setups, below the charter's 70% coverage guard.
+  That guard was defined against the ML's winners; to be revisited with arm 3.
