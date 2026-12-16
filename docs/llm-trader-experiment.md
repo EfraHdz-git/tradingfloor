@@ -161,3 +161,22 @@ Reading:
   Job: `projects/1056679835250/locations/us-central1/tuningJobs/979908067166519296`.
   A duplicate job in location `us` was started by mistake and cancelled while
   still pending.
+- 2026-12-16: job succeeded after 32 minutes; endpoint
+  `projects/1056679835250/locations/us/endpoints/3391104966293716992`.
+
+## Results: arm 3 (supervised tuning v1) on val (2025): worse than base
+
+| Arm | Trades | PF | Exp. per trade | Total | NATURALGAS | US100 |
+|---|---|---|---|---|---|---|
+| Base Gemini | 46 | 1.45 | +0.237R | +10.9R | +0.384R | +0.101R |
+| SFT v1 | 48 | 1.17 | +0.102R | +4.9R | +0.216R | +0.006R |
+
+Why (a design flaw in the v1 examples): the tuned model copied the template.
+Confidence is always 0.6 and the "reason" is the generated evidence list, so its
+own analysis was replaced by imitation. The labels (did this single trade make
+money) are mostly noise, so imitation learns little that's real.
+
+Lesson: don't teach decisions by imitating outcome labels with template text.
+Learn from outcomes with **reinforcement tuning** from the base model (it keeps
+its own reasoning and is only rewarded for decisions that paid), or by tuning on
+the base model's own answers where its decision proved right.
