@@ -3,7 +3,7 @@
     python scripts/eval_llm.py --arm all --split val
     python scripts/eval_llm.py --arm ml --split val
     python scripts/eval_llm.py --arm gemini --model gemini-3.5-flash --split val \
-        --project <gcp-project> --location us-central1
+        --project <gcp-project>
     python scripts/eval_llm.py --arm gemini --model <tuned endpoint resource name> ...
 
 Run --split test only once per arm, after every choice is final.
@@ -70,24 +70,33 @@ def gemini_decisions(cands: pd.DataFrame, model: str, project: str, location: st
                                          response_mime_type="application/json")
     new = []
     todo = [r for r in cands.to_dict("records") if tuple(r[k] for k in KEY) not in done]
-    for n, r in enumerate(todo, 1):
-        for attempt in range(5):
-            try:
-                resp = client.models.generate_content(model=model, contents=r["prompt"],
-                                                      config=config)
-                text = resp.text or ""
-                break
-            except Exception as e:  # rate limits and transient errors: back off and retry
-                if attempt == 4:
-                    raise
-                print(f"retry {attempt + 1}: {e}")
-                time.sleep(2 ** attempt * 5)
-        new.append({**{k: r[k] for k in KEY}, "response": text})
-        if n % 50 == 0 or n == len(todo):
+
+    def flush():
+        nonlocal cache, new
+        if new:
             cache = pd.concat([cache, pd.DataFrame(new)], ignore_index=True)
             cache.to_parquet(cache_path, index=False)
             new = []
-            print(f"{n}/{len(todo)} answered", flush=True)
+
+    try:
+        for n, r in enumerate(todo, 1):
+            for attempt in range(5):
+                try:
+                    resp = client.models.generate_content(model=model, contents=r["prompt"],
+                                                          config=config)
+                    text = resp.text or ""
+                    break
+                except Exception as e:  # rate limits and transient errors: back off, retry
+                    if attempt == 4:
+                        raise
+                    print(f"retry {attempt + 1}: {str(e)[:160]}")
+                    time.sleep(2 ** attempt * 5)
+            new.append({**{k: r[k] for k in KEY}, "response": text})
+            if n % 10 == 0 or n == len(todo):
+                flush()
+                print(f"{n}/{len(todo)} answered", flush=True)
+    finally:
+        flush()  # keep every paid answer, even when the run stops early
     merged = cands[KEY].merge(cache, on=KEY, how="left")
     parsed = merged.response.fillna("").map(llm_data.parse)
     invalid = parsed.isna().mean()
@@ -120,7 +129,7 @@ def main():
     ap.add_argument("--split", choices=["val", "test"], required=True)
     ap.add_argument("--model", default="gemini-3.5-flash")
     ap.add_argument("--project")
-    ap.add_argument("--location", default="us-central1")
+    ap.add_argument("--location", default="global")  # Gemini 3.x serves from global
     ap.add_argument("--tag", help="cache name for this model, e.g. base or sft1")
     args = ap.parse_args()
 

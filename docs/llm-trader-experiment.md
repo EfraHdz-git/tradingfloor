@@ -122,7 +122,7 @@ pip install -e .[llm]
 gcloud auth application-default login
 # arm 2: base model, no tuning
 python scripts/eval_llm.py --arm gemini --split val --model gemini-3.5-flash \
-    --project <project> --location us-central1 --tag base
+    --project <project> --tag base
 # arm 3: upload data/llm/sft_train.jsonl and sft_val.jsonl to GCS, start a
 #        supervised tuning job in the console, then score the tuned endpoint:
 python scripts/eval_llm.py --arm gemini --split val --model <endpoint> --tag sft1 ...
