@@ -30,8 +30,8 @@ from codetrade_ml import llm_data
 ML = Path(__file__).resolve().parents[1]
 API = "https://{loc}-aiplatform.googleapis.com/v1beta1/projects/{project}/locations/{loc}"
 
-# Pilot caps: 20 steps x 16 prompts x 4 samples = 1,280 sampled answers.
-PILOT = {"stepCount": "20", "batchSize": 16, "samplesPerPrompt": 4,
+# Pilot caps: 1 epoch of 320 prompts at 16 per step = 20 steps x 4 samples = 1,280 answers.
+PILOT = {"epochCount": "1", "batchSize": 16, "samplesPerPrompt": 4,
          "thinkingLevel": "HIGH", "maxOutputTokens": 2048, "adapterSize": "ADAPTER_SIZE_SIXTEEN"}
 
 

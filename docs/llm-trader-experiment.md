@@ -220,3 +220,7 @@ steps, prompts) and preceded by a small pilot whose real cost is read from billi
 - Job: `projects/1056679835250/locations/us-central1/tuningJobs/5401844766918836224`.
 - Purpose: measure the real cost per sampled answer from billing, and check the
   reward moves in the right direction, before deciding on a full run.
+- Job `…/5401844766918836224` failed at setup after 2 minutes: "step_count hyper
+  parameter is not supported" (the field is in the API description but rejected).
+  Restarted with the same cap expressed as `epochCount: 1` (320 prompts / 16 per
+  step = 20 steps): job `projects/1056679835250/locations/us-central1/tuningJobs/6498471276183552000`.
