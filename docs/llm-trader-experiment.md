@@ -224,3 +224,41 @@ steps, prompts) and preceded by a small pilot whose real cost is read from billi
   parameter is not supported" (the field is in the API description but rejected).
   Restarted with the same cap expressed as `epochCount: 1` (320 prompts / 16 per
   step = 20 steps): job `projects/1056679835250/locations/us-central1/tuningJobs/6498471276183552000`.
+
+## Base Gemini on train (2018–2024), 2026-12-16
+
+2,616 prompts, 0% invalid. (Before the model's knowledge cutoff, but prompts are
+anonymized.) All TAKE decisions vs taking everything:
+
+| | n | Mean R | 90% range |
+|---|---|---|---|
+| Take everything | 2,616 | +0.011 | -0.035 to +0.058 |
+| **Base Gemini TAKEs** | 1,035 | **+0.148** | +0.079 to +0.220 |
+| Base Gemini SKIPs | 1,581 | -0.078 | -0.133 to -0.020 |
+
+TAKE minus everything, by year: 2018 +0.42, 2019 +0.01, 2020 +0.21, 2021 +0.07,
+2022 +0.25, 2023 -0.00, 2024 +0.05.
+
+**Gemini picks longs well and shorts poorly:**
+
+| Period, instrument | Long-only rule | Gemini's longs | Gemini's shorts |
+|---|---|---|---|
+| 2018–24 NATURALGAS | +0.137 | +0.276 | -0.227 |
+| 2018–24 US100 | +0.230 | +0.333 | -0.054 |
+| 2025 NATURALGAS | +0.206 | +0.528 | -0.208 |
+| 2025 US100 | -0.157 | -0.037 | +0.166 |
+
+On US100 2018–24 most of its edge is the long bias (+0.240 overall vs +0.230
+long-only); its long picks still beat the long-only rule in all four cells.
+
+**Candidate arm for the 2026 test (registered now, before seeing 2026):**
+`base-long` = base Gemini's decisions on LONG candidates only, judged against the
+long-only rule.
+
+## SFT v2 (2026-12-16)
+
+Rejection-sampling fine-tuning: base Gemini's own answers on train, kept only
+where the decision proved right (TAKE and profit, or SKIP and loss): 1,484
+examples (440 TAKE, 1,044 SKIP), its own reasons and confidences. Val file: 263
+right answers from 2025 (loss monitoring only). About 0.7M tokens per epoch, 3
+epochs. Job: `projects/1056679835250/locations/us-central1/tuningJobs/1207445401464995840`.
