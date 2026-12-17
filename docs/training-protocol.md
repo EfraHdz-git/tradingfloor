@@ -650,3 +650,20 @@ on 11 markets, trend following (CFD, cost-aware, micro futures), the 1-minute
 monitor, intraday momentum (hourly, 15-minute), natural gas on report days, and
 New York open/close rules including the published opening-range breakout. The
 only survivor is the NATURALGAS daily EMA21 bounce (about 11 trades a year).
+
+## Round 15 protocol: NATURALGAS EMA21 bounce across timeframes (fixed before results, 2026-12-17)
+
+Same rule as the daily candidate; only the timeframe changes.
+
+- Timeframes: 5m, 15m, 30m, 1h, 4h, 8h, daily. Bars built in UTC buckets from
+  the finest data available: 5-minute (Capital.com API, 2024–2026) for 5m;
+  15-minute (2018–2026) for 15m and 30m; hourly (2018–2026) for 1h, 4h, 8h, daily.
+- Signal: TradeLab's EMA21_BOUNCE detector on that timeframe's bars.
+- Trade: enter at the first open after the signal bar closes; stop 1 ATR, target
+  3 ATR (ATR of that timeframe); maximum hold 30 bars of that timeframe; stop first
+  on same-bar ties; walked on the finer data; one position at a time.
+- Costs: spread 0.005 per trade; funding 0.011% of notional per day held.
+- Pass (per timeframe): net ≥ +0.10R per trade and t ≥ 2.0 before 2026, positive
+  in at least 75% of full years (6 of 8; 2 of 2 for 5m), then positive in 2026.
+  The daily row reproduces the known candidate (a consistency check, not a new
+  test).
