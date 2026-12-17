@@ -317,3 +317,30 @@ My estimates were roughly 3–4× too low. I used the Gemini 2.0 Flash tuning pr
 sampled answers and thinking, cost far more. Scoring calls came to about MX$0.16
 per call. The project budget (MX$2,000) is exceeded; spending is on the US$300
 credit. **No further tuning without a confirmed per-job price.**
+
+## Final test: 2026 (scored once, 2026-12-17)
+
+360 candidates (Jan–Dec 2026), 0% invalid answers. Arms registered before 2026
+was seen. Mean R of all TAKE decisions, with 90% bootstrap range:
+
+| Arm | TAKEs | Mean R | 90% range | NATURALGAS | US100 | Sequenced |
+|---|---|---|---|---|---|---|
+| Take everything | 360 | +0.030 | -0.088 to +0.147 | -0.036 | +0.142 | 45 trades, PF 1.63, +14.3R |
+| Long-only rule | 186 | +0.075 | -0.092 to +0.244 | +0.155 | -0.050 | 41 trades, PF 0.93, -1.9R |
+| ML filter | 237 | +0.102 | -0.042 to +0.249 | +0.070 | +0.183 | 39 trades, PF 0.83, -4.3R |
+| Base Gemini | 144 | +0.026 | -0.160 to +0.213 | -0.057 | +0.148 | 41 trades, PF 0.84, -4.4R |
+| RL pilot | 73 | -0.002 | -0.264 to +0.264 | +0.236 | -0.343 | 32 trades, PF 0.89, -2.5R |
+| Base Gemini, longs only | 78 | +0.009 | -0.243 to +0.263 | +0.203 | -0.218 | 29 trades, PF 0.63, -8.0R |
+
+Probability the arm is no better than its baseline: base Gemini vs everything
+0.52, RL pilot vs everything 0.59, RL pilot vs base 0.59, base longs-only vs the
+long-only rule 0.71. These are coin flips.
+
+**Verdict: no Gemini arm has an edge on 2026.** The advantage seen on 2018–2024
+and 2025 did not carry over. Likely reasons: 2018–2024 is before the model's
+knowledge cutoff, so regime knowledge may have helped despite anonymized
+prompts; and 2025 was used to compare five arms, so the best of them there was
+flattered. 2026 is small (360 candidates); a small edge can't be ruled out, but
+none can be claimed.
+
+Total experiment cost: about MX$3,300 (US$180), paid from the Google Cloud credit.
