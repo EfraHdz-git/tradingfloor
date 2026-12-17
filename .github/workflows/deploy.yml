@@ -54,19 +54,12 @@ jobs:
       - name: Build and push
         run: |
           gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
-          for svc in api worker; do
-            docker build --build-arg CMD=$svc --build-arg VERSION=${{ steps.v.outputs.version }} \
-              -t "$REGISTRY/$svc:${{ steps.v.outputs.version }}" .
-            docker push "$REGISTRY/$svc:${{ steps.v.outputs.version }}"
-          done
+          docker build --build-arg VERSION=${{ steps.v.outputs.version }} \
+            -t "$REGISTRY/tradingbud:${{ steps.v.outputs.version }}" .
+          docker push "$REGISTRY/tradingbud:${{ steps.v.outputs.version }}"
 
       # Cloud Run keeps the previous revision; a failed health probe never takes traffic.
-      - name: Deploy api
+      - name: Deploy
         run: |
-          gcloud run deploy tradingbud-api --region "${{ vars.GCP_REGION }}" \
-            --image "$REGISTRY/api:${{ steps.v.outputs.version }}" --quiet
-
-      - name: Deploy worker
-        run: |
-          gcloud run deploy tradingbud-worker --region "${{ vars.GCP_REGION }}" \
-            --image "$REGISTRY/worker:${{ steps.v.outputs.version }}" --quiet
+          gcloud run deploy tradingbud --region "${{ vars.GCP_REGION }}" \
+            --image "$REGISTRY/tradingbud:${{ steps.v.outputs.version }}" --quiet

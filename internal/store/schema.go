@@ -1,0 +1,168 @@
+package store
+
+// migrations are applied in order, once each, and never edited after release:
+// a schema change is a new entry at the end.
+//
+// The schema is multi-user from the start even though TradingBud begins with a
+// single owner. People join only through an expiring invite code and sign in
+// with a passkey; there are no passwords. Every user-owned row carries user_id.
+// Broker credentials are never stored here: broker_accounts.secret_ref names a
+// Secret Manager secret. Flexible per-user data goes in settings (key/value
+// JSON) or in a row's meta JSON column, so new features rarely need a migration.
+var migrations = []string{
+	// 1: identity, access, trading records, audit.
+	`
+CREATE TABLE users (
+    id           TEXT PRIMARY KEY,                 -- random id, e.g. usr_...
+    display_name TEXT NOT NULL,
+    role         TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'member')),
+    status       TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+    meta         TEXT NOT NULL DEFAULT '{}',       -- JSON
+    created_at   INTEGER NOT NULL                  -- unix seconds
+);
+
+-- Invite codes: the only way in. Only a hash of the code is stored.
+CREATE TABLE invites (
+    code_hash  TEXT PRIMARY KEY,
+    created_by TEXT REFERENCES users(id),          -- NULL for the bootstrap invite
+    role       TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'member')),
+    note       TEXT,
+    max_uses   INTEGER NOT NULL DEFAULT 1,
+    uses       INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL,
+    revoked_at INTEGER,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE invite_redemptions (
+    code_hash   TEXT NOT NULL REFERENCES invites(code_hash),
+    user_id     TEXT NOT NULL REFERENCES users(id),
+    redeemed_at INTEGER NOT NULL,
+    PRIMARY KEY (code_hash, user_id)
+);
+
+-- WebAuthn passkeys (several per user: phone, laptop, security key).
+CREATE TABLE passkeys (
+    credential_id TEXT PRIMARY KEY,                -- base64url
+    user_id       TEXT NOT NULL REFERENCES users(id),
+    public_key    BLOB NOT NULL,
+    sign_count    INTEGER NOT NULL DEFAULT 0,
+    transports    TEXT NOT NULL DEFAULT '[]',      -- JSON
+    label         TEXT,
+    created_at    INTEGER NOT NULL,
+    last_used_at  INTEGER
+);
+CREATE INDEX passkeys_user ON passkeys(user_id);
+
+-- OAuth 2.1 for MCP clients (Claude, ChatGPT): dynamic client registration and
+-- rotating tokens. Only token hashes are stored.
+CREATE TABLE oauth_clients (
+    client_id     TEXT PRIMARY KEY,
+    name          TEXT,
+    redirect_uris TEXT NOT NULL,                   -- JSON array
+    created_at    INTEGER NOT NULL
+);
+CREATE TABLE oauth_tokens (
+    token_hash TEXT PRIMARY KEY,
+    kind       TEXT NOT NULL CHECK (kind IN ('code', 'access', 'refresh')),
+    user_id    TEXT NOT NULL REFERENCES users(id),
+    client_id  TEXT NOT NULL REFERENCES oauth_clients(client_id),
+    family_id  TEXT NOT NULL,                      -- refresh-token rotation family
+    meta       TEXT NOT NULL DEFAULT '{}',         -- JSON: PKCE challenge, scopes
+    expires_at INTEGER NOT NULL,
+    used_at    INTEGER,
+    revoked_at INTEGER,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX oauth_tokens_user ON oauth_tokens(user_id);
+
+-- A user's broker connections. Credentials live in Secret Manager.
+CREATE TABLE broker_accounts (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(id),
+    broker      TEXT NOT NULL DEFAULT 'capital.com',
+    environment TEXT NOT NULL DEFAULT 'demo' CHECK (environment IN ('demo', 'live')),
+    label       TEXT,
+    secret_ref  TEXT NOT NULL,                     -- Secret Manager resource or env prefix
+    is_default  INTEGER NOT NULL DEFAULT 0,
+    meta        TEXT NOT NULL DEFAULT '{}',
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX broker_accounts_user ON broker_accounts(user_id);
+
+-- Per-user settings as JSON values: limits, alert channel, preferences.
+CREATE TABLE settings (
+    user_id    TEXT NOT NULL REFERENCES users(id),
+    key        TEXT NOT NULL,
+    value      TEXT NOT NULL,                      -- JSON
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, key)
+);
+
+-- Trades as seen at the broker, enriched with how they were placed.
+CREATE TABLE trades (
+    id                TEXT PRIMARY KEY,
+    user_id           TEXT NOT NULL REFERENCES users(id),
+    broker_account_id TEXT NOT NULL REFERENCES broker_accounts(id),
+    deal_id           TEXT,                        -- broker's position/deal id
+    epic              TEXT NOT NULL,
+    direction         TEXT NOT NULL CHECK (direction IN ('BUY', 'SELL')),
+    size              REAL NOT NULL,
+    entry_price       REAL,
+    entry_at          INTEGER,
+    exit_price        REAL,
+    exit_at           INTEGER,
+    stop_level        REAL,
+    pnl               REAL,
+    currency          TEXT,
+    status            TEXT NOT NULL CHECK (status IN ('pending', 'open', 'closed', 'rejected')),
+    source            TEXT NOT NULL DEFAULT 'mcp', -- mcp or platform (placed outside TradingBud)
+    meta              TEXT NOT NULL DEFAULT '{}',
+    created_at        INTEGER NOT NULL,
+    UNIQUE (broker_account_id, deal_id)
+);
+CREATE INDEX trades_user_status ON trades(user_id, status);
+
+-- Alerts evaluated by the monitor.
+CREATE TABLE alerts (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(id),
+    trade_id    TEXT REFERENCES trades(id),
+    deal_id     TEXT,
+    kind        TEXT NOT NULL,                     -- profit_pct, loss_pct, price_above, price_below
+    threshold   REAL NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'fired', 'cancelled')),
+    fired_at    INTEGER,
+    meta        TEXT NOT NULL DEFAULT '{}',
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX alerts_active ON alerts(status, user_id);
+
+-- Pending actions awaiting the user's passkey (place, close, stops).
+CREATE TABLE approvals (
+    id             TEXT PRIMARY KEY,
+    user_id        TEXT NOT NULL REFERENCES users(id),
+    action         TEXT NOT NULL,
+    payload        TEXT NOT NULL,                  -- JSON of the exact action shown
+    payload_digest TEXT NOT NULL,                  -- bound into the passkey challenge
+    status         TEXT NOT NULL DEFAULT 'pending'
+                   CHECK (status IN ('pending', 'approved', 'denied', 'expired', 'executed', 'failed')),
+    result         TEXT,                           -- JSON
+    expires_at     INTEGER NOT NULL,
+    decided_at     INTEGER,
+    created_at     INTEGER NOT NULL
+);
+CREATE INDEX approvals_user ON approvals(user_id, status);
+
+-- Append-only, hash-chained audit log.
+CREATE TABLE audit_log (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    TEXT,
+    actor      TEXT NOT NULL,                      -- user:<id>, mcp:<client>, monitor
+    action     TEXT NOT NULL,
+    detail     TEXT NOT NULL DEFAULT '{}',         -- JSON
+    prev_hash  TEXT NOT NULL,
+    hash       TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+`,
+}

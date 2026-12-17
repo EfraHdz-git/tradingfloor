@@ -1,0 +1,292 @@
+// Package capital is a small Capital.com REST client: session handling, market
+// snapshots, historical prices, accounts and positions. Credentials are passed
+// in by the caller (from Secret Manager or a local .env) and never logged.
+package capital
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"sync"
+	"time"
+)
+
+const (
+	DemoURL = "https://demo-api-capital.backend-capital.com"
+	LiveURL = "https://api-capital.backend-capital.com"
+)
+
+type Credentials struct {
+	APIKey     string
+	Identifier string
+	Password   string
+}
+
+type Client struct {
+	base  string
+	creds Credentials
+	http  *http.Client
+
+	mu       sync.Mutex
+	cst, sec string
+	lastCall time.Time
+}
+
+func New(baseURL string, creds Credentials) *Client {
+	return &Client{base: baseURL, creds: creds, http: &http.Client{Timeout: 30 * time.Second}}
+}
+
+// ErrAuth means Capital.com rejected the credentials.
+var ErrAuth = errors.New("capital.com authentication failed")
+
+func (c *Client) login(ctx context.Context) error {
+	body, _ := json.Marshal(map[string]string{"identifier": c.creds.Identifier, "password": c.creds.Password})
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/api/v1/session", bytes.NewReader(body))
+	req.Header.Set("X-CAP-API-KEY", c.creds.APIKey)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, resp.Body)
+	cst, sec := resp.Header.Get("CST"), resp.Header.Get("X-SECURITY-TOKEN")
+	if resp.StatusCode != http.StatusOK || cst == "" || sec == "" {
+		return fmt.Errorf("%w (HTTP %d)", ErrAuth, resp.StatusCode)
+	}
+	c.cst, c.sec = cst, sec
+	return nil
+}
+
+// get performs an authenticated GET, logging in when needed and once more if
+// the session has expired. Calls are spaced to stay under 10 per second.
+func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for attempt := 0; attempt < 2; attempt++ {
+		if c.cst == "" {
+			if err := c.login(ctx); err != nil {
+				return err
+			}
+		}
+		if wait := 110*time.Millisecond - time.Since(c.lastCall); wait > 0 {
+			time.Sleep(wait)
+		}
+		u := c.base + path
+		if len(q) > 0 {
+			u += "?" + q.Encode()
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		req.Header.Set("CST", c.cst)
+		req.Header.Set("X-SECURITY-TOKEN", c.sec)
+		resp, err := c.http.Do(req)
+		c.lastCall = time.Now()
+		if err != nil {
+			return err
+		}
+		data, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			c.cst = "" // session expired: log in again and retry once
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("capital.com %s: HTTP %d: %s", path, resp.StatusCode, apiError(data))
+		}
+		return json.Unmarshal(data, out)
+	}
+	return ErrAuth
+}
+
+func apiError(body []byte) string {
+	var e struct {
+		ErrorCode string `json:"errorCode"`
+	}
+	if json.Unmarshal(body, &e) == nil && e.ErrorCode != "" {
+		return e.ErrorCode
+	}
+	if len(body) > 200 {
+		body = body[:200]
+	}
+	return string(body)
+}
+
+// Quote is a market snapshot.
+type Quote struct {
+	Epic          string  `json:"epic"`
+	Name          string  `json:"name"`
+	Currency      string  `json:"currency"`
+	Bid           float64 `json:"bid"`
+	Offer         float64 `json:"offer"`
+	High          float64 `json:"high"`
+	Low           float64 `json:"low"`
+	ChangePct     float64 `json:"change_pct"`
+	MarketStatus  string  `json:"market_status"`
+	UpdateTimeUTC string  `json:"update_time_utc"`
+}
+
+func (c *Client) Quote(ctx context.Context, epic string) (*Quote, error) {
+	var r struct {
+		Instrument struct {
+			Epic, Name, Currency string
+		} `json:"instrument"`
+		Snapshot struct {
+			MarketStatus     string  `json:"marketStatus"`
+			PercentageChange float64 `json:"percentageChange"`
+			UpdateTime       string  `json:"updateTime"`
+			Bid              float64 `json:"bid"`
+			Offer            float64 `json:"offer"`
+			High             float64 `json:"high"`
+			Low              float64 `json:"low"`
+		} `json:"snapshot"`
+	}
+	if err := c.get(ctx, "/api/v1/markets/"+url.PathEscape(epic), nil, &r); err != nil {
+		return nil, err
+	}
+	return &Quote{Epic: epic, Name: r.Instrument.Name, Currency: r.Instrument.Currency,
+		Bid: r.Snapshot.Bid, Offer: r.Snapshot.Offer, High: r.Snapshot.High, Low: r.Snapshot.Low,
+		ChangePct: r.Snapshot.PercentageChange, MarketStatus: r.Snapshot.MarketStatus,
+		UpdateTimeUTC: r.Snapshot.UpdateTime}, nil
+}
+
+// Candle is a mid-price OHLC bar; Time is the bar's open time in UTC.
+type Candle struct {
+	Time   time.Time `json:"time"`
+	Open   float64   `json:"open"`
+	High   float64   `json:"high"`
+	Low    float64   `json:"low"`
+	Close  float64   `json:"close"`
+	Volume float64   `json:"volume"`
+}
+
+var Resolutions = map[string]time.Duration{
+	"MINUTE": time.Minute, "MINUTE_5": 5 * time.Minute, "MINUTE_15": 15 * time.Minute,
+	"MINUTE_30": 30 * time.Minute, "HOUR": time.Hour, "HOUR_4": 4 * time.Hour,
+	"DAY": 24 * time.Hour, "WEEK": 7 * 24 * time.Hour,
+}
+
+// Candles returns up to max bars ending now (Capital.com allows up to 1000).
+func (c *Client) Candles(ctx context.Context, epic, resolution string, max int) ([]Candle, error) {
+	if _, ok := Resolutions[resolution]; !ok {
+		return nil, fmt.Errorf("unknown resolution %q", resolution)
+	}
+	if max <= 0 || max > 1000 {
+		max = 1000
+	}
+	type side struct{ Bid, Ask float64 }
+	var r struct {
+		Prices []struct {
+			SnapshotTimeUTC  string  `json:"snapshotTimeUTC"`
+			OpenPrice        side    `json:"openPrice"`
+			HighPrice        side    `json:"highPrice"`
+			LowPrice         side    `json:"lowPrice"`
+			ClosePrice       side    `json:"closePrice"`
+			LastTradedVolume float64 `json:"lastTradedVolume"`
+		} `json:"prices"`
+	}
+	q := url.Values{"resolution": {resolution}, "max": {fmt.Sprint(max)}}
+	if err := c.get(ctx, "/api/v1/prices/"+url.PathEscape(epic), q, &r); err != nil {
+		return nil, err
+	}
+	out := make([]Candle, 0, len(r.Prices))
+	for _, p := range r.Prices {
+		t, err := time.Parse("2006-01-02T15:04:05", p.SnapshotTimeUTC)
+		if err != nil {
+			continue
+		}
+		mid := func(s side) float64 { return (s.Bid + s.Ask) / 2 }
+		out = append(out, Candle{Time: t.UTC(), Open: mid(p.OpenPrice), High: mid(p.HighPrice),
+			Low: mid(p.LowPrice), Close: mid(p.ClosePrice), Volume: p.LastTradedVolume})
+	}
+	return out, nil
+}
+
+type Account struct {
+	ID         string  `json:"account_id"`
+	Name       string  `json:"name"`
+	Currency   string  `json:"currency"`
+	Preferred  bool    `json:"preferred"`
+	Balance    float64 `json:"balance"`
+	Deposit    float64 `json:"deposit"`
+	ProfitLoss float64 `json:"profit_loss"`
+	Available  float64 `json:"available"`
+}
+
+func (c *Client) Accounts(ctx context.Context) ([]Account, error) {
+	var r struct {
+		Accounts []struct {
+			AccountID   string `json:"accountId"`
+			AccountName string `json:"accountName"`
+			Preferred   bool   `json:"preferred"`
+			Currency    string `json:"currency"`
+			Balance     struct {
+				Balance, Deposit, ProfitLoss, Available float64
+			} `json:"balance"`
+		} `json:"accounts"`
+	}
+	if err := c.get(ctx, "/api/v1/accounts", nil, &r); err != nil {
+		return nil, err
+	}
+	out := make([]Account, 0, len(r.Accounts))
+	for _, a := range r.Accounts {
+		out = append(out, Account{ID: a.AccountID, Name: a.AccountName, Currency: a.Currency, Preferred: a.Preferred,
+			Balance: a.Balance.Balance, Deposit: a.Balance.Deposit, ProfitLoss: a.Balance.ProfitLoss, Available: a.Balance.Available})
+	}
+	return out, nil
+}
+
+type Position struct {
+	DealID      string   `json:"deal_id"`
+	Epic        string   `json:"epic"`
+	Instrument  string   `json:"instrument"`
+	Direction   string   `json:"direction"`
+	Size        float64  `json:"size"`
+	Level       float64  `json:"entry_level"`
+	StopLevel   *float64 `json:"stop_level,omitempty"`
+	ProfitLevel *float64 `json:"profit_level,omitempty"`
+	UPL         float64  `json:"unrealized_pnl"`
+	Currency    string   `json:"currency"`
+	Bid         float64  `json:"bid"`
+	Offer       float64  `json:"offer"`
+	OpenedUTC   string   `json:"opened_utc"`
+}
+
+func (c *Client) Positions(ctx context.Context) ([]Position, error) {
+	var r struct {
+		Positions []struct {
+			Position struct {
+				DealID         string   `json:"dealId"`
+				Direction      string   `json:"direction"`
+				Size           float64  `json:"size"`
+				Level          float64  `json:"level"`
+				StopLevel      *float64 `json:"stopLevel"`
+				ProfitLevel    *float64 `json:"profitLevel"`
+				UPL            float64  `json:"upl"`
+				Currency       string   `json:"currency"`
+				CreatedDateUTC string   `json:"createdDateUTC"`
+			} `json:"position"`
+			Market struct {
+				Epic           string  `json:"epic"`
+				InstrumentName string  `json:"instrumentName"`
+				Bid            float64 `json:"bid"`
+				Offer          float64 `json:"offer"`
+			} `json:"market"`
+		} `json:"positions"`
+	}
+	if err := c.get(ctx, "/api/v1/positions", nil, &r); err != nil {
+		return nil, err
+	}
+	out := make([]Position, 0, len(r.Positions))
+	for _, p := range r.Positions {
+		out = append(out, Position{DealID: p.Position.DealID, Epic: p.Market.Epic, Instrument: p.Market.InstrumentName,
+			Direction: p.Position.Direction, Size: p.Position.Size, Level: p.Position.Level,
+			StopLevel: p.Position.StopLevel, ProfitLevel: p.Position.ProfitLevel, UPL: p.Position.UPL,
+			Currency: p.Position.Currency, Bid: p.Market.Bid, Offer: p.Market.Offer, OpenedUTC: p.Position.CreatedDateUTC})
+	}
+	return out, nil
+}

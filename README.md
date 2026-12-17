@@ -1,42 +1,37 @@
 # TradingBud
 
-An automated trading system on Google Cloud. An ML champion (XGBoost plus rules)
-trades one instrument on Capital.com, and a Gemini challenger competes with it,
-reviews it and proposes improvements, under deterministic guardrails.
+A trading assistant for Capital.com, used from Claude or ChatGPT through MCP.
+The user makes every trading decision; TradingBud provides market data,
+analysis tools, execution with passkey approval, alerts, and honest performance
+tracking. Plan and decisions: [docs/mcp-plan.md](docs/mcp-plan.md).
 
-- [Architecture](docs/architecture.md)
-- [Model selection](docs/model-selection.md)
-- [Decision log](docs/decisions.md)
-
-> Research system, not financial advice.
+> Research system and personal tool, not financial advice.
 
 ## Layout
 
 ```
-cmd/api        Go: REST + SSE API
-cmd/worker     Go: decision cycle and 1-minute position monitor
-internal/      Go packages (config, logging, http)
-db/migrations  Postgres schema
-ml/            Python: evaluation, training, export from TradeLab
-infra/         Terraform for Google Cloud
-.github/       CI (tests) and deploy (release-please, Cloud Run)
+cmd/tradingbud     the single binary: MCP server (and, from phase 2, the alert monitor)
+internal/capital   Capital.com REST client
+internal/mcpserver MCP tools
+internal/store     SQLite (multi-user schema, invites, hash-chained audit log)
+internal/httpserver, internal/logging
+ml/                Python research: backtests, ML/LLM experiments (docs/training-protocol.md)
+infra/terraform    Google Cloud foundation
 ```
 
-## Run locally
+## Run locally (Capital.com demo or live key in ml/.env, git-ignored)
 
 ```
-docker compose up -d          # Postgres + Redis
-cp .env.example .env
-go run ./cmd/api              # http://localhost:8080/healthz
+go build -o tradingbud ./cmd/tradingbud
+ENV_FILE=ml/.env ./tradingbud          # serves http://127.0.0.1:8080/mcp
 go test ./...
-
-cd ml && pip install -e .[dev] && pytest
 ```
 
-## Deploy
+Until OAuth + passkey sign-in is in place, the server only listens on
+127.0.0.1 and refuses to run in the cloud.
 
-Every push to `main` runs CI, and release-please versions releases from
-[Conventional Commits](https://www.conventionalcommits.org) (`feat:`, `fix:`).
-`deploy.yml` builds the images, pushes them to Artifact Registry and deploys to
-Cloud Run once the GCP variables are set. Run `terraform apply` in
-`infra/terraform` and copy its `github_variables` output into the repo settings.
+## Research
+
+`docs/training-protocol.md` records 15 pre-registered rounds of strategy
+research (ML, LLM, technical setups on 11 markets, trend following, intraday);
+`docs/research-*.md` summarize the literature and open-source projects.

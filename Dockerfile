@@ -1,6 +1,6 @@
-# Builds either Go binary: docker build --build-arg CMD=api|worker .
+# Builds the TradingBud binary: docker build .
 FROM golang:1.27 AS build
-ARG CMD=api
+ARG CMD=tradingbud
 ARG VERSION=dev
 WORKDIR /src
 COPY go.mod ./
