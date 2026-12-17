@@ -146,7 +146,8 @@ func (s *Server) Handler() http.Handler {
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "list_positions", Annotations: readOnly,
-		Description: "Open positions with direction, size, entry level, any stop or take-profit, current bid/offer and unrealized P&L."},
+		Description: "Open positions with direction, size, entry level, any stop or take-profit, current bid/offer and unrealized P&L. " +
+			"unrealized_pnl is in the account currency (unrealized_pnl_currency), not the instrument's currency."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, *positionsOut, error) {
 			b, err := s.broker(ctx, req)
 			if err != nil {
@@ -155,6 +156,18 @@ func (s *Server) Handler() http.Handler {
 			p, err := b.Positions(ctx)
 			if err != nil {
 				return toolErr(err), nil, nil
+			}
+			// Capital.com reports P&L in the account currency: label it so.
+			if accts, aerr := b.Accounts(ctx); aerr == nil {
+				cur := ""
+				for _, a := range accts {
+					if a.Preferred || cur == "" {
+						cur = a.Currency
+					}
+				}
+				for i := range p {
+					p[i].PnLCurrency = cur
+				}
 			}
 			return nil, &positionsOut{Count: len(p), Positions: p}, nil
 		})

@@ -249,8 +249,9 @@ type Position struct {
 	Level       float64  `json:"entry_level"`
 	StopLevel   *float64 `json:"stop_level,omitempty"`
 	ProfitLevel *float64 `json:"profit_level,omitempty"`
-	UPL         float64  `json:"unrealized_pnl"`
-	Currency    string   `json:"currency"`
+	UPL         float64  `json:"unrealized_pnl"`          // in the account's currency (not the instrument's)
+	PnLCurrency string   `json:"unrealized_pnl_currency"` // set by the caller from the account
+	Currency    string   `json:"instrument_currency"`     // currency the instrument is priced in
 	Bid         float64  `json:"bid"`
 	Offer       float64  `json:"offer"`
 	OpenedUTC   string   `json:"opened_utc"`

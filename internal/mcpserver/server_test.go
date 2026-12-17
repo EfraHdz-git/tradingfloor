@@ -118,6 +118,17 @@ func TestBrokerErrorIsReadableToolError(t *testing.T) {
 	}
 }
 
+func TestPositionsPnLLabeledInAccountCurrency(t *testing.T) {
+	cs := session(t, &fakeBroker{})
+	res := call(t, cs, "list_positions", map[string]any{})
+	b, _ := json.Marshal(res.StructuredContent)
+	var out positionsOut
+	json.Unmarshal(b, &out)
+	if len(out.Positions) != 1 || out.Positions[0].PnLCurrency != "MXN" {
+		t.Fatalf("got %+v", out.Positions)
+	}
+}
+
 func TestNotConnectedGivesLinkNotCredentialRequest(t *testing.T) {
 	cs := session(t, nil)
 	res := call(t, cs, "list_positions", map[string]any{})
