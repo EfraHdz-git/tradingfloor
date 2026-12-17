@@ -25,3 +25,8 @@ __pycache__/
 *.tfstate.*
 node_modules/
 .ruff_cache/
+
+# local SQLite databases
+*.db
+*.db-wal
+*.db-shm

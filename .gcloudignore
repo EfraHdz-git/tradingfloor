@@ -1,0 +1,10 @@
+.git
+ml/.venv
+ml/data
+ml/models
+ml/.env
+**/*.db
+**/*.db-wal
+**/*.db-shm
+.env
+#!include:.gitignore

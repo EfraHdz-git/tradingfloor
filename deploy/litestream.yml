@@ -1,0 +1,11 @@
+# Continuous SQLite replication to Cloud Storage (Litestream).
+# Cloud Run's disk is wiped on every restart: the database is restored from the
+# bucket at startup and every change is streamed back within about a second.
+dbs:
+  - path: ${TRADINGBUD_DB}
+    replicas:
+      - type: gcs
+        bucket: ${LITESTREAM_BUCKET}
+        path: tradingbud
+        sync-interval: 1s
+        retention: 720h
