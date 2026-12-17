@@ -42,6 +42,19 @@
     <button id="denyBtn" class="secondary">Cancel</button>
   </section>
 
+  <section id="connect" hidden>
+    <p>Connect your Capital.com account. In Capital.com: Settings &rarr; API integrations &rarr; Generate new key.
+      Your details are checked with Capital.com and stored encrypted; they are never shown again.</p>
+    <p id="connStatus"></p>
+    <label for="env">Account</label>
+    <select id="env" style="width:100%;padding:10px;font-size:16px;border-radius:8px">
+      <option value="live">Live (real money)</option><option value="demo">Demo</option></select>
+    <label for="apikey">API key</label><input id="apikey" autocomplete="off">
+    <label for="ident">Capital.com login email</label><input id="ident" type="email" autocomplete="username">
+    <label for="apipw">API key password</label><input id="apipw" type="password" autocomplete="off">
+    <button id="connectBtn">Connect</button>
+  </section>
+
   <section id="done" hidden><p class="ok" id="doneMsg"></p></section>
   <p class="err" id="err"></p>
 </main>
@@ -61,7 +74,7 @@ async function api(path, body) {
   if (!r.ok) throw new Error(data.error || data.error_description || ('HTTP ' + r.status));
   return data;
 }
-function show(id) { ['join', 'signin', 'consent', 'done'].forEach((s) => $(s).hidden = s !== id); $('err').textContent = ''; }
+function show(id) { ['join', 'signin', 'consent', 'connect', 'done'].forEach((s) => $(s).hidden = s !== id); $('err').textContent = ''; }
 function failed(e) { $('err').textContent = e.message || String(e); }
 
 async function createPasskey(begin) {
@@ -99,6 +112,21 @@ async function consentView() {
   $('denyBtn').onclick = () => { show('done'); $('doneMsg').textContent = 'Cancelled. You can close this page.'; };
 }
 
+async function connectView() {
+  try { await api('/api/me'); } catch { show('signin'); $('signinBtn').onclick = () => signIn().then(connectView).catch(failed); return; }
+  show('connect');
+  const st = await api('/api/broker').catch(() => ({}));
+  $('connStatus').textContent = st.connected ? ('Currently connected: ' + (st.label || 'Capital.com') + ' (' + st.environment + '). Connecting again replaces it.') : '';
+  $('connectBtn').onclick = async () => {
+    $('connectBtn').disabled = true;
+    try {
+      const r = await api('/api/broker', { environment: $('env').value, api_key: $('apikey').value, identifier: $('ident').value, password: $('apipw').value });
+      $('apikey').value = ''; $('apipw').value = '';
+      show('done'); $('doneMsg').textContent = 'Connected (' + r.environment + '): ' + r.accounts.join(', ') + '. You can close this page and go back to the chat.';
+    } catch (e) { failed(e); } finally { $('connectBtn').disabled = false; }
+  };
+}
+
 if (location.pathname === '/join') {
   show('join'); $('invite').value = q.get('invite') || '';
   $('joinBtn').onclick = async () => {
@@ -110,6 +138,8 @@ if (location.pathname === '/join') {
   };
 } else if (location.pathname === '/oauth/authorize') {
   consentView();
+} else if (location.pathname === '/connect') {
+  connectView();
 } else {
   show('signin');
   $('signinBtn').onclick = () => signIn().then((r) => { show('done'); $('doneMsg').textContent = 'Signed in as ' + r.name + '.'; }).catch(failed);

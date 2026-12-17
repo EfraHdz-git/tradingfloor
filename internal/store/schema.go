@@ -175,4 +175,10 @@ CREATE TABLE web_sessions (
     created_at INTEGER NOT NULL
 );
 `,
+	// 3: users' broker credentials, encrypted in the database (sealer package);
+	// secret_ref = 'db' for rows that use it.
+	`
+ALTER TABLE broker_accounts ADD COLUMN credentials_enc TEXT;
+ALTER TABLE broker_accounts ADD COLUMN updated_at INTEGER;
+`,
 }

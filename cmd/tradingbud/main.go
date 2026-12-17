@@ -9,8 +9,8 @@
 //	PUBLIC_URL       address people and AI clients use (default http://localhost:PORT)
 //	BOOTSTRAP_INVITE owner invite code used while there are no users (from Secret Manager)
 //	TRADINGBUD_DB    SQLite path (default tradingbud.db)
-//	CAPITAL_ENV      demo (default) or live
-//	CAPITAL_API_KEY, CAPITAL_IDENTIFIER, CAPITAL_PASSWORD
+//	TRADINGBUD_MASTER_KEY  base64 master key for encrypting users' broker credentials
+//	                       (Secret Manager); comma-separated old keys after it still open old values
 //	ENV_FILE         optional path to a KEY=VALUE file to load first
 package main
 
@@ -27,10 +27,11 @@ import (
 	"time"
 
 	"github.com/EfraHdz-git/tradingbud/internal/auth"
-	"github.com/EfraHdz-git/tradingbud/internal/capital"
+	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/httpserver"
 	"github.com/EfraHdz-git/tradingbud/internal/logging"
 	"github.com/EfraHdz-git/tradingbud/internal/mcpserver"
+	"github.com/EfraHdz-git/tradingbud/internal/sealer"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
 
@@ -57,14 +58,17 @@ func run() error {
 	port := getenv("PORT", "8080")
 	publicURL := getenv("PUBLIC_URL", "http://localhost:"+port)
 
-	creds := capital.Credentials{APIKey: os.Getenv("CAPITAL_API_KEY"),
-		Identifier: os.Getenv("CAPITAL_IDENTIFIER"), Password: os.Getenv("CAPITAL_PASSWORD")}
-	if creds.APIKey == "" || creds.Identifier == "" || creds.Password == "" {
-		return errors.New("CAPITAL_API_KEY, CAPITAL_IDENTIFIER and CAPITAL_PASSWORD are required")
+	masterKeys := strings.Split(os.Getenv("TRADINGBUD_MASTER_KEY"), ",")
+	if masterKeys[0] == "" {
+		if env != "local" {
+			return errors.New("TRADINGBUD_MASTER_KEY is required (Secret Manager)")
+		}
+		masterKeys = []string{sealer.NewMasterKey()}
+		log.Warn("no TRADINGBUD_MASTER_KEY: using a temporary key; connected accounts won't survive a restart")
 	}
-	base := capital.DemoURL
-	if getenv("CAPITAL_ENV", "demo") == "live" {
-		base = capital.LiveURL
+	seal, err := sealer.New(masterKeys...)
+	if err != nil {
+		return fmt.Errorf("TRADINGBUD_MASTER_KEY: %w", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -83,18 +87,20 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	mcpSrv := mcpserver.New(st, capital.New(base, creds), log)
+	reg := brokers.New(st, seal, publicURL)
+	mcpSrv := mcpserver.New(st, reg, log)
 	mux := httpserver.NewMux("tradingbud", map[string]httpserver.ReadyCheck{
 		"db": func(ctx context.Context) error { return st.DB().PingContext(ctx) },
 	})
 	au.Routes(mux)
+	reg.Routes(mux, au.SessionUser, au.SameOrigin)
 	mux.Handle("/mcp", au.RequireBearer(mcpSrv.Handler()))
 
 	srv := &http.Server{Addr: fmt.Sprintf("%s:%s", host, port), Handler: mux,
 		ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
 	go func() {
-		log.Info("listening", "addr", srv.Addr, "public_url", publicURL, "capital_env", getenv("CAPITAL_ENV", "demo"), "version", httpserver.Version)
+		log.Info("listening", "addr", srv.Addr, "public_url", publicURL, "version", httpserver.Version)
 		errc <- srv.ListenAndServe()
 	}()
 	select {

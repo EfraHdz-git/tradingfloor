@@ -65,6 +65,7 @@ func (a *Auth) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /join", a.page)
 	mux.HandleFunc("GET /signin", a.page)
 	mux.HandleFunc("GET /oauth/authorize", a.page)
+	mux.HandleFunc("GET /connect", a.page)
 	mux.HandleFunc("POST /api/join/begin", a.sameOrigin(a.joinBegin))
 	mux.HandleFunc("POST /api/join/finish", a.sameOrigin(a.joinFinish))
 	mux.HandleFunc("POST /api/signin/begin", a.sameOrigin(a.signinBegin))
@@ -456,7 +457,9 @@ func (a *Auth) token(w http.ResponseWriter, r *http.Request) {
 
 // --- helpers ---
 
-// sameOrigin rejects cross-site POSTs to the session-cookie API.
+// SameOrigin rejects cross-site POSTs to the session-cookie API.
+func (a *Auth) SameOrigin(h http.HandlerFunc) http.HandlerFunc { return a.sameOrigin(h) }
+
 func (a *Auth) sameOrigin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if o := r.Header.Get("Origin"); o != "" && o != a.url {

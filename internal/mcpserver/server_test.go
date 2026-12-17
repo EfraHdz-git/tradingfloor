@@ -13,6 +13,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 )
 
@@ -38,9 +39,19 @@ func (f *fakeBroker) Positions(context.Context) ([]capital.Position, error) {
 	return []capital.Position{{DealID: "d1", Epic: "NATURALGAS", Direction: "SELL", Size: 150}}, nil
 }
 
-func session(t *testing.T, b Broker) *mcp.ClientSession {
+// oneBroker gives every caller the same broker (or a not-connected error).
+type oneBroker struct{ b brokers.Client }
+
+func (o oneBroker) For(context.Context, string) (brokers.Client, error) {
+	if o.b == nil {
+		return nil, &brokers.NotConnectedError{URL: "https://tradingbud.example.com/connect"}
+	}
+	return o.b, nil
+}
+
+func session(t *testing.T, b brokers.Client) *mcp.ClientSession {
 	t.Helper()
-	s := New(nil, b, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := New(nil, oneBroker{b}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	c := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
@@ -104,5 +115,14 @@ func TestBrokerErrorIsReadableToolError(t *testing.T) {
 	text := res.Content[0].(*mcp.TextContent).Text
 	if !strings.Contains(text, "market closed") {
 		t.Fatalf("message = %q", text)
+	}
+}
+
+func TestNotConnectedGivesLinkNotCredentialRequest(t *testing.T) {
+	cs := session(t, nil)
+	res := call(t, cs, "list_positions", map[string]any{})
+	text := res.Content[0].(*mcp.TextContent).Text
+	if !res.IsError || !strings.Contains(text, "/connect") || !strings.Contains(text, "Never ask") {
+		t.Fatalf("got %v %q", res.IsError, text)
 	}
 }
