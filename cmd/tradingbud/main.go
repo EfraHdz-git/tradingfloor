@@ -6,6 +6,8 @@
 //
 //	TRADINGBUD_ENV   local (default) or cloud
 //	PORT             listen port (default 8080)
+//	PUBLIC_URL       address people and AI clients use (default http://localhost:PORT)
+//	BOOTSTRAP_INVITE owner invite code used while there are no users (from Secret Manager)
 //	TRADINGBUD_DB    SQLite path (default tradingbud.db)
 //	CAPITAL_ENV      demo (default) or live
 //	CAPITAL_API_KEY, CAPITAL_IDENTIFIER, CAPITAL_PASSWORD
@@ -24,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/EfraHdz-git/tradingbud/internal/auth"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/httpserver"
 	"github.com/EfraHdz-git/tradingbud/internal/logging"
@@ -47,12 +50,12 @@ func run() error {
 	env := getenv("TRADINGBUD_ENV", "local")
 	log := logging.New(os.Stdout, "tradingbud", env)
 
-	// Until OAuth and passkey sign-in exist (phase 1, next step), the server only
-	// listens on this machine. It refuses to start anywhere else.
+	host := "127.0.0.1" // local: this machine only
 	if env != "local" {
-		return errors.New("only TRADINGBUD_ENV=local is supported until sign-in (OAuth + passkey) is in place")
+		host = "0.0.0.0" // cloud: Cloud Run's front end terminates TLS
 	}
-	host := "127.0.0.1"
+	port := getenv("PORT", "8080")
+	publicURL := getenv("PUBLIC_URL", "http://localhost:"+port)
 
 	creds := capital.Credentials{APIKey: os.Getenv("CAPITAL_API_KEY"),
 		Identifier: os.Getenv("CAPITAL_IDENTIFIER"), Password: os.Getenv("CAPITAL_PASSWORD")}
@@ -73,17 +76,25 @@ func run() error {
 	}
 	defer st.Close()
 
+	if err := bootstrap(ctx, st, env, publicURL); err != nil {
+		return err
+	}
+	au, err := auth.New(st, publicURL, log)
+	if err != nil {
+		return err
+	}
 	mcpSrv := mcpserver.New(st, capital.New(base, creds), log)
 	mux := httpserver.NewMux("tradingbud", map[string]httpserver.ReadyCheck{
 		"db": func(ctx context.Context) error { return st.DB().PingContext(ctx) },
 	})
-	mux.Handle("/mcp", mcpSrv.Handler())
+	au.Routes(mux)
+	mux.Handle("/mcp", au.RequireBearer(mcpSrv.Handler()))
 
-	srv := &http.Server{Addr: fmt.Sprintf("%s:%s", host, getenv("PORT", "8080")), Handler: mux,
+	srv := &http.Server{Addr: fmt.Sprintf("%s:%s", host, port), Handler: mux,
 		ReadHeaderTimeout: 10 * time.Second}
 	errc := make(chan error, 1)
 	go func() {
-		log.Info("listening", "addr", srv.Addr, "capital_env", getenv("CAPITAL_ENV", "demo"), "version", httpserver.Version)
+		log.Info("listening", "addr", srv.Addr, "public_url", publicURL, "capital_env", getenv("CAPITAL_ENV", "demo"), "version", httpserver.Version)
 		errc <- srv.ListenAndServe()
 	}()
 	select {
@@ -94,6 +105,28 @@ func run() error {
 	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	return srv.Shutdown(sctx)
+}
+
+// bootstrap makes sure the first person can join as owner while there are no
+// users: with BOOTSTRAP_INVITE (Secret Manager) in the cloud, or with a fresh
+// code printed to this terminal when running locally.
+func bootstrap(ctx context.Context, st *store.Store, env, publicURL string) error {
+	n, err := st.CountUsers(ctx)
+	if err != nil || n > 0 {
+		return err
+	}
+	if code := os.Getenv("BOOTSTRAP_INVITE"); code != "" {
+		return st.EnsureInvite(ctx, code, "owner", 7*24*time.Hour)
+	}
+	if env != "local" {
+		return errors.New("no users yet: set BOOTSTRAP_INVITE so the owner can join")
+	}
+	code, err := st.CreateInvite(ctx, "", "owner", "local bootstrap", time.Hour, 1)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("\nNo users yet. Open this link within an hour to create the owner passkey:\n  %s/join?invite=%s\n\n", publicURL, code)
+	return nil
 }
 
 // loadEnvFile sets variables from KEY=VALUE lines without overriding ones

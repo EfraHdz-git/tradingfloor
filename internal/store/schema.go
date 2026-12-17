@@ -165,4 +165,14 @@ CREATE TABLE audit_log (
     created_at INTEGER NOT NULL
 );
 `,
+	// 2: full passkey credentials and browser sessions for the sign-in pages.
+	`
+ALTER TABLE passkeys ADD COLUMN credential_json TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE web_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id),
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+`,
 }

@@ -36,15 +36,15 @@ func TestInviteRedeemOnceAndExpire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	u, err := s.RedeemInvite(ctx, " "+code+" ", "Efraim") // tolerant of spaces
+	u, err := s.RedeemInvite(ctx, " "+code+" ", "", "Efraim") // tolerant of spaces
 	if err != nil || u.Role != "owner" {
 		t.Fatalf("redeem: %v %+v", err, u)
 	}
-	if _, err := s.RedeemInvite(ctx, code, "Someone else"); !errors.Is(err, ErrInviteInvalid) {
+	if _, err := s.RedeemInvite(ctx, code, "", "Someone else"); !errors.Is(err, ErrInviteInvalid) {
 		t.Fatalf("second use should fail, got %v", err)
 	}
 	expired, _ := s.CreateInvite(ctx, u.ID, "member", "", -time.Minute, 1)
-	if _, err := s.RedeemInvite(ctx, expired, "Late"); !errors.Is(err, ErrInviteInvalid) {
+	if _, err := s.RedeemInvite(ctx, expired, "", "Late"); !errors.Is(err, ErrInviteInvalid) {
 		t.Fatalf("expired invite should fail, got %v", err)
 	}
 	if n, _ := s.CountUsers(ctx); n != 1 {

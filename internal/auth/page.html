@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TradingBud</title>
+<style>
+  :root { color-scheme: light dark; --accent: #2f6fed; }
+  body { font: 16px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; margin: 0; display: grid; place-items: center; min-height: 100vh; }
+  main { width: min(420px, 92vw); padding: 28px; border: 1px solid #8884; border-radius: 14px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 8px 0; color: #888; }
+  label { display: block; margin: 14px 0 4px; font-size: 14px; }
+  input { width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border-radius: 8px; border: 1px solid #8886; }
+  button { width: 100%; margin-top: 18px; padding: 12px; font-size: 16px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
+  button.secondary { background: transparent; color: inherit; border: 1px solid #8886; }
+  .err { color: #d33; } .ok { color: #2a2; } [hidden] { display: none; }
+  .who { font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>TradingBud</h1>
+
+  <section id="join" hidden>
+    <p>Join with your invite code. You'll create a passkey (Face ID, fingerprint or your device PIN); there is no password.</p>
+    <label for="invite">Invite code</label><input id="invite" autocomplete="off">
+    <label for="name">Your name</label><input id="name" autocomplete="name">
+    <button id="joinBtn">Create my passkey</button>
+  </section>
+
+  <section id="signin" hidden>
+    <p>Sign in with your passkey.</p>
+    <button id="signinBtn">Sign in</button>
+  </section>
+
+  <section id="consent" hidden>
+    <p><span class="who" id="client"></span> wants to use TradingBud on your behalf: read your market data, account and positions,
+      and prepare trades. Every trade still needs your passkey approval.</p>
+    <p>It will receive access at <span class="who" id="host"></span>.</p>
+    <button id="allowBtn">Allow</button>
+    <button id="denyBtn" class="secondary">Cancel</button>
+  </section>
+
+  <section id="done" hidden><p class="ok" id="doneMsg"></p></section>
+  <p class="err" id="err"></p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+const b64u = {
+  enc: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+  dec: (s) => { s = s.replace(/-/g, '+').replace(/_/g, '/'); s += '='.repeat((4 - s.length % 4) % 4);
+                return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); },
+};
+async function api(path, body) {
+  const r = await fetch(path, { method: body === undefined ? 'GET' : 'POST', credentials: 'same-origin',
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || data.error_description || ('HTTP ' + r.status));
+  return data;
+}
+function show(id) { ['join', 'signin', 'consent', 'done'].forEach((s) => $(s).hidden = s !== id); $('err').textContent = ''; }
+function failed(e) { $('err').textContent = e.message || String(e); }
+
+async function createPasskey(begin) {
+  const pk = begin.options.publicKey;
+  pk.challenge = b64u.dec(pk.challenge);
+  pk.user.id = b64u.dec(pk.user.id);
+  (pk.excludeCredentials || []).forEach((c) => c.id = b64u.dec(c.id));
+  const cred = await navigator.credentials.create({ publicKey: pk });
+  return JSON.stringify({ id: cred.id, rawId: b64u.enc(cred.rawId), type: cred.type,
+    response: { clientDataJSON: b64u.enc(cred.response.clientDataJSON), attestationObject: b64u.enc(cred.response.attestationObject),
+                transports: cred.response.getTransports ? cred.response.getTransports() : [] } });
+}
+async function usePasskey(begin) {
+  const pk = begin.options.publicKey;
+  pk.challenge = b64u.dec(pk.challenge);
+  (pk.allowCredentials || []).forEach((c) => c.id = b64u.dec(c.id));
+  const cred = await navigator.credentials.get({ publicKey: pk });
+  return JSON.stringify({ id: cred.id, rawId: b64u.enc(cred.rawId), type: cred.type,
+    response: { clientDataJSON: b64u.enc(cred.response.clientDataJSON), authenticatorData: b64u.enc(cred.response.authenticatorData),
+                signature: b64u.enc(cred.response.signature), userHandle: cred.response.userHandle ? b64u.enc(cred.response.userHandle) : null } });
+}
+async function signIn() {
+  const begin = await api('/api/signin/begin', {});
+  return api('/api/signin/finish?ceremony=' + begin.ceremony, await usePasskey(begin));
+}
+
+async function consentView() {
+  try { await api('/api/me'); } catch { show('signin'); $('signinBtn').onclick = () => signIn().then(consentView).catch(failed); return; }
+  const params = Object.fromEntries(['client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'response_type'].map((k) => [k, q.get(k) || '']));
+  try {
+    const info = await api('/api/oauth/client?' + new URLSearchParams(params));
+    $('client').textContent = info.name; $('host').textContent = info.redirect_host; show('consent');
+  } catch (e) { show('done'); $('doneMsg').textContent = ''; failed(e); return; }
+  $('allowBtn').onclick = () => api('/api/oauth/consent', params).then((r) => location.assign(r.redirect)).catch(failed);
+  $('denyBtn').onclick = () => { show('done'); $('doneMsg').textContent = 'Cancelled. You can close this page.'; };
+}
+
+if (location.pathname === '/join') {
+  show('join'); $('invite').value = q.get('invite') || '';
+  $('joinBtn').onclick = async () => {
+    try {
+      const begin = await api('/api/join/begin', { invite: $('invite').value, name: $('name').value });
+      const r = await api('/api/join/finish?ceremony=' + begin.ceremony, await createPasskey(begin));
+      show('done'); $('doneMsg').textContent = 'Welcome, ' + r.name + '. Your passkey is ready; you can now connect Claude or ChatGPT.';
+    } catch (e) { failed(e); }
+  };
+} else if (location.pathname === '/oauth/authorize') {
+  consentView();
+} else {
+  show('signin');
+  $('signinBtn').onclick = () => signIn().then((r) => { show('done'); $('doneMsg').textContent = 'Signed in as ' + r.name + '.'; }).catch(failed);
+}
+</script>
+</body>
+</html>

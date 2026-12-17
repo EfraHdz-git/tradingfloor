@@ -138,8 +138,10 @@ func (s *Store) CreateInvite(ctx context.Context, createdBy, role, note string, 
 
 var ErrInviteInvalid = errors.New("invite code is invalid, expired or used up")
 
-// RedeemInvite creates a user from a valid invite, atomically.
-func (s *Store) RedeemInvite(ctx context.Context, code, displayName string) (*User, error) {
+// RedeemInvite creates a user from a valid invite, atomically. userID is the
+// id chosen when passkey registration began (it is the passkey's user handle);
+// empty means generate one.
+func (s *Store) RedeemInvite(ctx context.Context, code, userID, displayName string) (*User, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -159,7 +161,10 @@ func (s *Store) RedeemInvite(ctx context.Context, code, displayName string) (*Us
 	if err := tx.QueryRowContext(ctx, "SELECT role FROM invites WHERE code_hash = ?", h).Scan(&role); err != nil {
 		return nil, err
 	}
-	u := &User{ID: NewID("usr"), DisplayName: displayName, Role: role, Status: "active"}
+	if userID == "" {
+		userID = NewID("usr")
+	}
+	u := &User{ID: userID, DisplayName: displayName, Role: role, Status: "active"}
 	if _, err := tx.ExecContext(ctx, "INSERT INTO users (id, display_name, role, status, created_at) VALUES (?, ?, ?, 'active', ?)",
 		u.ID, u.DisplayName, u.Role, s.now().Unix()); err != nil {
 		return nil, err
