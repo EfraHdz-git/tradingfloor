@@ -279,3 +279,26 @@ No ML. Everything below is fixed before the run; every row is reported.
 - About 850 configurations are tested, so a few lucky discovery passes are
   expected; the confirmation and 2026 steps exist to remove them. Commodity
   finalists must also pass the futures-roll check before any live use.
+
+## Results, round 6 (strategy per instrument), 2026-12-17: nothing passed
+
+803 configurations (11 instruments × 13 strategies × H4/D × exits).
+`ml/data/walkforward/round6_results.csv` has every row.
+
+- Discovery (2018–22): 89 configurations reached +0.10R per trade, but only one
+  also reached t ≥ 2.5, and it had 47 trades. **None passed.**
+- Only 4 of 803 configurations reached t ≥ 2 in discovery. With no edge anywhere,
+  chance alone would give about 18. The results look like no edge plus costs.
+- The best discovery results mostly reversed in 2023–25 (silver daily EMA50
+  bounce +0.56R → -0.10R; US500 H4 range breakout +0.25R → -0.03R).
+- Consistent in both periods but below the bar (hypotheses only, not passes):
+  US500 H4 EMA crossover 1:3 (+0.23R, then +0.18R in 3 of 3 years); NATURALGAS
+  daily BOS-with-trend 1:2 (+0.27R, then +0.25R); GBPUSD H4 RSI reversal 1:3
+  (+0.25R, then +0.19R).
+- The NATURALGAS EMA21 bounce has too few trades in 2018–22 (about 52) to qualify
+  under these rules; it stays a paper-trading candidate only.
+
+Conclusion: TradeLab's technical setups, on any of 11 markets, do not show an edge
+that survives this test. This matches the literature (`research-papers.md`):
+single-market technical rules rarely survive data-snooping corrections; the
+documented edges are diversified trend following and carry.
