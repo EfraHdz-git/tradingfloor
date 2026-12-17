@@ -17,14 +17,16 @@ ML = Path(__file__).resolve().parents[1]
 INSTRUMENTS = ["US100", "US500", "NATURALGAS", "OIL_CRUDE", "GOLD", "SILVER", "COPPER",
                "EURUSD", "GBPUSD", "USDJPY", "AUDUSD"]
 SPREAD = {"US100": 1.8, "US500": 0.4, "NATURALGAS": 0.005, "OIL_CRUDE": 0.04, "GOLD": 0.50,
-          "SILVER": 0.05, "COPPER": 0.006, "EURUSD": 0.00007, "GBPUSD": 0.00013,
+          "SILVER": 0.05, "COPPER": 0.006, "EURUSD": 0.00007, "GBPUSD": 0.00014,
           "USDJPY": 0.012, "AUDUSD": 0.00006}
 # Daily overnight funding as (long, short); positive = cost, negative = credit.
 # From Capital.com instrument pages (2026-12-17). Instruments not yet checked use
 # the conservative registered default of 0.02% a day in both directions.
 FUNDING = {"NATURALGAS": (0.00011, 0.00011), "OIL_CRUDE": (0.00011, 0.00011),
            "GOLD": (0.00016, -0.000079), "SILVER": (0.00015, -0.000072),
-           "US100": (0.00023, -0.0000087), "US500": (0.00023, -0.0000087)}
+           "US100": (0.00023, -0.0000087), "US500": (0.00023, -0.0000087),
+           "EURUSD": (0.000085, -0.0000031), "GBPUSD": (0.000043, 0.000039),
+           "USDJPY": (-0.000036, 0.00012), "AUDUSD": (0.000025, 0.000058)}
 FUNDING_DEFAULT = (0.0002, 0.0002)
 TARGET_VOL = 0.10 / np.sqrt(len(INSTRUMENTS))
 CAP, REBALANCE, VOL_WINDOW = 3.0, 5, 60

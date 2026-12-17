@@ -395,3 +395,22 @@ everything, but never reached a profit.
 | MFE regression (round 8) | No edge |
 | **NATURALGAS daily EMA21 bounce, 1 ATR / 3 ATR, fixed exit** | **Candidate**: +0.35R per trade, ~11 trades a year, 8 of 9 years positive (one position at a time) |
 | **Diversified trend following, 11 instruments** | **Edge on price** (Sharpe 0.78), but CFD overnight funding eats it; depends on real funding rates |
+
+### Round 7 re-run with Capital.com's real funding (2026-12-17)
+
+Funding per instrument and direction from Capital.com's instrument pages
+(copper still the 0.02% placeholder); GBPUSD spread corrected to 1.4 pips.
+These are today's rates applied to the whole history, an approximation (rates were
+lower in 2019–2021). 2026 was already seen in the first run, so it's no longer a
+clean holdout for this strategy.
+
+| Variant | Return/yr 2019–25 | Sharpe | Max drawdown | Years + | 2026 |
+|---|---|---|---|---|---|
+| `tsmom12` | +3.0% | 0.27 | -31% | 4/7 | -15.9% |
+| `tsmom_multi` | +0.3% | 0.09 | -31% | 3/7 | +1.5% |
+| `ema50_200` | -4.0% | -0.20 | -48% | 3/7 | -9.0% |
+
+**Fails on Capital.com CFDs.** The price edge (Sharpe 0.78) is mostly consumed by
+funding on long positions in indices and metals (0.016–0.023% a day, about 6–8% a
+year of notional) during their bull markets. Trend following remains viable in
+principle with exchange-traded futures, outside Capital.com.
