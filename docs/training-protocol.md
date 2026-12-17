@@ -483,3 +483,39 @@ Conclusion: this is structural. Index and gold trend returns can't be captured
 on CFDs without paying about 6–8% a year of notional. Ways around it are outside
 CFDs: futures (needs about $50k with micros), or unleveraged ETFs held in cash at
 a stock broker (no financing; long or cash only).
+
+## Round 10 protocol: intraday momentum (fixed before results, 2026-12-17)
+
+Evidence: Gao, Han, Li & Zhou (2018); Baltussen, Da, Lammers & Martens (2021): the
+return from the previous close to shortly before today's close predicts the last
+part of the session (see `research-cfd.md`). Trades open and close the same day,
+before Capital.com's funding time, so no overnight funding is charged.
+
+- Hourly bars, converted to New York time (handles daylight saving). Session
+  "close" per instrument (hourly approximation of the futures close):
+  US100, US500, EURUSD, GBPUSD, USDJPY, AUDUSD: 16:00 ET; OIL_CRUDE,
+  NATURALGAS: 14:00 ET (pit close 14:30); GOLD, SILVER, COPPER: 13:00 ET (13:30).
+- Signal: return from the previous day's close to the start of the last hour
+  (close − 1h). Trade the last hour (close − 1h → close) in the signal's
+  direction; flat otherwise.
+- Variants (2): `all` (trade every day) and `strong` (trade only when |signal|
+  exceeds its trailing 250-day median absolute signal, causal).
+- Costs: one full spread per round trip (round 6 spreads; GBPUSD 1.4 pips).
+- Per instrument and pooled (equal weight per instrument per day):
+  mean net return per trade in basis points, t-stat, hit rate, years positive.
+- Pass (per instrument or pooled): 2018–2025 net t-stat ≥ 2.5 and positive in ≥ 5
+  of 8 years; then positive on 2026 (scored once). 22 instrument rows plus 2
+  pooled rows are reported.
+
+## Round 11 protocol: natural gas on EIA storage days (fixed before results)
+
+- 15-minute NATURALGAS candles (2018–2026), New York time.
+- Report days: Thursdays (the usual 10:30 ET release; holiday shifts ignored, a
+  known source of noise).
+- Signal: return from 10:30 to 11:00 ET. Trade 11:00 → 14:30 ET in the signal's
+  direction (`momentum`); the fade is its mirror image, so one test covers both.
+- Control: the same rule on non-report weekdays (Mon–Wed, Fri) to see whether the
+  effect is specific to report days.
+- Cost: spread 0.005 per round trip.
+- Pass: 2018–2025 net t-stat ≥ 2.0 (one hypothesis), positive in ≥ 5 of 8 years,
+  and stronger than the control; then positive on 2026 (scored once).
