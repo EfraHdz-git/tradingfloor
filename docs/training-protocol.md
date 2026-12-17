@@ -212,3 +212,34 @@ Max hold 30 daily bars (1 ATR stop) or 60 (2 ATR stop). Within an hour the stop 
 checked before any target. Costs: spread plus funding by days held.
 8 configurations. Pass: net ≥ +0.10R per trade on 2018–2025 and positive in ≥ 6
 of 8 years, then positive on 2026 (scored once).
+
+## Results, round 4 (wider stops), 2026-12-17: nothing passed
+
+72 rows in `ml/data/walkforward/round4_results.csv`. Wider stops cut costs per
+trade (NATURALGAS H1: 0.29R at 1 ATR → 0.11R at 3 ATR), but the setups still have
+almost no edge before costs (gross -0.02R to +0.07R on H1/H4), so net stays
+negative on every H1 and H4 row, both instruments. Only NATURALGAS daily with a 2R
+target is slightly positive (+0.02R to +0.05R), below the +0.10R bar. On US100
+daily, longer holds raise funding (up to 0.15R per trade).
+
+## Results, round 5 (exit management, NATURALGAS daily EMA21 bounces), 2026-12-17
+
+| Stop | Exit | Net 2018–25 | Win | Years + | Net 2026 (n) | Pass |
+|---|---|---|---|---|---|---|
+| 1 ATR | **fixed 1:3** | **+0.166R** | 32% | **7/8** | **+0.195R (32)** | **yes** |
+| 1 ATR | breakeven | +0.174R | 24% | 5/8 | +0.106R | no (years) |
+| 1 ATR | partial | +0.066R | 42% | 5/8 | +0.054R | no |
+| 1 ATR | trail | +0.147R | 52% | 5/8 | -0.116R | no |
+| 2 ATR | fixed 1:3 | +0.248R | 40% | 7/8 | -0.027R (28) | no (2026) |
+| 2 ATR | breakeven | +0.106R | 26% | 5/8 | -0.096R | no |
+| 2 ATR | partial | +0.168R | 47% | 7/8 | -0.024R | no (2026) |
+| 2 ATR | trail | +0.048R | 52% | 5/8 | -0.193R | no |
+
+The plain fixed exit (stop 1 ATR, target 3 ATR) is the only configuration that
+passes both tests. Managing the exit raised the win rate but cut the big winners
+this strategy lives on, and made years less consistent. A 2 ATR stop looked
+better on 2018–25 but lost on 2026 (28 trades).
+
+Caveat: this strategy was found by scanning about 180 strategy/timeframe/exit
+combinations. Its 2026 result (+0.195R on 32 trades) is in line but statistically
+weak on its own. Expected yield is modest: about 30 trades and about +5R a year.

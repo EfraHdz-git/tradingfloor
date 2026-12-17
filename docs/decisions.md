@@ -17,3 +17,4 @@
 | 2026-12-15 | Round 3 (natural gas fundamentals) produced no pass | See training-protocol.md. Stop running new ML rounds on these features. |
 | 2026-12-17 | Stop tuning: spend reached MX$3,150 against a MX$2,000 budget | Cost estimates were 3–4× too low. Any further paid run needs a confirmed price and the user's approval. |
 | 2026-12-17 | Gemini trader experiment failed its 2026 test | Base, RL-tuned and long-only Gemini were all no better than taking every setup. See llm-trader-experiment.md. |
+| 2026-12-17 | Candidate strategy: NATURALGAS daily EMA21 bounce, stop 1 ATR, target 3 ATR, fixed exit | Only setup with an edge in 2018–25 (+0.17R, 7/8 years) that held on 2026 (+0.20R). Wider stops and managed exits did not improve it. |
