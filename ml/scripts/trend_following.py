@@ -19,8 +19,13 @@ INSTRUMENTS = ["US100", "US500", "NATURALGAS", "OIL_CRUDE", "GOLD", "SILVER", "C
 SPREAD = {"US100": 1.8, "US500": 0.4, "NATURALGAS": 0.005, "OIL_CRUDE": 0.04, "GOLD": 0.50,
           "SILVER": 0.05, "COPPER": 0.006, "EURUSD": 0.00007, "GBPUSD": 0.00013,
           "USDJPY": 0.012, "AUDUSD": 0.00006}
-FUNDING = {"NATURALGAS": 0.00011}
-FUNDING_DEFAULT = 0.0002
+# Daily overnight funding as (long, short); positive = cost, negative = credit.
+# From Capital.com instrument pages (2026-12-17). Instruments not yet checked use
+# the conservative registered default of 0.02% a day in both directions.
+FUNDING = {"NATURALGAS": (0.00011, 0.00011), "OIL_CRUDE": (0.00011, 0.00011),
+           "GOLD": (0.00016, -0.000079), "SILVER": (0.00015, -0.000072),
+           "US100": (0.00023, -0.0000087), "US500": (0.00023, -0.0000087)}
+FUNDING_DEFAULT = (0.0002, 0.0002)
 TARGET_VOL = 0.10 / np.sqrt(len(INSTRUMENTS))
 CAP, REBALANCE, VOL_WINDOW = 3.0, 5, 60
 
@@ -63,8 +68,10 @@ def backtest(close: pd.DataFrame, variant: str) -> tuple[pd.Series, pd.DataFrame
     spread_frac = pd.DataFrame({i: SPREAD[i] / 2 / filled[i] for i in INSTRUMENTS})
     trade_cost = weights.diff().abs().fillna(weights.abs()) * spread_frac
     days = pd.Series(close.index, index=close.index).diff().dt.days.fillna(1).clip(lower=1)
-    fund_rate = pd.Series({i: FUNDING.get(i, FUNDING_DEFAULT) for i in INSTRUMENTS})
-    funding = held.abs().mul(fund_rate, axis=1).mul(days, axis=0)
+    long_rate = pd.Series({i: FUNDING.get(i, FUNDING_DEFAULT)[0] for i in INSTRUMENTS})
+    short_rate = pd.Series({i: FUNDING.get(i, FUNDING_DEFAULT)[1] for i in INSTRUMENTS})
+    funding = (held.clip(lower=0).mul(long_rate, axis=1)
+               + (-held).clip(lower=0).mul(short_rate, axis=1)).mul(days, axis=0)
     per_inst = gross - trade_cost.fillna(0.0) - funding
     return per_inst.sum(axis=1), per_inst
 
