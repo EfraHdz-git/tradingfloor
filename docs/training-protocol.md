@@ -192,3 +192,23 @@ to develop? The exit analysis showed 68% of H1 stop-outs within 4 hours.
   each for all events and for EMA bounces (72 rows), all reported.
 - **Pass:** net ≥ +0.10R per trade on 2018–2025, positive in ≥ 6 of 8 years, at
   least 100 trades; then it must also be positive on 2026 (scored once).
+
+## Round 5 protocol: exit management (fixed before results, 2026-12-17)
+
+Strategy: NATURALGAS daily EMA21 bounces (both directions), the one setup with a
+baseline edge (+0.17R, 7 of 8 years with stop 1 ATR / target 3 ATR). Entry at the
+first hourly open after the daily bar closes; simulated hour by hour.
+
+Exits (R = initial stop distance; stop of **1 ATR or 2 ATR**, daily ATR):
+
+| Exit | Rule |
+|---|---|
+| `fixed` | stop -1R, target +3R |
+| `breakeven` | as fixed; once price has reached +1R, the stop moves to entry (from the next hour) |
+| `partial` | half closes at +1.5R, the other half at -1R or +3R; the stop is not moved |
+| `trail` | stop -1R; once price has reached +1R, the stop trails 1 ATR behind the best price (from the next hour); no fixed target |
+
+Max hold 30 daily bars (1 ATR stop) or 60 (2 ATR stop). Within an hour the stop is
+checked before any target. Costs: spread plus funding by days held.
+8 configurations. Pass: net ≥ +0.10R per trade on 2018–2025 and positive in ≥ 6
+of 8 years, then positive on 2026 (scored once).
