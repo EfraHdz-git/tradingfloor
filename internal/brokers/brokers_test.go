@@ -24,6 +24,12 @@ func (f *fakeClient) Candles(context.Context, string, string, int) ([]capital.Ca
 	return nil, nil
 }
 func (f *fakeClient) Positions(context.Context) ([]capital.Position, error) { return nil, nil }
+func (f *fakeClient) CandlesRange(context.Context, string, string, time.Time, time.Time) ([]capital.Candle, error) {
+	return nil, nil
+}
+func (f *fakeClient) Transactions(context.Context, time.Time, time.Time) ([]capital.Transaction, error) {
+	return nil, nil
+}
 func (f *fakeClient) Accounts(context.Context) ([]capital.Account, error) {
 	if f.creds.Password != "right" {
 		return nil, capital.ErrAuth

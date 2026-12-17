@@ -23,9 +23,12 @@ func NewMux(service string, checks map[string]ReadyCheck) *http.ServeMux {
 
 	// Liveness: the process is up. Never touches dependencies, so a database
 	// outage does not make Cloud Run restart healthy containers in a loop.
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+	// /health too: Cloud Run's front end reserves some paths ending in "z".
+	health := func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": service, "version": Version})
-	})
+	}
+	mux.HandleFunc("GET /healthz", health)
+	mux.HandleFunc("GET /health", health)
 
 	// Readiness: dependencies answer.
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {

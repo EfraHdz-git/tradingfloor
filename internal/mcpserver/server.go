@@ -172,6 +172,8 @@ func (s *Server) Handler() http.Handler {
 			return nil, &positionsOut{Count: len(p), Positions: p}, nil
 		})
 
+	s.addAnalysisTools(srv)
+
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }

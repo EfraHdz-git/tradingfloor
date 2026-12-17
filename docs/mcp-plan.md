@@ -55,7 +55,7 @@ Reused from Owlid (Go, `VisualCodeProjects/owlid`):
 | Group | Tool | Notes |
 |---|---|---|
 | Market | `get_quote`, `get_candles(epic, resolution, lookback)` | 1m to daily; data the chat can chart |
-| | `get_indicators`, `scan_setups(epic, timeframe)` | EMA 9/21/50, RSI, ATR, swings, levels; the EMA21 bounce detector from the research |
+| | `get_indicators(epic, resolution)`, `scan_setups(epic)` | EMA 9/21/50, RSI, ATR, trend, swing highs/lows; daily EMA bounces on the last closed UTC day, with a 1 ATR stop / 3 ATR target plan for the tested NG EMA21 bounce |
 | Context | `get_gas_storage`, `get_weather_demand`, `get_economic_calendar`, `get_news` | news screened by Model Armor and marked untrusted |
 | Account | `get_account`, `list_positions`, `get_position` | live P&L, margin |
 | Trading | `preview_trade(epic, direction, size)` | size, margin, cost; no order |
@@ -64,7 +64,7 @@ Reused from Owlid (Go, `VisualCodeProjects/owlid`):
 | | `set_stop(position_id, level or max_loss)`, `remove_stop(position_id)` | optional broker-side stop, on request |
 | | `halt_trading` | kill switch; no approval needed (only reduces risk) |
 | Alerts | `set_alert(position_id, profit_pct or loss_pct or price)`, `list_alerts`, `cancel_alert` | push to the phone when one fires |
-| Performance | `get_performance(period)`, `get_trade_history(from, to)` | wins, losses, P&L by week and instrument; raw rows for charts |
+| Performance | `get_performance(days)`, `get_trade_history(days, type)` | wins, losses, win rate, P&L, funding, by instrument; raw rows for charts |
 
 Annotations: `readOnlyHint` on read tools; `destructiveHint` on `place_trade`,
 `close_position`, `set_stop`, `remove_stop`.
@@ -82,9 +82,23 @@ Cloud Run, 1 small always-on instance (about 0.25–0.5 vCPU, 256–512 MB), plu
 small Cloud Storage bucket, Secret Manager and Model Armor calls: on the order of
 US$10–25 a month.
 
+## Deployment notes (live since 2026-12-17)
+- Cloud Run service `tradingbud`, us-central1, project `codetrend-personal-tradelab`,
+  min = max = 1 instance, request-based billing; SQLite replicated to GCS by Litestream.
+- The organization blocks `allUsers`, so public access uses
+  `gcloud run services update tradingbud --no-invoker-iam-check`; OAuth protects `/mcp`.
+- The location policy allows US regions only: secrets use user-managed replication in
+  us-central1 (`tradingbud-master-key`, `tradingbud-bootstrap-invite`).
+- Domain mapping `tradingbud.codetrend.com` (CNAME to ghs.googlehosted.com in Route 53)
+  must be created by a verified domain owner (admin), not the service account.
+- Cloud Run reserves `/healthz`; use `/health` (liveness) and `/readyz` (database).
+- Broker credentials are per user, entered on `/connect`, sealed with AES-256-GCM in
+  the database; the chat never sees them.
+
 ## Phases
 1. **Read-only:** market, account and performance tools; OAuth + passkey
-   sign-in; deployed to Cloud Run; connected to Claude and ChatGPT; demo account.
+   sign-in; deployed to Cloud Run; connected to Claude and ChatGPT. Done; runs on the
+   live account (read-only).
 2. **Trading and alerts:** preview, place, close and stops with passkey approval;
    limits; the alert monitor and ntfy push.
 3. **Context:** gas storage, weather, calendar, news (with Model Armor).

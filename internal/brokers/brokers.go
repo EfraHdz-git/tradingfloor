@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/sealer"
@@ -23,6 +24,8 @@ type Client interface {
 	Candles(ctx context.Context, epic, resolution string, max int) ([]capital.Candle, error)
 	Accounts(ctx context.Context) ([]capital.Account, error)
 	Positions(ctx context.Context) ([]capital.Position, error)
+	CandlesRange(ctx context.Context, epic, resolution string, from, to time.Time) ([]capital.Candle, error)
+	Transactions(ctx context.Context, from, to time.Time) ([]capital.Transaction, error)
 }
 
 type Registry struct {

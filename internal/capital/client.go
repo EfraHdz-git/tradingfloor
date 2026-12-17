@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"sync"
 	"time"
 )
@@ -290,4 +291,110 @@ func (c *Client) Positions(ctx context.Context) ([]Position, error) {
 			Currency: p.Position.Currency, Bid: p.Market.Bid, Offer: p.Market.Offer, OpenedUTC: p.Position.CreatedDateUTC})
 	}
 	return out, nil
+}
+
+// CandlesRange returns bars between from and to (UTC), paging past the
+// 1,000-bar limit per request. Oldest first, no duplicates.
+func (c *Client) CandlesRange(ctx context.Context, epic, resolution string, from, to time.Time) ([]Candle, error) {
+	step, ok := Resolutions[resolution]
+	if !ok {
+		return nil, fmt.Errorf("unknown resolution %q", resolution)
+	}
+	type side struct{ Bid, Ask float64 }
+	var out []Candle
+	seen := map[time.Time]bool{}
+	for start := from.UTC(); start.Before(to); {
+		end := start.Add(step * 999)
+		if end.After(to) {
+			end = to.UTC()
+		}
+		var r struct {
+			Prices []struct {
+				SnapshotTimeUTC  string  `json:"snapshotTimeUTC"`
+				OpenPrice        side    `json:"openPrice"`
+				HighPrice        side    `json:"highPrice"`
+				LowPrice         side    `json:"lowPrice"`
+				ClosePrice       side    `json:"closePrice"`
+				LastTradedVolume float64 `json:"lastTradedVolume"`
+			} `json:"prices"`
+		}
+		q := url.Values{"resolution": {resolution}, "max": {"1000"},
+			"from": {start.Format("2006-01-02T15:04:05")}, "to": {end.Format("2006-01-02T15:04:05")}}
+		if err := c.get(ctx, "/api/v1/prices/"+url.PathEscape(epic), q, &r); err != nil {
+			return nil, err
+		}
+		mid := func(s side) float64 { return (s.Bid + s.Ask) / 2 }
+		for _, p := range r.Prices {
+			t, err := time.Parse("2006-01-02T15:04:05", p.SnapshotTimeUTC)
+			if err != nil || seen[t] {
+				continue
+			}
+			seen[t] = true
+			out = append(out, Candle{Time: t.UTC(), Open: mid(p.OpenPrice), High: mid(p.HighPrice),
+				Low: mid(p.LowPrice), Close: mid(p.ClosePrice), Volume: p.LastTradedVolume})
+		}
+		start = end
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
+	return out, nil
+}
+
+// Transaction is one entry of the account's money history. For TRADE entries
+// Amount is the realized profit or loss, in the account currency.
+type Transaction struct {
+	Date       string  `json:"date_utc"`
+	Type       string  `json:"type"`
+	Instrument string  `json:"instrument,omitempty"`
+	DealID     string  `json:"deal_id,omitempty"`
+	Amount     float64 `json:"amount"`
+	Currency   string  `json:"currency,omitempty"`
+	Reference  string  `json:"reference,omitempty"`
+	Note       string  `json:"note,omitempty"`
+}
+
+// Transactions returns the account history between from and to.
+func (c *Client) Transactions(ctx context.Context, from, to time.Time) ([]Transaction, error) {
+	var r struct {
+		Transactions []map[string]any `json:"transactions"`
+	}
+	q := url.Values{"from": {from.UTC().Format("2006-01-02T15:04:05")}, "to": {to.UTC().Format("2006-01-02T15:04:05")}}
+	if err := c.get(ctx, "/api/v1/history/transactions", q, &r); err != nil {
+		return nil, err
+	}
+	out := make([]Transaction, 0, len(r.Transactions))
+	for _, t := range r.Transactions {
+		out = append(out, Transaction{
+			Date: str(t, "dateUtc", "dateUTC", "date"), Type: str(t, "transactionType", "type"),
+			Instrument: str(t, "instrumentName", "epic"), DealID: str(t, "dealId"),
+			Amount: num(t, "size", "amount"), Currency: str(t, "currency"),
+			Reference: str(t, "reference"), Note: str(t, "note"),
+		})
+	}
+	return out, nil
+}
+
+// str and num read the first present key; Capital.com's field names vary
+// across endpoints and some numbers arrive as strings.
+func str(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k]; ok && v != nil {
+			return fmt.Sprint(v)
+		}
+	}
+	return ""
+}
+
+func num(m map[string]any, keys ...string) float64 {
+	for _, k := range keys {
+		switch v := m[k].(type) {
+		case float64:
+			return v
+		case string:
+			var f float64
+			if _, err := fmt.Sscan(v, &f); err == nil {
+				return f
+			}
+		}
+	}
+	return 0
 }
