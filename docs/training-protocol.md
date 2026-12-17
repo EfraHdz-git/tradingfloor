@@ -414,3 +414,27 @@ clean holdout for this strategy.
 funding on long positions in indices and metals (0.016–0.023% a day, about 6–8% a
 year of notional) during their bull markets. Trend following remains viable in
 principle with exchange-traded futures, outside Capital.com.
+
+## Exploratory: trend following with CME micro futures (Tradovate), 2026-12-17
+
+Not pre-registered (variant chosen after round 7; 2026 already seen). Whole
+contracts, commissions about $1 per side, one tick slippage per side, roll costs,
+carry estimated as the midpoint of Capital.com's long/short funding (removes the
+broker markup). Prices are the Capital.com series, so index and metal futures
+carry is approximated.
+
+Without currency futures (MES, MNQ, MGC, MCL, MHG), 2019–2025:
+
+| Account | Vol target | Markets held | Return/yr | Sharpe | Max DD | 2026 |
+|---|---|---|---|---|---|---|
+| $10k | 10% / 20% | 0 / 0.6 | — / -1.0% | — / 0.00 | — / -33% | — / -31% |
+| $25k | 10% / 20% | 1.8 / 4.0 | +2.4% / +11.5% | 0.26 / 0.54 | -33% / -37% | -9% / -25% |
+| $50k | 10% / 20% | 4.1 / 4.9 | +7.4% / +8.9% | 0.60 / 0.45 | -19% / -42% | -13% / -19% |
+
+With currency micros (M6E, M6B, M6A) added: $50k at 10%: +7.9%/yr, Sharpe 0.60,
+max DD -20%, 6 of 7 years positive, 2026 -19%.
+
+Reading: below about $25k the portfolio can hardly hold positions; at $50k it
+resembles published trend-following results (Sharpe about 0.6, drawdowns about
+20%), but every configuration lost in 2026. Needs real futures prices before any
+money; best run first as a free paper portfolio.
