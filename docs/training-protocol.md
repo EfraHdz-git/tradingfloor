@@ -519,3 +519,23 @@ before Capital.com's funding time, so no overnight funding is charged.
 - Cost: spread 0.005 per round trip.
 - Pass: 2018–2025 net t-stat ≥ 2.0 (one hypothesis), positive in ≥ 5 of 8 years,
   and stronger than the control; then positive on 2026 (scored once).
+
+## Results, rounds 10 and 11 (2026-12-17): nothing passed
+
+**Intraday momentum (hourly approximation, last hour of the session):**
+- The effect shows up **before costs only in the US indices**: US100 +3.2 bps per
+  day, US500 +2.1 bps, in line with the literature's sign but smaller (the papers
+  trade the last 30 minutes).
+- After spread: US100 +1.7 bps (t 1.5, 4 of 8 years positive), US500 +1.1 bps
+  (t 1.1, 5 of 8). Below the bar (t ≥ 2.5); both negative in 2026 (about -2.4 bps).
+- Every other instrument is negative after spread. For silver and copper the
+  spread (about 11 bps) is larger than the typical last-hour move.
+- Pooled: -6.0 bps per day (t -19), dominated by commodity spreads.
+
+**Natural gas on EIA storage Thursdays (15-minute):** -4.8 bps per trade (t -0.5,
+2 of 8 years positive). Not better than the control days (-15.1 bps). No
+continuation or fade edge after the 10:30 release in this form.
+
+Open thread (not a pass): the US-index intraday effect is positive before costs.
+A faithful test of the published version (signal at 15:30 ET, trade the last 30
+minutes) needs 5- or 15-minute US100/US500 data from the Capital.com API.
