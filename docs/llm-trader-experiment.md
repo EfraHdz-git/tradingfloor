@@ -262,3 +262,24 @@ where the decision proved right (TAKE and profit, or SKIP and loss): 1,484
 examples (440 TAKE, 1,044 SKIP), its own reasons and confidences. Val file: 263
 right answers from 2025 (loss monitoring only). About 0.7M tokens per epoch, 3
 epochs. Job: `projects/1056679835250/locations/us-central1/tuningJobs/1207445401464995840`.
+
+## Results: RL pilot on val (2025), 2026-12-16
+
+Pilot finished in 62 minutes (checkpoints at steps 10 and 20; scored the final).
+Endpoint `projects/1056679835250/locations/us/endpoints/7142603455893340160`.
+
+| Arm (all TAKE decisions) | TAKEs | Mean R | 90% range | Longs | Shorts |
+|---|---|---|---|---|---|
+| Base Gemini | 153 | +0.137 | -0.050 to +0.325 | +0.245 (100) | -0.067 (53) |
+| **RL pilot** | 93 | **+0.278** | **+0.047 to +0.526** | +0.400 (60) | +0.057 (33) |
+
+Sequenced (one position at a time): 38 trades, win 52.6%, PF 1.75, +0.374R per
+trade, +14.2R, max drawdown 4.2R (NATURALGAS +0.695R, US100 +0.141R).
+
+- First arm whose 90% range sits entirely above zero on 2025.
+- Better than base with probability ~0.89 (paired bootstrap); not conclusive.
+- More selective: kept 34% of winning candidates (base 49%). The 70% coverage
+  guard in the charter would fail; revisit whether that guard fits a filter that
+  is meant to be choosy.
+- Caveat: four arms have now been compared on 2025, so the best of them is
+  slightly flattered. 2026 decides.
