@@ -572,3 +572,21 @@ The "strong signal" variant is also negative. In 2024–2026 the last 30 minutes
 on US indices tended to **reverse** the day's move rather than continue it.
 The hourly test (round 10) found a small positive effect over 2018–2025, so the
 effect has faded or flipped in recent years. Not a strategy.
+
+## Round 13 protocol: open and close of the New York session (fixed before results, 2026-12-17)
+
+Data: Capital.com 15-minute candles, US100 and US500, 2024–2026. New York time.
+
+| Rule | Signal | Trade |
+|---|---|---|
+| `gap15` | sign of the overnight gap (16:00 close → 9:30 open) | 9:30 → 9:45 |
+| `orb15` | sign of the first 15-minute candle (9:30–9:45) | enter at the 9:45 open; stop at the other end of the first candle; exit at the stop or at 16:00 |
+| `last15` | sign of the day's move (9:30 open → 15:45 open) | 15:45 → 16:00 |
+
+Each rule in two directions, `with` (follow the signal) and `fade` (opposite):
+6 rules × 2 instruments = 12 tests.
+
+- Costs: spread per round trip, **doubled** for trades entered at 9:30 or 9:45
+  (spreads widen at the open): US100 3.6 / 1.8, US500 0.8 / 0.4 points.
+- Pass (per test): 2024–2025 net t-stat ≥ 2.5 (strict, for 12 tests), positive
+  in both years, then positive net in 2026 (not seen for these windows).
