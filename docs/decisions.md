@@ -15,3 +15,4 @@
 | 2026-12-15 | CodeTrade decides only on closed candles | TradeLab scored a ~2-minute-old forming candle at hh:02. |
 | 2026-12-15 | No champion yet: round 1 (H1) and round 2 (H4/D) produced no model that survives the protocol and the 2026 holdout | See training-protocol.md. Stop searching the same features. |
 | 2026-12-15 | Round 3 (natural gas fundamentals) produced no pass | See training-protocol.md. Stop running new ML rounds on these features. |
+| 2026-12-17 | Stop tuning: spend reached MX$3,150 against a MX$2,000 budget | Cost estimates were 3–4× too low. Any further paid run needs a confirmed price and the user's approval. |

@@ -303,3 +303,17 @@ Sequenced: 51 trades, PF 1.03, +0.017R per trade.
 helped.** Imitating answers labelled by single-trade outcomes teaches noise, even
 when the answers are the model's own. Rewarding decisions by their R lets the
 model keep its reasoning and shifts only what it decides. Next steps build on RL.
+
+## Actual cost (billing report, Dec 1–17, 2026)
+
+| Product | Usage cost |
+|---|---|
+| Vertex AI Tuning (SFT v1, RL pilot, SFT v2, plus a cancelled and a failed job) | MX$2,454.51 |
+| Agent Platform Model Garden (about 4,300 Gemini calls for scoring) | MX$696.26 |
+| **Total** | **MX$3,150.77** (about US$175) |
+
+My estimates were roughly 3–4× too low. I used the Gemini 2.0 Flash tuning price
+($5 per million tokens); Gemini 3.5 Flash tuning, and reinforcement tuning with
+sampled answers and thinking, cost far more. Scoring calls came to about MX$0.16
+per call. The project budget (MX$2,000) is exceeded; spending is on the US$300
+credit. **No further tuning without a confirmed per-job price.**
