@@ -590,3 +590,21 @@ Each rule in two directions, `with` (follow the signal) and `fade` (opposite):
   (spreads widen at the open): US100 3.6 / 1.8, US500 0.8 / 0.4 points.
 - Pass (per test): 2024–2025 net t-stat ≥ 2.5 (strict, for 12 tests), positive
   in both years, then positive net in 2026 (not seen for these windows).
+
+## Results, round 13 (NY open and close), 2026-12-17: nothing passed
+
+12 tests, `ml/data/walkforward/round13_results.csv`.
+
+- `gap15` (first 15 minutes, with or against the overnight gap): -1.2 to -2.0 bps
+  net per day on both indices. Gross ≈ 0.
+- `last15` (last 15 minutes, with or against the day): -1.7 to +0.3 bps; the fade
+  is slightly positive in 2025 and 2026 but not significant (t ≤ 0.4).
+- `orb15` (opening-range breakout, stop at the other end of the first candle,
+  exit at 16:00):
+  - **US100, with the first candle: +6.4 bps net per day (2024 +4.1, 2025 +8.8,
+    t 1.86), but -4.8 bps in 2026.** Fails the t ≥ 2.5 and 2026 checks.
+  - US500: about -1.4 bps either way.
+
+The US100 opening-range breakout is the only open-related result with a positive
+sign in more than one year, in line with Zarattini & Aziz, who used 5-minute
+candles. Not a pass.
