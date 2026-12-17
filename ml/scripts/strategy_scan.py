@@ -15,8 +15,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from codetrade_ml import dataset, dataset_tf
-from codetrade_ml import tl_features as f
+from tradingbud_ml import dataset, dataset_tf
+from tradingbud_ml import tl_features as f
 
 ML = Path(__file__).resolve().parents[1]
 INSTRUMENTS = ["US100", "US500", "NATURALGAS", "OIL_CRUDE", "GOLD", "SILVER", "COPPER",

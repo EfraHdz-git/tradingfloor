@@ -1,4 +1,4 @@
-"""One-off export of TradeLab history to Parquet for CodeTrade training.
+"""One-off export of TradeLab history to Parquet for TradingBud training.
 
 Reads the local TradeLab SQL Server copy (Windows auth) and writes
 ml/data/*.parquet (git-ignored), ready to upload to GCS / BigQuery.

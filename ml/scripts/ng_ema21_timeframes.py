@@ -12,8 +12,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from codetrade_ml import dataset
-from codetrade_ml import tl_features as f
+from tradingbud_ml import dataset
+from tradingbud_ml import tl_features as f
 
 ML = Path(__file__).resolve().parents[1]
 SPREAD, FUNDING = 0.005, 0.00011

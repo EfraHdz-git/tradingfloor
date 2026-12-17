@@ -22,8 +22,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
 
-from codetrade_ml import dataset
-from codetrade_ml.evaluation import trading_metrics
+from tradingbud_ml import dataset
+from tradingbud_ml.evaluation import trading_metrics
 
 ML_DIR = Path(__file__).resolve().parents[1]
 TEST_YEARS = [2021, 2022, 2023, 2024, 2025]

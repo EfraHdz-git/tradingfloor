@@ -17,7 +17,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import train_walkforward as tw
 
-from codetrade_ml import dataset, dataset_tf, fundamentals
+from tradingbud_ml import dataset, dataset_tf, fundamentals
 
 INSTRUMENT, TF = "NATURALGAS", "D"
 

@@ -11,7 +11,7 @@ terraform {
     }
   }
   # State bucket is created once by hand, then:
-  # backend "gcs" { bucket = "<project>-tfstate" prefix = "codetrade" }
+  # backend "gcs" { bucket = "<project>-tfstate" prefix = "tradingbud" }
 }
 
 provider "google" {
@@ -42,7 +42,7 @@ resource "google_project_service" "apis" {
 }
 
 resource "google_artifact_registry_repository" "images" {
-  repository_id = "codetrade"
+  repository_id = "tradingbud"
   format        = "DOCKER"
   location      = var.region
   depends_on    = [google_project_service.apis]
@@ -51,8 +51,8 @@ resource "google_artifact_registry_repository" "images" {
 # --- GitHub Actions deploys via Workload Identity Federation (no JSON keys) ---
 
 resource "google_service_account" "deployer" {
-  account_id   = "codetrade-deployer"
-  display_name = "CodeTrade GitHub deployer"
+  account_id   = "tradingbud-deployer"
+  display_name = "TradingBud GitHub deployer"
 }
 
 resource "google_iam_workload_identity_pool" "github" {

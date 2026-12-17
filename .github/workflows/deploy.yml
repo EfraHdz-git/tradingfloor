@@ -34,7 +34,7 @@ jobs:
     if: ${{ vars.GCP_PROJECT_ID != '' }}
     runs-on: ubuntu-latest
     env:
-      REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/codetrade
+      REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/tradingbud
     steps:
       - uses: actions/checkout@v4
 
@@ -63,10 +63,10 @@ jobs:
       # Cloud Run keeps the previous revision; a failed health probe never takes traffic.
       - name: Deploy api
         run: |
-          gcloud run deploy codetrade-api --region "${{ vars.GCP_REGION }}" \
+          gcloud run deploy tradingbud-api --region "${{ vars.GCP_REGION }}" \
             --image "$REGISTRY/api:${{ steps.v.outputs.version }}" --quiet
 
       - name: Deploy worker
         run: |
-          gcloud run deploy codetrade-worker --region "${{ vars.GCP_REGION }}" \
+          gcloud run deploy tradingbud-worker --region "${{ vars.GCP_REGION }}" \
             --image "$REGISTRY/worker:${{ steps.v.outputs.version }}" --quiet

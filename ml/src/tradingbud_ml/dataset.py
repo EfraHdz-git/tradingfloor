@@ -6,7 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from codetrade_ml import tl_features as f
+from tradingbud_ml import tl_features as f
 
 # Assumed typical Capital.com spreads in price points.
 SPREAD = {"US100": 1.8, "US500": 0.6, "NATURALGAS": 0.006}

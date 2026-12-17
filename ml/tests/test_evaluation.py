@@ -1,6 +1,6 @@
 import math
 
-from codetrade_ml.evaluation import PromotionGate, trading_metrics
+from tradingbud_ml.evaluation import PromotionGate, trading_metrics
 
 
 def test_metrics_basic():

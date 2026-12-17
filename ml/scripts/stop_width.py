@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from codetrade_ml import dataset, dataset_tf
+from tradingbud_ml import dataset, dataset_tf
 
 ML = Path(__file__).resolve().parents[1]
 FILES = {"H1": "events_{i}.parquet", "H4": "events_{i}_H4.parquet", "D": "events_{i}_D.parquet"}

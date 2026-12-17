@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from codetrade_ml.dataset import SPREAD, WARMUP, features_at, indicators, simulate
+from tradingbud_ml.dataset import SPREAD, WARMUP, features_at, indicators, simulate
 
 FUNDING_PER_DAY = 0.0002  # 0.02% of notional per day held (assumed)
 MAX_GAP = pd.Timedelta(hours=80)

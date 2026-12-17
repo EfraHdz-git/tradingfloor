@@ -3,8 +3,8 @@ services:
   postgres:
     image: postgres:16
     environment:
-      POSTGRES_DB: codetrade
-      POSTGRES_USER: codetrade
+      POSTGRES_DB: tradingbud
+      POSTGRES_USER: tradingbud
       POSTGRES_PASSWORD: local-dev-only
     ports: ["5432:5432"]
     volumes:

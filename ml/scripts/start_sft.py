@@ -38,7 +38,7 @@ def main() -> None:
         base_model=args.base_model,
         training_dataset=types.TuningDataset(gcs_uri=f"{prefix}/sft_train.jsonl"),
         config=types.CreateTuningJobConfig(
-            tuned_model_display_name=f"codetrade-trader-sft-{args.version}",
+            tuned_model_display_name=f"tradingbud-trader-sft-{args.version}",
             epoch_count=args.epochs,
             validation_dataset=types.TuningValidationDataset(gcs_uri=f"{prefix}/sft_val.jsonl"),
         ),

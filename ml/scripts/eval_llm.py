@@ -25,8 +25,8 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import train_walkforward as tw
 
-from codetrade_ml import dataset, llm_data
-from codetrade_ml.evaluation import trading_metrics
+from tradingbud_ml import dataset, llm_data
+from tradingbud_ml.evaluation import trading_metrics
 
 ML = Path(__file__).resolve().parents[1]
 LLM = ML / "data/llm"

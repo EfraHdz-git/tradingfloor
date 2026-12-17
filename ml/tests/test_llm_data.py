@@ -2,8 +2,8 @@ import re
 
 import numpy as np
 
-from codetrade_ml import dataset, dataset_tf, llm_data
 from tests.test_dataset import synthetic_candles
+from tradingbud_ml import dataset, dataset_tf, llm_data
 
 
 def _prompt():

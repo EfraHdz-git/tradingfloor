@@ -1,4 +1,4 @@
-# CodeTrade
+# TradingBud
 
 An automated trading system on Google Cloud. An ML champion (XGBoost plus rules)
 trades one instrument on Capital.com, and a Gemini challenger competes with it,

@@ -1,4 +1,4 @@
--- CodeTrade initial schema (PostgreSQL 16).
+-- TradingBud initial schema (PostgreSQL 16).
 -- Every user-owned row carries user_id. Broker credentials are NEVER stored
 -- here: broker_accounts.secret_ref names a Secret Manager secret.
 

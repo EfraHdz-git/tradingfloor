@@ -1,6 +1,6 @@
-# CodeTrade architecture
+# TradingBud architecture
 
-CodeTrade is a simpler successor to TradeLab. It trades one instrument (see
+TradingBud is a simpler successor to TradeLab. It trades one instrument (see
 [model-selection.md](model-selection.md)) on Capital.com with two models:
 
 - **ML champion:** an XGBoost classifier plus deterministic rules. It decides entries.

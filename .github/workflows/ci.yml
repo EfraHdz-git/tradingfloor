@@ -20,8 +20,8 @@ jobs:
       - run: go test -race ./...
       - name: Build both images
         run: |
-          docker build --build-arg CMD=api -t codetrade-api .
-          docker build --build-arg CMD=worker -t codetrade-worker .
+          docker build --build-arg CMD=api -t tradingbud-api .
+          docker build --build-arg CMD=worker -t tradingbud-worker .
 
   ml:
     runs-on: ubuntu-latest

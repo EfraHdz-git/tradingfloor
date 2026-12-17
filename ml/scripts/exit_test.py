@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from codetrade_ml import dataset, dataset_tf
+from tradingbud_ml import dataset, dataset_tf
 
 ML = Path(__file__).resolve().parents[1]
 INSTRUMENT, EVENT = "NATURALGAS", "EMA21_BOUNCE"

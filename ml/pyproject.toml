@@ -1,7 +1,7 @@
 [project]
-name = "codetrade-ml"
+name = "tradingbud-ml"
 version = "0.1.0"
-description = "CodeTrade model training, evaluation and inference"
+description = "TradingBud model training, evaluation and inference"
 requires-python = ">=3.11"
 dependencies = [
     "pandas>=2.2",

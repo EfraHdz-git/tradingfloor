@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from codetrade_ml import dataset
+from tradingbud_ml import dataset
 
 
 def synthetic_candles(n=1500, seed=7, epic="US100"):

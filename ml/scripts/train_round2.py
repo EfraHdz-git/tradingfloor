@@ -17,7 +17,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import train_walkforward as tw
 
-from codetrade_ml import dataset, dataset_tf
+from tradingbud_ml import dataset, dataset_tf
 
 VARIANTS = {"US100": ["both", "long"], "NATURALGAS": ["both"], "US500": ["both", "long"]}
 MIN_TRADES = {"H4": 150, "D": 100}

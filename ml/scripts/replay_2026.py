@@ -7,7 +7,7 @@ event with its model score, and simulates outcomes in R:
 
   label   : the exit the model was trained to predict
             (target tier1_mult x ATR, stop 0.75% of price, fixed horizon)
-  bracket : a plain candidate exit for CodeTrade (stop 1 ATR, target 1.5 ATR, 24 bars)
+  bracket : a plain candidate exit for TradingBud (stop 1 ATR, target 1.5 ATR, 24 bars)
 
 R = the stop distance. Spread is charged on every trade. When target and stop
 fall in the same bar, the stop is assumed to hit first.

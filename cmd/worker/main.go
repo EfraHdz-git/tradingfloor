@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/EfraHdz-git/codetrade/internal/config"
-	"github.com/EfraHdz-git/codetrade/internal/httpserver"
-	"github.com/EfraHdz-git/codetrade/internal/logging"
+	"github.com/EfraHdz-git/tradingbud/internal/config"
+	"github.com/EfraHdz-git/tradingbud/internal/httpserver"
+	"github.com/EfraHdz-git/tradingbud/internal/logging"
 )
 
 func main() {

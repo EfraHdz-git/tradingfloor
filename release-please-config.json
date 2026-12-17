@@ -2,7 +2,7 @@
   "packages": {
     ".": {
       "release-type": "simple",
-      "package-name": "codetrade",
+      "package-name": "tradingbud",
       "changelog-path": "CHANGELOG.md"
     }
   }

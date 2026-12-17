@@ -7,7 +7,7 @@ COPY go.mod ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath \
-    -ldflags "-s -w -X github.com/EfraHdz-git/codetrade/internal/httpserver.Version=${VERSION}" \
+    -ldflags "-s -w -X github.com/EfraHdz-git/tradingbud/internal/httpserver.Version=${VERSION}" \
     -o /out/app ./cmd/${CMD}
 
 FROM gcr.io/distroless/static-debian12:nonroot

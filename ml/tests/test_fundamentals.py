@@ -1,6 +1,6 @@
 import pandas as pd
 
-from codetrade_ml import fundamentals
+from tradingbud_ml import fundamentals
 
 
 def test_join_only_uses_values_already_public():

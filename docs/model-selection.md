@@ -1,4 +1,4 @@
-# Model selection: which TradeLab model CodeTrade starts from
+# Model selection: which TradeLab model TradingBud starts from
 
 Source: local copy of the TradeLab production database (backup of 2026-12-14),
 and the model metadata in TradeLab `ml-service/models_metadata/`.
@@ -61,7 +61,7 @@ infrastructure reasons, not performance.
 Several models (AUDUSD, GOLD) are positive per trade in ATRs but negative in
 dollars. Possible causes: costs, scale-in adding size to losing trades, or bad
 recorded data (EURUSD and GBPUSD `entry_atr` values are clearly wrong). This must
-be explained before CodeTrade decides whether to use scale-ins at all.
+be explained before TradingBud decides whether to use scale-ins at all.
 
 ## Decision (2026-12-15)
 
@@ -88,7 +88,7 @@ prediction as a tool, not its own instrument.
    be redone in R (multiples of risk taken).
 3. **No trades from June to September 2026.** The live record has a gap.
 4. **Many trades closed at the broker:** 31 of 88 (USOII) and 35 of 78 (QUINI) exits
-   are `external_closure_recovered`. CodeTrade's monitor must reconcile these
+   are `external_closure_recovered`. TradingBud's monitor must reconcile these
    properly, and the export has to establish what they really were.
 5. **2026 is unseen data for these models** (trained through 2025). That gives a free,
    honest out-of-sample test: score every 2026 hourly bar with the model, simulate

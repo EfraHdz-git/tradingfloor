@@ -29,7 +29,7 @@ type Config struct {
 func Load(service string) (Config, error) {
 	c := Config{
 		Service:         service,
-		Env:             getenv("CODETRADE_ENV", "local"),
+		Env:             getenv("TRADINGBUD_ENV", "local"),
 		DatabaseURL:     os.Getenv("DATABASE_URL"),
 		RedisURL:        os.Getenv("REDIS_URL"),
 		ShutdownTimeout: 15 * time.Second,
@@ -48,7 +48,7 @@ func Load(service string) (Config, error) {
 	}
 
 	if c.Env != "local" && c.DatabaseURL == "" {
-		return c, fmt.Errorf("DATABASE_URL is required when CODETRADE_ENV=%s", c.Env)
+		return c, fmt.Errorf("DATABASE_URL is required when TRADINGBUD_ENV=%s", c.Env)
 	}
 	return c, nil
 }

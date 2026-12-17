@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
 
-from codetrade_ml import dataset, dataset_tf
+from tradingbud_ml import dataset, dataset_tf
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from strategy_scan import FUNDING, FUNDING_DEFAULT, INSTRUMENTS, SPREAD

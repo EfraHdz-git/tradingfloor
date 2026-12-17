@@ -1,8 +1,8 @@
 import numpy as np
 import pandas as pd
 
-from codetrade_ml import dataset, dataset_tf
 from tests.test_dataset import synthetic_candles
+from tradingbud_ml import dataset, dataset_tf
 
 
 def test_resample_buckets_and_close_time():

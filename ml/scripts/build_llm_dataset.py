@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import train_round2
 import train_round3
 
-from codetrade_ml import dataset, dataset_tf, fundamentals, llm_data
+from tradingbud_ml import dataset, dataset_tf, fundamentals, llm_data
 
 ML = Path(__file__).resolve().parents[1]
 OUT = ML / "data/llm"

@@ -25,7 +25,7 @@ import pandas as pd
 from google.auth.transport.requests import AuthorizedSession
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from codetrade_ml import llm_data
+from tradingbud_ml import llm_data
 
 ML = Path(__file__).resolve().parents[1]
 API = "https://{loc}-aiplatform.googleapis.com/v1beta1/projects/{project}/locations/{loc}"
@@ -102,7 +102,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=ML / "data/llm/rl_pilot_train.jsonl")
     ap.add_argument("--train-uri")
     ap.add_argument("--base-model", default="gemini-3.5-flash")
-    ap.add_argument("--name", default="codetrade-trader-rl-pilot")
+    ap.add_argument("--name", default="tradingbud-trader-rl-pilot")
     ap.add_argument("--job")
     a = ap.parse_args()
     if a.action == "build":

@@ -25,7 +25,7 @@ CITIES = {
 
 
 def fetch(url: str) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "codetrade-research"})
+    req = urllib.request.Request(url, headers={"User-Agent": "tradingbud-research"})
     with urllib.request.urlopen(req, timeout=120) as r:
         return r.read()
 

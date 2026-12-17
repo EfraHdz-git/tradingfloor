@@ -9,5 +9,5 @@ variable "region" {
 
 variable "github_repo" {
   type    = string
-  default = "EfraHdz-git/codetrade"
+  default = "EfraHdz-git/tradingbud"
 }
