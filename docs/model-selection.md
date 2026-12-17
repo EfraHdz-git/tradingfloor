@@ -159,3 +159,30 @@ second experiment) with:
 
 The event-detection rules stay: on US100 they carry a small edge on their own
 (PF 1.05 with no ML at all).
+
+## Did TradeLab's 1-minute monitor make the money? (2026-12-17)
+
+Test: TradeLab's 1,190 live entries (Mar–Dec 2026, all models), the monitor's
+actual exits versus simple exits applied to the same entries, measured in hourly
+ATR before spread. 591 trades closed at the broker ("recovered") had the exit
+price stored as the entry price; their real results were rebuilt from recorded
+P&L (currency factor per instrument from normal trades: about 17–18 for USD
+instruments, 0.11 for USDJPY, as expected for MXN). 5 trades with corrupt exit
+prices were dropped.
+
+| Exit on the same entries | Mean per trade | Win rate |
+|---|---|---|
+| Monitor (actual) | -0.005 ATR | 32% |
+| Hold 4 h | +0.037 | 53% |
+| Hold 24 h | -0.103 | 49% |
+| Fixed 1 ATR stop / 1.5 ATR target (hourly, stop first) | +0.113 | 45% |
+
+- The monitor did **worse** than a plain fixed bracket on the same entries
+  (-0.118 ATR per trade; probability it was better: about 0). It was better
+  than holding 24 hours (+0.10 ATR, not statistically clear).
+- Locking +0.13R as soon as a trade reached +0.23R, and the -0.5R emergency stop,
+  cut winners short more than they saved losers.
+- TradeLab's dollar profits came from position sizing (for example natural gas at
+  4,000 units in March), not from an edge in management.
+- Implication: an LLM monitor is not a promising source of edge either; trade
+  management should stay simple and deterministic (broker-side stop and target).
