@@ -627,3 +627,26 @@ Data: Capital.com 5-minute candles, US100 and US500, 2024-01 to 2026-12.
 - Measured in R per trade (each trade risks 1R) and in basis points.
 - Pass (per instrument): 2024–2025 net t-stat ≥ 2.0 (one published hypothesis,
   two instruments), positive in both years, then positive net in 2026.
+
+## Results, round 14 (5-minute opening-range breakout), 2026-12-17: fails
+
+| Instrument | Period | Trades | Net per trade | t | Win | By year (R) |
+|---|---|---|---|---|---|---|
+| US100 | 2024–25 | 514 | +0.027R (+0.6 bps) | 0.24 | 24% | 2024 -0.045, 2025 +0.099 |
+| US100 | 2026 | 249 | -0.054R | -0.41 | 27% | |
+| US500 | 2024–25 | 512 | -0.208R (-1.7 bps) | -1.97 | 18% | 2024 -0.261, 2025 -0.156 |
+| US500 | 2026 | 249 | +0.026R | 0.16 | 22% | |
+
+The published opening-range breakout does not show an edge on Capital.com's
+US100/US500 CFDs in 2024–2026. The 5-minute opening range is narrow (about 10–20
+bps), so the doubled opening spread costs about 0.1R per trade, and the
+gross result is near zero anyway.
+
+## Where the search stands (14 rounds, 2026-12-17)
+
+Every family of retail strategy we could test on this data has failed the
+pre-registered tests: ML and LLM filters, exit management, 13 technical setups
+on 11 markets, trend following (CFD, cost-aware, micro futures), the 1-minute
+monitor, intraday momentum (hourly, 15-minute), natural gas on report days, and
+New York open/close rules including the published opening-range breakout. The
+only survivor is the NATURALGAS daily EMA21 bounce (about 11 trades a year).
