@@ -438,3 +438,28 @@ Reading: below about $25k the portfolio can hardly hold positions; at $50k it
 resembles published trend-following results (Sharpe about 0.6, drawdowns about
 20%), but every configuration lost in 2026. Needs real futures prices before any
 money; best run first as a free paper portfolio.
+
+## Round 9 protocol: cost-aware trend following on CFDs (fixed before results, 2026-12-17)
+
+Idea: funding is a cost per unit of notional, so its drag on a trend position is
+funding ÷ volatility ("drag": the Sharpe lost by holding that position for a
+year). It differs by market and direction (Capital.com rates, 2026-12-17): about
+0.07–0.09 for natural gas and oil, below zero for several shorts and for long
+USDJPY, 0.35–0.44 for long US500, EURUSD, gold and US100. Trend positions earn
+about 0.2–0.4 Sharpe per market before costs, so expensive directions should be
+avoided or reduced. This uses only costs known in advance, not past performance.
+
+- Drag is computed at each rebalance: the direction's yearly funding ÷ that
+  market's 60-day annualized volatility (causal).
+- Variants (3):
+  - `tsmom12_filter`: 12-month trend sign; hold only if drag ≤ 0.20, else flat.
+  - `tsmom12_haircut`: 12-month trend sign × max(0, 1 − drag / 0.40), capped at 1.
+  - `multi_filter`: multi-horizon signal (21/63/252 days) with the 0.20 filter.
+- Same universe (11), sizing (10% / √11 per market), weekly rebalance, spreads and
+  real funding as the round 7 re-run (copper still 0.02% placeholder).
+- Pass: net Sharpe ≥ 0.4, max drawdown ≤ 25%, positive in ≥ 4 of 7 years
+  (2019–2025). 2026 is reported but was seen in round 7, so it is not a clean
+  holdout; the proof for any pass is paper trading.
+- Caveats: today's funding rates applied to all years; commodity prices include
+  Capital.com's futures-roll adjustment (roll check pending, and it matters more
+  here because natural gas and oil are the cheap markets).
