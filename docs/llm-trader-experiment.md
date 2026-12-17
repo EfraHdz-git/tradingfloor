@@ -283,3 +283,23 @@ trade, +14.2R, max drawdown 4.2R (NATURALGAS +0.695R, US100 +0.141R).
   is meant to be choosy.
 - Caveat: four arms have now been compared on 2025, so the best of them is
   slightly flattered. 2026 decides.
+
+## Results: SFT v2 on val (2025), and the four arms side by side
+
+SFT v2 job succeeded after 63 minutes; endpoint
+`projects/1056679835250/locations/us/endpoints/125995236450107392`.
+
+| Arm (all TAKE decisions, 2025) | TAKEs | Mean R | 90% range | Longs | Shorts |
+|---|---|---|---|---|---|
+| Base Gemini | 153 | +0.137 | -0.051 to +0.312 | +0.245 | -0.067 |
+| SFT v1 (template targets) | 168 | -0.136 | -0.303 to +0.035 | -0.021 | -0.360 |
+| SFT v2 (own right answers) | 172 | +0.067 | -0.103 to +0.247 | +0.163 | -0.241 |
+| **RL pilot** | 93 | **+0.278** | **+0.038 to +0.536** | +0.400 | +0.057 |
+
+SFT v2 is likely worse than base (P ≈ 0.84) and worse than the RL pilot (P ≈ 0.97).
+Sequenced: 51 trades, PF 1.03, +0.017R per trade.
+
+**Conclusion so far: supervised tuning hurt both times; reinforcement tuning
+helped.** Imitating answers labelled by single-trade outcomes teaches noise, even
+when the answers are the model's own. Rewarding decisions by their R lets the
+model keep its reasoning and shifts only what it decides. Next steps build on RL.
