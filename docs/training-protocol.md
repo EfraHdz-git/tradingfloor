@@ -556,3 +556,19 @@ Data: Capital.com 15-minute candles (mid prices), US100 and US500, available fro
   secondary check).
 - Also reported, not used to decide: the same with 5-minute data if available,
   and a "strong signal" variant as in round 10.
+
+## Results, round 12 (published intraday momentum, 15-minute), 2026-12-17: fails
+
+Timestamps validated (9:30 ET is the most volatile 15-minute slot, as expected).
+
+| Instrument | Period | Days | Before spread | After spread | t | By year |
+|---|---|---|---|---|---|---|
+| US100 | 2024–25 | 514 | -2.6 bps | -3.5 bps | -2.8 | 2024 -3.0, 2025 -4.0 |
+| US100 | 2026 | 248 | -1.3 | -1.9 | -1.2 | |
+| US500 | 2024–25 | 510 | -1.8 | -2.5 | -2.4 | 2024 -2.6, 2025 -2.3 |
+| US500 | 2026 | 248 | -2.6 | -3.2 | -2.7 | |
+
+The "strong signal" variant is also negative. In 2024–2026 the last 30 minutes
+on US indices tended to **reverse** the day's move rather than continue it.
+The hourly test (round 10) found a small positive effect over 2018–2025, so the
+effect has faded or flipped in recent years. Not a strategy.

@@ -24,3 +24,4 @@
 | 2026-12-17 | MFE regression fails; no further model experiments | Predicted vs actual MFE uncorrelated. Final roster decision rests on the EMA21 candidate and trend following. |
 | 2026-12-17 | Trend following on Capital.com CFDs rejected with real funding (best: +3%/yr, Sharpe 0.27, drawdown -31%) | Viable only with futures (another broker). Final roster: NATURALGAS daily EMA21 bounce in paper trading. |
 | 2026-12-17 | Cost-aware trend on CFDs fails (best Sharpe 0.19); Gemini removed from trading decisions | Trend profits come from long index/gold positions, the ones funding taxes most. User: fundamentals don't matter for trend following. |
+| 2026-12-17 | Intraday momentum on US indices rejected: reversed in 2024–26 on 15-minute data | Round 12. Remaining candidate: NATURALGAS daily EMA21 bounce. |
