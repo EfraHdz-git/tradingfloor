@@ -32,7 +32,7 @@ func fakeCapital(t *testing.T, logins *int) *httptest.Server {
 	}
 	mux.HandleFunc("GET /api/v1/markets/NATURALGAS", authed(func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte(`{"instrument":{"epic":"NATURALGAS","name":"Natural Gas","currency":"USD"},
-		  "snapshot":{"marketStatus":"TRADEABLE","percentageChange":-8.39,"updateTime":"2026-12-17T10:00:00","bid":3.1505,"offer":3.1555,"high":3.5,"low":3.1}}`))
+		  "snapshot":{"marketStatus":"TRADEABLE","percentageChange":-8.39,"updateTime":"2026-12-17T12:00:00","updateTimeUTC":"2026-12-17T10:00:00","bid":3.1505,"offer":3.1555,"high":3.5,"low":3.1}}`))
 	}))
 	mux.HandleFunc("GET /api/v1/prices/NATURALGAS", authed(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("resolution") != "HOUR" {
@@ -56,7 +56,7 @@ func TestClientQuoteCandlesPositions(t *testing.T) {
 	ctx := context.Background()
 
 	q, err := c.Quote(ctx, "NATURALGAS")
-	if err != nil || q.Bid != 3.1505 || q.MarketStatus != "TRADEABLE" {
+	if err != nil || q.Bid != 3.1505 || q.MarketStatus != "TRADEABLE" || q.UpdateTimeUTC != "2026-12-17T10:00:00" {
 		t.Fatalf("quote: %v %+v", err, q)
 	}
 	cs, err := c.Candles(ctx, "NATURALGAS", "HOUR", 10)

@@ -139,7 +139,7 @@ func (c *Client) Quote(ctx context.Context, epic string) (*Quote, error) {
 		Snapshot struct {
 			MarketStatus     string  `json:"marketStatus"`
 			PercentageChange float64 `json:"percentageChange"`
-			UpdateTime       string  `json:"updateTime"`
+			UpdateTimeUTC    string  `json:"updateTimeUTC"` // updateTime is local time
 			Bid              float64 `json:"bid"`
 			Offer            float64 `json:"offer"`
 			High             float64 `json:"high"`
@@ -152,7 +152,7 @@ func (c *Client) Quote(ctx context.Context, epic string) (*Quote, error) {
 	return &Quote{Epic: epic, Name: r.Instrument.Name, Currency: r.Instrument.Currency,
 		Bid: r.Snapshot.Bid, Offer: r.Snapshot.Offer, High: r.Snapshot.High, Low: r.Snapshot.Low,
 		ChangePct: r.Snapshot.PercentageChange, MarketStatus: r.Snapshot.MarketStatus,
-		UpdateTimeUTC: r.Snapshot.UpdateTime}, nil
+		UpdateTimeUTC: r.Snapshot.UpdateTimeUTC}, nil
 }
 
 // Candle is a mid-price OHLC bar; Time is the bar's open time in UTC.
