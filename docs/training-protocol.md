@@ -174,3 +174,21 @@ gas fundamentals, has shown a stable edge after costs. The best results come and
 go between years, which is what noise looks like. Each new round adds more tries,
 which makes a lucky pass more likely, not less. Further rounds need a genuinely
 new information source or a different kind of strategy, not new settings.
+
+## Round 4 protocol: wider stops (fixed before results, 2026-12-17)
+
+Question (from the user): do US100 and NATURALGAS setups work once trades get room
+to develop? The exit analysis showed 68% of H1 stop-outs within 4 hours.
+
+- Candidates: every TradeLab event 2018–2026 (all types pooled), and the EMA
+  9/21/50 bounces on their own. No ML: this tests the setups and exits only.
+- Stop: **1.5, 2 or 3 ATR** of the signal timeframe (H1, H4, D). Target: **1R or
+  2R** (R = stop distance). Max hold = 24 (H1), 12 (H4) or 8 (D) bars × stop in ATR
+  × target in R.
+- Simulated hour by hour from the next hourly open; stop first on same-bar ties.
+- Costs: spread plus overnight funding (0.02% of notional per day) on every
+  timeframe.
+- Grid: 2 instruments × 3 timeframes × 3 stops × 2 targets = 36 configurations,
+  each for all events and for EMA bounces (72 rows), all reported.
+- **Pass:** net ≥ +0.10R per trade on 2018–2025, positive in ≥ 6 of 8 years, at
+  least 100 trades; then it must also be positive on 2026 (scored once).
