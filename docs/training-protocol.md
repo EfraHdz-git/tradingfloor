@@ -243,3 +243,39 @@ better on 2018–25 but lost on 2026 (28 trades).
 Caveat: this strategy was found by scanning about 180 strategy/timeframe/exit
 combinations. Its 2026 result (+0.195R on 32 trades) is in line but statistically
 weak on its own. Expected yield is modest: about 30 trades and about +5R a year.
+
+## Round 6 protocol: strategy per instrument (fixed before results, 2026-12-17)
+
+Goal: find, for each instrument, a rule-based strategy with an edge after costs.
+No ML. Everything below is fixed before the run; every row is reported.
+
+- **Instruments (11):** US100, US500, NATURALGAS, OIL_CRUDE, GOLD, SILVER, COPPER,
+  EURUSD, GBPUSD, USDJPY, AUDUSD. Hourly history 2018–2026.
+- **Costs:** spread in price points from Capital.com (screenshot 2026-12-17):
+  US100 1.8, US500 0.4, NATURALGAS 0.005, OIL_CRUDE 0.04, GOLD 0.50, SILVER 0.05,
+  EURUSD 0.00007, GBPUSD 0.00013, USDJPY 0.012, AUDUSD 0.00006; COPPER 0.006
+  (estimate, to be confirmed). Funding 0.02% of notional per day (NATURALGAS
+  0.011%, as shown by Capital.com).
+- **Timeframes:** H4 and D (H1 already failed on costs).
+- **Strategies (13):** TradeLab's 10 event types (EMA9/21/50 bounce, BOS breakout,
+  range breakout, sweep-reclaim, momentum expansion, session impulse, RSI
+  reversal, EMA crossover) plus three trader-style BOS versions:
+  - `BOS_TREND`: break of structure in the direction of the trend (close above
+    EMA50 and EMA50 rising for longs; mirror for shorts).
+  - `BOS_RETEST`: after a break, enter when price returns within 0.25 ATR of the
+    broken level within 5 bars and closes back beyond it.
+  - `BOS_SWING`: enter on the break; stop just beyond the last opposite swing
+    (0.1 ATR buffer), skipped if that stop is under 0.5 or over 3 ATR away.
+- **Exits:** stop 1 ATR / target 2R; stop 1 ATR / target 3R; stop 2 ATR / target
+  2R. `BOS_SWING` uses its structural stop with targets 2R and 3R. Max hold: 30
+  (H4) or 20 (D) bars × stop in ATR × target in R / 2.
+- **Simulation:** hour by hour from the first hourly open after the signal bar;
+  stop first on same-hour ties; one position at a time per configuration.
+- **Selection (all must hold):**
+  1. Discovery 2018–2022: net ≥ +0.10R per trade, t-stat ≥ 2.5, ≥ 60 trades,
+     positive in ≥ 4 of 5 years.
+  2. Confirmation 2023–2025: net > +0.05R per trade, positive in ≥ 2 of 3 years.
+  3. Finalists scored once on 2026.
+- About 850 configurations are tested, so a few lucky discovery passes are
+  expected; the confirmation and 2026 steps exist to remove them. Commodity
+  finalists must also pass the futures-roll check before any live use.
