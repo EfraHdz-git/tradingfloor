@@ -667,3 +667,28 @@ Same rule as the daily candidate; only the timeframe changes.
   in at least 75% of full years (6 of 8; 2 of 2 for 5m), then positive in 2026.
   The daily row reproduces the known candidate (a consistency check, not a new
   test).
+
+## Results, round 15 (NATURALGAS EMA21 bounce across timeframes), 2026-12-17
+
+(A filter bug, which excluded every EMA bounce, was found and fixed before any
+result was read.)
+
+| TF | Trades/yr | Gross | Cost | Net per trade | t | Years + | 2026 |
+|---|---|---|---|---|---|---|---|
+| 5m | 3,820 | +0.108R | 1.045R | -0.937R | -43.9 | 0/2 | -0.882R |
+| 15m | 1,295 | +0.084R | 0.573R | -0.489R | -28.7 | 0/8 | -0.535R |
+| 30m | 566 | +0.103R | 0.369R | -0.266R | -10.3 | 1/8 | -0.286R |
+| 1h | 302 | +0.120R | 0.247R | -0.127R | -3.5 | 2/8 | -0.014R |
+| 4h | 71 | -0.022R | 0.130R | -0.152R | -2.1 | 1/8 | -0.226R |
+| 8h | 38 | -0.028R | 0.091R | -0.119R | -1.2 | 2/8 | -0.261R |
+| D | 11 | +0.309R | 0.069R | **+0.241R** | 1.22 | 7/8 | +0.740R (11) |
+
+- On short timeframes the bounce has a small edge before costs (about +0.1R), but
+  the spread is a large share of 1 ATR: on 5-minute bars natural gas's ATR is
+  about 0.19% of price, roughly the size of the 0.005 spread, so costs are about
+  1R per trade.
+- 4h and 8h have no edge even before costs.
+- Daily is the only timeframe where the edge clears costs, but with 88 trades
+  in 2018–2025 its t-stat is 1.22: consistent (7 of 8 years, and 2026 +0.74R on
+  11 trades) yet statistically thin. Formally it fails the t ≥ 2.0 bar of this
+  round.
