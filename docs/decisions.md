@@ -20,3 +20,4 @@
 | 2026-12-17 | Candidate strategy: NATURALGAS daily EMA21 bounce, stop 1 ATR, target 3 ATR, fixed exit | Only setup with an edge in 2018–25 (+0.17R, 7/8 years) that held on 2026 (+0.20R). Wider stops and managed exits did not improve it. |
 | 2026-12-17 | Forecast for the candidate (one position at a time, Capital.com costs): about 11 trades and a median of +3.4R a year; 28% chance of a losing year; typical worst drawdown 4R | `ml/scripts/forecast.py`. Backtest still to be checked for Capital.com's daily futures-roll price adjustment. |
 | 2026-12-17 | Round 6: no technical setup passes on any of 11 instruments (803 configurations) | Results match a no-edge distribution. See training-protocol.md and research-papers.md. |
+| 2026-12-17 | Trend following: real edge on price (12-month signal, Sharpe 0.78 before costs) but CFD overnight funding eats it | Needs Capital.com's real funding per instrument, or a futures broker. See training-protocol.md round 7. |

@@ -347,3 +347,27 @@ excursion, MFE) improve on fixed exits?
 - **Baseline:** every candidate with a fixed 1 ATR stop / 2 ATR target.
 - **Pass:** pooled net ≥ +0.10R per trade on 2021–25, better than the baseline,
   positive in ≥ 4 of 5 years, and positive on 2026.
+
+## Results, round 7 (trend following), 2026-12-17: fails as registered, because of funding
+
+As registered (funding 0.02%/day): all three variants lose (-7% to -14% a year,
+max drawdown 47–70%). Breaking the result down (2019–2025):
+
+| Variant | Price only | + spread | + funding 0.01%/day | + funding 0.02%/day |
+|---|---|---|---|---|
+| `tsmom12` | **+11.3%/yr, Sharpe 0.78** | +10.9%, 0.76 | +1.1%, 0.15 | -7.5%, -0.44 |
+| `tsmom_multi` | +6.2%, 0.54 | +5.6%, 0.49 | -0.9%, 0.00 | -6.8%, -0.49 |
+| `ema50_200` | +3.8%, 0.32 | +3.6%, 0.31 | -5.5%, -0.30 | -13.6%, -0.89 |
+
+- **The trend edge is there in prices**, in line with the literature: Sharpe 0.78
+  for the 12-month signal before costs. Price-only contributions (multi-horizon):
+  gold +17.5%, US100 +11.6%, US500 +11.2%, natural gas +10.2%, USDJPY +6.2%;
+  AUDUSD, EURUSD, copper and GBPUSD slightly negative.
+- **Spread barely matters** (weekly rebalancing).
+- **Overnight funding decides everything.** Holding CFDs for weeks or months at
+  0.01–0.02% of notional per day (about 4–7% a year) consumes the whole edge.
+  Trend following is normally run with futures, where no broker financing fee is
+  charged on top.
+- Commodity contributions are provisional until the futures-roll check.
+- Decision input needed: Capital.com's actual overnight funding per instrument and
+  direction (long and short), which can be lower, or a credit, for some.
