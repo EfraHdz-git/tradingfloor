@@ -371,3 +371,27 @@ max drawdown 47–70%). Breaking the result down (2019–2025):
 - Commodity contributions are provisional until the futures-roll check.
 - Decision input needed: Capital.com's actual overnight funding per instrument and
   direction (long and short), which can be lower, or a credit, for some.
+
+## Results, round 8 (MFE regression), 2026-12-17: fails
+
+| Timeframe | Model, 2021–25 | Years + | Baseline 1:2, 2021–25 | 2026 model | Prediction vs actual MFE (correlation) |
+|---|---|---|---|---|---|
+| Daily (20,174 candidates) | -0.041R on 760 trades | 1/5 | -0.096R on 2,235 | -0.277R | -0.04 to 0.08 |
+| H4 (128,029 candidates) | -0.070R on 4,767 trades | 0/5 | -0.083R on 13,541 | +0.014R | 0.00 to 0.04 |
+
+The model cannot predict how far a setup will run: predicted and actual MFE are
+uncorrelated in every year. Being more selective cut losses slightly versus taking
+everything, but never reached a profit.
+
+## Summary after eight rounds (2026-12-17)
+
+| Approach | Verdict |
+|---|---|
+| TradeLab's ML filters (replayed on 2026) | No edge |
+| New ML filters, H1/H4/D, 3 instruments (rounds 1–3) | No edge |
+| Gemini, base, SFT and RL-tuned | No edge on 2026 |
+| Wider stops, managed exits (rounds 4–5) | No improvement |
+| 13 technical strategies × 11 instruments (round 6) | No edge |
+| MFE regression (round 8) | No edge |
+| **NATURALGAS daily EMA21 bounce, 1 ATR / 3 ATR, fixed exit** | **Candidate**: +0.35R per trade, ~11 trades a year, 8 of 9 years positive (one position at a time) |
+| **Diversified trend following, 11 instruments** | **Edge on price** (Sharpe 0.78), but CFD overnight funding eats it; depends on real funding rates |

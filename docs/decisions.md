@@ -21,3 +21,4 @@
 | 2026-12-17 | Forecast for the candidate (one position at a time, Capital.com costs): about 11 trades and a median of +3.4R a year; 28% chance of a losing year; typical worst drawdown 4R | `ml/scripts/forecast.py`. Backtest still to be checked for Capital.com's daily futures-roll price adjustment. |
 | 2026-12-17 | Round 6: no technical setup passes on any of 11 instruments (803 configurations) | Results match a no-edge distribution. See training-protocol.md and research-papers.md. |
 | 2026-12-17 | Trend following: real edge on price (12-month signal, Sharpe 0.78 before costs) but CFD overnight funding eats it | Needs Capital.com's real funding per instrument, or a futures broker. See training-protocol.md round 7. |
+| 2026-12-17 | MFE regression fails; no further model experiments | Predicted vs actual MFE uncorrelated. Final roster decision rests on the EMA21 candidate and trend following. |
