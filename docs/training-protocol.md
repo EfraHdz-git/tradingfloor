@@ -608,3 +608,22 @@ Each rule in two directions, `with` (follow the signal) and `fade` (opposite):
 The US100 opening-range breakout is the only open-related result with a positive
 sign in more than one year, in line with Zarattini & Aziz, who used 5-minute
 candles. Not a pass.
+
+## Round 14 protocol: 5-minute opening-range breakout, published version (fixed before results, 2026-12-17)
+
+Following Zarattini & Aziz (opening-range breakout on Nasdaq ETFs/stocks).
+Data: Capital.com 5-minute candles, US100 and US500, 2024-01 to 2026-12.
+
+- First candle 9:30–9:35 ET. Direction = sign(close − open); skip if equal.
+- Enter at the open of the 9:35 candle in that direction.
+- Stop at the other end of the first candle (its low for longs, high for
+  shorts); R = distance from entry to stop. Skip if the entry is already beyond
+  the stop.
+- Exit at the stop, at a 10R target, or at the close of the 15:55 candle
+  (16:00 ET), whichever comes first. Within a candle the stop is checked first;
+  a gap through the stop fills at the candle's open.
+- Cost: twice the normal spread per round trip (spreads widen at the open):
+  US100 3.6 points, US500 0.8 points. No funding (closed the same day).
+- Measured in R per trade (each trade risks 1R) and in basis points.
+- Pass (per instrument): 2024–2025 net t-stat ≥ 2.0 (one published hypothesis,
+  two instruments), positive in both years, then positive net in 2026.
