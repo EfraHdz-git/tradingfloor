@@ -302,3 +302,48 @@ Conclusion: TradeLab's technical setups, on any of 11 markets, do not show an ed
 that survives this test. This matches the literature (`research-papers.md`):
 single-market technical rules rarely survive data-snooping corrections; the
 documented edges are diversified trend following and carry.
+
+## Round 7 protocol: diversified trend following (fixed before results, 2026-12-17)
+
+The best-documented edge in the literature (time-series momentum, trend following),
+run as a portfolio across all 11 instruments on daily bars built from hourly data.
+
+- **Signal variants (3, all long/short):**
+  - `tsmom12`: sign of the 252-day return.
+  - `tsmom_multi`: average of the signs of the 21-, 63- and 252-day returns
+    (values -1, -1/3, +1/3, +1).
+  - `ema50_200`: +1 if EMA50 > EMA200, else -1.
+- **Sizing (volatility targeting):** each instrument's position = signal × (10% /
+  number of instruments^0.5) / its annualized 60-day volatility, capped at 3× its
+  notional-to-equity; aims at about 10% portfolio volatility. Positions rebalanced
+  weekly (every 5 trading days); signals use only closes up to the rebalance day.
+- **Costs:** half the spread on every change in position (in price units, per
+  instrument, as in round 6), plus overnight funding 0.02% of held notional per
+  day (NATURALGAS 0.011%).
+- **Periods:** 2019–2025 (2018 is warm-up for the 252-day signal) and 2026 scored
+  once.
+- **Pass (per variant):** net Sharpe ≥ 0.4 on 2019–2025, maximum drawdown ≤ 25%,
+  positive in ≥ 4 of 7 years, and positive net return in 2026.
+- **Caveat:** commodity CFD prices include Capital.com's daily futures-roll price
+  adjustment, which is offset by cash in a real account. Commodity contributions
+  are provisional until the roll check is done.
+
+## Round 8 protocol: MFE regression (fixed before results, 2026-12-17)
+
+Question: can a model that predicts how far a setup will run (maximum favourable
+excursion, MFE) improve on fixed exits?
+
+- **Candidates:** all TradeLab events on H4 and daily bars for the 11 instruments,
+  one model per timeframe, pooled across instruments (MFE in ATR is comparable).
+- **Label:** MFE in ATR before the price touches a 1 ATR stop, within 48 (H4) or
+  30 (D) bars.
+- **Model:** histogram gradient-boosting regressor on the round-1 features plus
+  the instrument. Walk-forward: train on years < Y-1, validate on Y-1, test Y, for
+  Y = 2021..2025; 2026 scored once.
+- **Rule:** take a candidate if predicted MFE ≥ q (q chosen on the validation year
+  from the 50th, 60th, 70th, 80th and 90th percentiles of predictions); target =
+  the largest of 1, 1.5, 2, 2.5, 3 or 4 ATR that is ≤ 0.8 × predicted MFE; stop
+  1 ATR. One position at a time per instrument. Same costs as round 6.
+- **Baseline:** every candidate with a fixed 1 ATR stop / 2 ATR target.
+- **Pass:** pooled net ≥ +0.10R per trade on 2021–25, better than the baseline,
+  positive in ≥ 4 of 5 years, and positive on 2026.
