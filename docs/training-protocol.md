@@ -539,3 +539,20 @@ continuation or fade edge after the 10:30 release in this form.
 Open thread (not a pass): the US-index intraday effect is positive before costs.
 A faithful test of the published version (signal at 15:30 ET, trade the last 30
 minutes) needs 5- or 15-minute US100/US500 data from the Capital.com API.
+
+## Round 12 protocol: intraday momentum, published version (fixed before results, 2026-12-17)
+
+Data: Capital.com 15-minute candles (mid prices), US100 and US500, available from
+2024-01-01 (the API returns nothing earlier).
+
+- New York time. Signal: return from the previous day's 16:00 ET close (close of
+  the 15:45 bar) to 15:30 ET (open of the 15:30 bar). Trade 15:30 → 16:00 ET (the
+  15:30 and 15:45 bars) in the signal's direction, as in Gao et al. and
+  Baltussen et al.
+- Cost: one spread per round trip (US100 1.8, US500 0.4 points). Closed before
+  Capital.com's funding time, so no funding.
+- Pass (per instrument): 2024–2025 net t-stat ≥ 2.0 and both years positive; then
+  positive net in 2026 (partly seen through round 10's hourly version, so a
+  secondary check).
+- Also reported, not used to decide: the same with 5-minute data if available,
+  and a "strong signal" variant as in round 10.
