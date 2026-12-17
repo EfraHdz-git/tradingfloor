@@ -463,3 +463,23 @@ avoided or reduced. This uses only costs known in advance, not past performance.
 - Caveats: today's funding rates applied to all years; commodity prices include
   Capital.com's futures-roll adjustment (roll check pending, and it matters more
   here because natural gas and oil are the cheap markets).
+
+## Results, round 9 (cost-aware trend on CFDs), 2026-12-17: fails
+
+| Variant | Return/yr 2019–25 | Sharpe | Max DD | Years + |
+|---|---|---|---|---|
+| `tsmom12_filter` | +1.4% | 0.19 | -28% | 4/7 |
+| `tsmom12_haircut` | +0.5% | 0.10 | -28% | 3/7 |
+| `multi_filter` | -0.5% | -0.02 | -24% | 3/7 |
+
+Why: in 2019–2025 the trend profits came mainly from **long gold and long equity
+index trends**, the positions CFD funding taxes most (drag 0.35–0.44). Avoiding
+them avoids the cost but also the profit; gold went from +13.5% to -4.4% because
+only the (losing) short side was kept. The cheap positions (natural gas, oil, FX)
+don't carry enough trend edge on their own; USDJPY's gain is largely its funding
+credit.
+
+Conclusion: this is structural. Index and gold trend returns can't be captured
+on CFDs without paying about 6–8% a year of notional. Ways around it are outside
+CFDs: futures (needs about $50k with micros), or unleveraged ETFs held in cash at
+a stock broker (no financing; long or cash only).

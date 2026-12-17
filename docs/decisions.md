@@ -23,3 +23,4 @@
 | 2026-12-17 | Trend following: real edge on price (12-month signal, Sharpe 0.78 before costs) but CFD overnight funding eats it | Needs Capital.com's real funding per instrument, or a futures broker. See training-protocol.md round 7. |
 | 2026-12-17 | MFE regression fails; no further model experiments | Predicted vs actual MFE uncorrelated. Final roster decision rests on the EMA21 candidate and trend following. |
 | 2026-12-17 | Trend following on Capital.com CFDs rejected with real funding (best: +3%/yr, Sharpe 0.27, drawdown -31%) | Viable only with futures (another broker). Final roster: NATURALGAS daily EMA21 bounce in paper trading. |
+| 2026-12-17 | Cost-aware trend on CFDs fails (best Sharpe 0.19); Gemini removed from trading decisions | Trend profits come from long index/gold positions, the ones funding taxes most. User: fundamentals don't matter for trend following. |
