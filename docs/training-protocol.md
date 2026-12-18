@@ -692,3 +692,36 @@ result was read.)
   in 2018–2025 its t-stat is 1.22: consistent (7 of 8 years, and 2026 +0.74R on
   11 trades) yet statistically thin. Formally it fails the t ≥ 2.0 bar of this
   round.
+
+## Round 16 protocol: trendline breaks, support/resistance bounces, and break of structure again (fixed before results, 2026-12-18)
+
+The user's two ideas, in both meanings of "trend break". Same data, costs, simulation,
+exits and selection as round 6 (`scripts/strategy_scan.py`), so results compare directly.
+
+- **Swings:** 5-bar fractal highs and lows (2 bars each side), usable only from 2 bars
+  after the pivot (no look-ahead).
+- **Trendline break (reversal), `TL_BREAK`:** the last 3 confirmed swing highs within
+  120 bars, each lower than the one before; line through the first and third; the
+  middle one within 0.2 ATR of the line; first to third at least 15 bars apart. Long
+  when a bar closes more than 0.25 ATR above the line, the first such close after the
+  third pivot (one signal per line). Mirror (rising swing lows, close below) for shorts.
+- **Trendline retest, `TL_RETEST`:** after a `TL_BREAK`, within 10 bars, a bar trades
+  back within 0.25 ATR of the line and closes beyond it in the break direction.
+- **Support/resistance bounce, `SR2` and `SR3`:** levels are clusters of confirmed
+  swing lows (support) or highs (resistance) in the last 120 bars within 0.25 ATR of
+  each other; `SR2` needs 2 or more touches, `SR3` 3 or more; level = their mean.
+  Long when the previous close is above support, the bar's low comes within 0.25 ATR
+  of the level (and not more than 0.5 ATR below it), and it closes above the level in
+  the upper half of its range. Mirror at resistance. One signal per level per 5 bars.
+- **Break of structure with the trend (continuation):** round 6's `BOS_TREND`,
+  `BOS_RETEST` and `BOS_SWING`, rerun unchanged for a side-by-side view (round 6 had
+  NATURALGAS daily `BOS_TREND` 1:2 at +0.27R / +0.25R, below the bar).
+- **Exits:** ATR exits (stop 1 ATR / 2R, 1 ATR / 3R, 2 ATR / 2R) for every strategy, and
+  a structural stop (`_SW` versions: beyond the last opposite swing for trendline
+  signals, beyond the level for S/R, 0.1 ATR buffer, only if 0.5 to 3 ATR away) with
+  targets 2R and 3R.
+- **Markets and timeframes:** the 11 instruments, H4 and D, 2018 to 2026.
+- **Selection:** unchanged from round 6 (discovery 2018-22: at least +0.10R per trade,
+  t at least 2.5, 60+ trades, 4 of 5 years positive; confirmation 2023-25: above
+  +0.05R, 2 of 3 years positive; finalists scored once on 2026). About 600
+  configurations, so a few lucky discovery passes are expected.
