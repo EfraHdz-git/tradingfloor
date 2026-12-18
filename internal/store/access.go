@@ -142,3 +142,22 @@ func (s *Store) Owners(ctx context.Context) ([]string, error) {
 	}
 	return out, rows.Err()
 }
+
+// MemberIDs lists active users whose access is not pending or rejected.
+func (s *Store) MemberIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT u.id FROM users u LEFT JOIN access_requests r ON r.user_id = u.id
+		WHERE u.status = 'active' AND (r.status IS NULL OR r.status = 'approved')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}

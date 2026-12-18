@@ -105,6 +105,13 @@ type positionsOut struct {
 
 // Handler returns the MCP endpoint (Streamable HTTP, stateless, JSON responses).
 func (s *Server) Handler() http.Handler {
+	srv := s.build()
+	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+}
+
+// build creates the MCP server with every tool.
+func (s *Server) build() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "tradingbud", Title: "TradingBud", Version: httpserver.Version},
 		&mcp.ServerOptions{Instructions: instructions})
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
@@ -200,8 +207,7 @@ func (s *Server) Handler() http.Handler {
 		srv.AddReceivingMiddleware(s.pendingGate)
 	}
 
-	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
-		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	return srv
 }
 
 // toolErr turns a broker error into a tool result the model can read and

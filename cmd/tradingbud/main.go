@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	_ "time/tzdata" // time zones for the daily limits, independent of the container
@@ -136,7 +137,23 @@ func run() error {
 	site.Routes(mux, publicURL)
 	reg.Routes(mux, au.MemberOnly, au.SameOrigin) // pending accounts can't connect a broker
 	hub.Routes(mux, au.SessionUser, au.SameOrigin)
-	tr.Routes(mux, monitorToken, func(ctx context.Context) error { _, err := watcher.Run(ctx); return err })
+	// After a deploy, tell each member's assistant which tools changed (once per start).
+	var announced atomic.Bool
+	announce := func(ctx context.Context) error {
+		if announced.Load() {
+			return nil
+		}
+		n, err := mcpSrv.AnnounceChanges(ctx, hub, publicURL)
+		if err != nil {
+			return err
+		}
+		announced.Store(true)
+		if n > 0 {
+			log.Info("tool changes announced", "users", n)
+		}
+		return nil
+	}
+	tr.Routes(mux, monitorToken, func(ctx context.Context) error { _, err := watcher.Run(ctx); return err }, announce)
 	mux.HandleFunc("POST /internal/weekly", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
 		n, err := watcher.Weekly(r.Context())
 		if err != nil {
