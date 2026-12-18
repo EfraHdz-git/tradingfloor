@@ -37,6 +37,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/sealer"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
+	"github.com/EfraHdz-git/tradingbud/internal/watch"
 )
 
 func main() {
@@ -119,7 +120,10 @@ func run() error {
 	} else {
 		log.Warn("no MODEL_ARMOR_TEMPLATE: news and calendar titles will be withheld")
 	}
-	mcpSrv.SetIntel(intel.New(screener, log))
+	in := intel.New(screener, log)
+	mcpSrv.SetIntel(in)
+	watcher := watch.New(st, reg, in, hub, log)
+	mcpSrv.SetWatcher(watcher)
 	monitorToken := os.Getenv("MONITOR_TOKEN")
 	if monitorToken == "" {
 		log.Warn("no MONITOR_TOKEN: the alert monitor endpoint is disabled")
@@ -130,7 +134,17 @@ func run() error {
 	au.Routes(mux)
 	reg.Routes(mux, au.MemberOnly, au.SameOrigin) // pending accounts can't connect a broker
 	hub.Routes(mux, au.SessionUser, au.SameOrigin)
-	tr.Routes(mux, monitorToken)
+	tr.Routes(mux, monitorToken, func(ctx context.Context) error { _, err := watcher.Run(ctx); return err })
+	mux.HandleFunc("POST /internal/weekly", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
+		n, err := watcher.Weekly(r.Context())
+		if err != nil {
+			log.Error("weekly", "err", err)
+			http.Error(w, "weekly failed", http.StatusInternalServerError)
+			return
+		}
+		log.Info("weekly summaries sent", "users", n)
+		w.WriteHeader(http.StatusNoContent)
+	}))
 	mux.Handle("/mcp", au.RequireBearer(hub.Wrap(mcpSrv.Handler())))
 
 	srv := &http.Server{Addr: fmt.Sprintf("%s:%s", host, port), Handler: mux,

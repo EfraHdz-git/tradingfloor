@@ -111,6 +111,16 @@ func DailyFromHourly(h []capital.Candle) []Bar {
 	return kept
 }
 
+// ClosedDaily builds UTC daily bars from hourly candles and drops the day
+// still forming at now.
+func ClosedDaily(h []capital.Candle, now time.Time) []Bar {
+	bars := DailyFromHourly(h)
+	for len(bars) > 0 && !bars[len(bars)-1].Time.Add(24*time.Hour).Before(now.Add(time.Second)) {
+		bars = bars[:len(bars)-1]
+	}
+	return bars
+}
+
 // Bounce is an EMA bounce on one bar.
 type Bounce struct {
 	EMA        string  `json:"ema"` // EMA9, EMA21 or EMA50

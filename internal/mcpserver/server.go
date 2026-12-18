@@ -17,6 +17,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/intel"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
+	"github.com/EfraHdz-git/tradingbud/internal/watch"
 )
 
 // BrokerSource returns the signed-in user's broker connection (brokers.Registry;
@@ -30,6 +31,7 @@ type Server struct {
 	brokers BrokerSource
 	trading *trading.Service
 	intel   *intel.Service
+	watcher *watch.Watcher
 	log     *slog.Logger
 }
 
@@ -189,6 +191,9 @@ func (s *Server) Handler() http.Handler {
 	}
 	if s.intel != nil {
 		s.addIntelTools(srv)
+	}
+	if s.watcher != nil {
+		s.addWatchTools(srv)
 	}
 	if s.store != nil {
 		s.addAccessTools(srv)

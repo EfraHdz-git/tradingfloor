@@ -20,7 +20,10 @@ func TestPendingGate(t *testing.T) {
 	_ = st.RequestAccess(ctx, "usr_p", "Pat", "p@example.com", "")
 	s := New(st, oneBroker{&fakeBroker{}}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	reached := 0
-	h := s.pendingGate(func(context.Context, string, mcp.Request) (mcp.Result, error) { reached++; return &mcp.CallToolResult{}, nil })
+	h := s.pendingGate(func(context.Context, string, mcp.Request) (mcp.Result, error) {
+		reached++
+		return &mcp.CallToolResult{}, nil
+	})
 	call := func(user, tool string) *mcp.CallToolResult {
 		req := &mcp.ServerRequest[*mcp.CallToolParamsRaw]{Params: &mcp.CallToolParamsRaw{Name: tool},
 			Extra: &mcp.RequestExtra{TokenInfo: &auth.TokenInfo{UserID: user}}}

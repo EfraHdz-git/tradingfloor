@@ -197,11 +197,7 @@ func (s *Server) addAnalysisTools(srv *mcp.Server) {
 			if err != nil {
 				return toolErr(err), nil, nil
 			}
-			bars := analysis.DailyFromHourly(cs)
-			// Only closed days: drop today's forming bar.
-			for len(bars) > 0 && !bars[len(bars)-1].Time.Add(24*time.Hour).Before(t.Add(time.Second)) {
-				bars = bars[:len(bars)-1]
-			}
+			bars := analysis.ClosedDaily(cs, t)
 			if len(bars) < 60 {
 				return toolErr(fmt.Errorf("only %d closed daily bars available; need at least 60", len(bars))), nil, nil
 			}

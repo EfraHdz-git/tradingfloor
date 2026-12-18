@@ -411,7 +411,22 @@ func (s *Service) ExecuteAndReport(ctx context.Context, a *store.Approval) (any,
 }
 
 // Routes adds the monitor endpoint; monitorToken protects it (Cloud Scheduler sends it).
-func (s *Service) Routes(mux *http.ServeMux, monitorToken string) {
+// Extra work run on each monitor pass after positions and alerts (the market watcher).
+type Extra func(ctx context.Context) error
+
+// Protect wraps an internal handler with the scheduler's bearer token.
+func Protect(token string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if token == "" || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (s *Service) Routes(mux *http.ServeMux, monitorToken string, extras ...Extra) {
 	mux.HandleFunc("POST /internal/monitor", func(w http.ResponseWriter, r *http.Request) {
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if monitorToken == "" || subtle.ConstantTimeCompare([]byte(got), []byte(monitorToken)) != 1 {
@@ -432,6 +447,12 @@ func (s *Service) Routes(mux *http.ServeMux, monitorToken string) {
 			s.log.Error("monitor", "err", err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "monitor failed"})
 			return
+		}
+		for _, x := range extras {
+			if err := x(ctx); err != nil {
+				s.log.Warn("monitor extra", "err", err)
+				rep.Errors++
+			}
 		}
 		if rep.Fired+rep.TakeProfits+rep.AutoClosed+rep.Closed+rep.Errors > 0 {
 			s.log.Info("monitor", "users", rep.Users, "fired", rep.Fired, "take_profits", rep.TakeProfits,
