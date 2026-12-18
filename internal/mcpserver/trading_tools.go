@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -84,6 +85,15 @@ type alertsIn struct {
 
 type alertsOut struct {
 	Alerts []store.Alert `json:"alerts"`
+}
+
+type updatesIn struct {
+	Hours int `json:"hours,omitempty" jsonschema:"how far back, in hours (default 24, max 720)"`
+}
+
+type updatesOut struct {
+	Count   int                  `json:"count"`
+	Updates []store.StoredUpdate `json:"updates"`
 }
 
 type alertIDIn struct {
@@ -254,6 +264,22 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 			}
 			as, err := s.store.Alerts(ctx, userID(req), st)
 			return toolErr(err), &alertsOut{Alerts: as}, nil
+		})
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "get_updates", Annotations: readOnly,
+		Description: "Recent TradingBud updates, newest first: approval results, take-profits placed or taken, positions closed " +
+			"(with realized P&L), alerts fired. Use it when checking in on the user's trading or when they ask what happened; " +
+			"report new items in plain words."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in updatesIn) (*mcp.CallToolResult, *updatesOut, error) {
+			h := in.Hours
+			if h <= 0 {
+				h = 24
+			}
+			if h > 720 {
+				h = 720
+			}
+			us, err := s.store.Updates(ctx, userID(req), time.Now().Add(-time.Duration(h)*time.Hour), 200)
+			return toolErr(err), &updatesOut{Count: len(us), Updates: us}, nil
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "cancel_alert", Annotations: change,

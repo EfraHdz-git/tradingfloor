@@ -323,6 +323,10 @@ func (h *Hub) Publish(ctx context.Context, userID string, u Update) int {
 	} else if !errors.Is(err, ErrNoRoutine) {
 		h.log.Warn("claude routine", "err", err)
 	}
+	// Keep it, so a chat that polls (get_updates) sees it too.
+	if err := h.store.SaveUpdate(ctx, userID, u.Kind, u, delivered); err != nil {
+		h.log.Error("save update", "err", err)
+	}
 	return delivered
 }
 

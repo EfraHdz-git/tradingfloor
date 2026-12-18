@@ -196,4 +196,16 @@ CREATE TABLE event_subs (
 );
 CREATE INDEX event_subs_user ON event_subs(user_id, expires_at);
 `,
+	// 5: every update sent to the user's assistant, readable later (get_updates).
+	`
+CREATE TABLE updates (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id),
+    kind       TEXT NOT NULL,
+    data       TEXT NOT NULL,                      -- JSON
+    delivered  INTEGER NOT NULL DEFAULT 0,         -- destinations that accepted it
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX updates_user_time ON updates(user_id, created_at);
+`,
 }

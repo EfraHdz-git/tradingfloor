@@ -87,3 +87,44 @@ func (s *Store) BrokerUserIDs(ctx context.Context) ([]string, error) {
 	}
 	return out, rows.Err()
 }
+
+// StoredUpdate is an update kept for get_updates.
+type StoredUpdate struct {
+	ID        string          `json:"id"`
+	Kind      string          `json:"kind"`
+	Data      json.RawMessage `json:"data"`
+	Delivered int             `json:"delivered_to"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+func (s *Store) SaveUpdate(ctx context.Context, userID, kind string, data any, delivered int) error {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO updates (id, user_id, kind, data, delivered, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		NewID("upd"), userID, kind, string(raw), delivered, time.Now().UTC().Unix())
+	return err
+}
+
+// Updates returns a user's updates since t, newest first.
+func (s *Store) Updates(ctx context.Context, userID string, since time.Time, limit int) ([]StoredUpdate, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, data, delivered, created_at FROM updates
+		WHERE user_id = ? AND created_at >= ? ORDER BY created_at DESC, id DESC LIMIT ?`, userID, since.Unix(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StoredUpdate
+	for rows.Next() {
+		var u StoredUpdate
+		var data string
+		var created int64
+		if err := rows.Scan(&u.ID, &u.Kind, &data, &u.Delivered, &created); err != nil {
+			return nil, err
+		}
+		u.Data, u.CreatedAt = json.RawMessage(data), time.Unix(created, 0).UTC()
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}

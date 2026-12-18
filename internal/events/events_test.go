@@ -92,6 +92,10 @@ func TestSubscribeVerifyAndDeliverSigned(t *testing.T) {
 	if len(got) != 1 || got[0]["name"] != EventName || got[0]["data"].(map[string]any)["text"] != "NG closed" {
 		t.Fatalf("got %v", got)
 	}
+	if us, _ := hub.store.Updates(context.Background(), uid, time.Now().Add(-time.Hour), 10); len(us) != 1 || us[0].Delivered != 1 ||
+		!strings.Contains(string(us[0].Data), "NG closed") {
+		t.Fatalf("stored %+v", us)
+	}
 	// Another user's updates don't go to this subscription.
 	if n := hub.Publish(context.Background(), "someone-else", Update{Text: "x"}); n != 0 {
 		t.Fatal("cross-user delivery")
