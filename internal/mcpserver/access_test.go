@@ -41,3 +41,15 @@ func TestPendingGate(t *testing.T) {
 		t.Fatal("approved user still blocked")
 	}
 }
+
+func TestMarketNames(t *testing.T) {
+	for in, want := range map[string]string{"gas": "NATURALGAS", "EUR/USD": "EURUSD", "cable": "GBPUSD", "yen": "USDJPY",
+		"aussie": "AUDUSD", "copper": "COPPER", "s&p 500": "US500", "nasdaq": "US100", "gold": "GOLD", "crude oil": "OIL_CRUDE"} {
+		if got := normalizeEpic(in); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+	if len(Markets) != 11 {
+		t.Fatalf("%d markets", len(Markets))
+	}
+}

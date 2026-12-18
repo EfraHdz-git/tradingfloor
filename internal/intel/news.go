@@ -34,6 +34,11 @@ var Topics = map[string]string{
 	"US100":      `Nasdaq stocks`,
 	"US500":      `"S&P 500" stocks`,
 	"MACRO":      `(Fed OR inflation OR CPI OR jobs report) markets`,
+	"COPPER":     `copper prices`,
+	"EURUSD":     `(euro OR EUR/USD) (dollar OR ECB)`,
+	"GBPUSD":     `(pound OR sterling OR GBP/USD) (dollar OR "Bank of England")`,
+	"USDJPY":     `(yen OR USD/JPY) (dollar OR "Bank of Japan")`,
+	"AUDUSD":     `("Australian dollar" OR AUD/USD) (RBA OR dollar)`,
 }
 
 // Headlines returns recent headlines for a topic (an epic from Topics or free

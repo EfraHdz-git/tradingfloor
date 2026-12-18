@@ -46,7 +46,7 @@ type Briefing struct {
 	Setups      []setupLine     `json:"setups_last_closed_day"`
 	Storage     *StorageBrief   `json:"gas_storage,omitempty"`
 	Weather     *WeatherBrief   `json:"weather_demand,omitempty"`
-	Upcoming    []intel.Event   `json:"high_impact_us_releases_48h"`
+	Upcoming    []intel.Event   `json:"high_impact_releases_48h"`
 	Unavailable []string        `json:"unavailable,omitempty"`
 	Watching    string          `json:"what_happens_next"`
 }
@@ -101,7 +101,7 @@ func (w *Watcher) Brief(ctx context.Context, userID, epic string) (*Briefing, er
 				br.Weather = &WeatherBrief{Next7: wd.Next7, Days8_14: wd.Days8_14}
 			}
 		}
-		if cal, err := w.intel.EconomicCalendar(ctx, []string{"USD"}, "high"); err == nil {
+		if cal, err := w.intel.EconomicCalendar(ctx, currencies(epic), "high"); err == nil {
 			now := w.now().UTC()
 			for _, e := range cal.Events {
 				if e.Time.After(now) && e.Time.Sub(now) <= 48*time.Hour {

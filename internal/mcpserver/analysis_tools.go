@@ -11,6 +11,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/EfraHdz-git/tradingbud/internal/analysis"
+	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 )
 
@@ -192,41 +193,34 @@ func (s *Server) addAnalysisTools(srv *mcp.Server) {
 			if epic == "" {
 				epic = "NATURALGAS"
 			}
-			t := now().UTC()
-			cs, err := b.CandlesRange(ctx, epic, "HOUR", t.Add(-150*24*time.Hour), t)
+			out, err := scanOne(ctx, b, epic)
+			return toolErr(err), out, nil
+		})
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "scan_all_setups", Annotations: readOnly,
+		Description: "Run scan_setups on every TradingBud market (" + strings.Join(marketEpics(), ", ") + ") and list the ones with " +
+			"an EMA bounce on the last closed daily bar. Only the NATURALGAS EMA21 bounce is a tested strategy; the rest are " +
+			"untested context. Use when the user asks for setups on all or several markets."},
+		func(ctx context.Context, req *mcp.CallToolRequest, _ emptyIn) (*mcp.CallToolResult, *allSetupsOut, error) {
+			b, err := s.broker(ctx, req)
 			if err != nil {
 				return toolErr(err), nil, nil
 			}
-			bars := analysis.ClosedDaily(cs, t)
-			if len(bars) < 60 {
-				return toolErr(fmt.Errorf("only %d closed daily bars available; need at least 60", len(bars))), nil, nil
-			}
-			ser := analysis.Compute(bars)
-			last := len(bars) - 1
-			out := &setupsOut{Epic: epic, LastClosedDay: bars[last].Time.Format("2006-01-02"), StrategyEvidence: ngEvidence,
-				Notes: "Bounce rule: the bar touches a rising (falling) EMA, closes above (below) it within 0.5 ATR and in the upper (lower) half of the bar."}
-			for i := last; i >= 0 && bars[i].Time.After(bars[last].Time.Add(-30*24*time.Hour)); i-- {
-				for _, bo := range ser.Bounces(i) {
-					row := bounceOut{Date: bars[i].Time.Format("2006-01-02"), EMA: bo.EMA, Direction: bo.Direction,
-						Close: bars[i].Close, ATR: round(ser.ATR[i], 5)}
-					out.BouncesLast30d = append(out.BouncesLast30d, row)
-					if i == last {
-						out.BouncesLastDay = append(out.BouncesLastDay, row)
-						if epic == "NATURALGAS" && bo.EMA == "EMA21" {
-							out.StrategySignal = true
-							a := ser.ATR[i]
-							d := 1.0
-							if bo.Direction == "short" {
-								d = -1
-							}
-							entry := bars[i].Close
-							out.Plan = &planOut{Direction: bo.Direction, Entry: entry, Stop: round(entry-d*a, 5),
-								Target: round(entry+d*3*a, 5), RiskPts: round(a, 5)}
-						}
-					}
+			out := &allSetupsOut{Note: "Daily bars are UTC days from hourly candles. " + ngEvidence}
+			for _, m := range Markets {
+				r, err := scanOne(ctx, b, m.Epic)
+				if err != nil {
+					out.Unavailable = append(out.Unavailable, m.Epic+": "+err.Error())
+					continue
+				}
+				out.LastClosedDay = r.LastClosedDay
+				if len(r.BouncesLastDay) > 0 {
+					out.Setups = append(out.Setups, marketSetup{Epic: m.Epic, Name: m.Name, Bounces: r.BouncesLastDay,
+						TestedStrategy: r.StrategySignal, Plan: r.Plan})
+				} else {
+					out.NoSetup = append(out.NoSetup, m.Epic)
 				}
 			}
-			sort.Slice(out.BouncesLast30d, func(i, j int) bool { return out.BouncesLast30d[i].Date > out.BouncesLast30d[j].Date })
 			return nil, out, nil
 		})
 
@@ -341,4 +335,60 @@ func clampDays(d, def int) int {
 		return 365
 	}
 	return d
+}
+
+type marketSetup struct {
+	Epic           string      `json:"epic"`
+	Name           string      `json:"name"`
+	Bounces        []bounceOut `json:"bounces_last_closed_day"`
+	TestedStrategy bool        `json:"tested_strategy_signal"`
+	Plan           *planOut    `json:"plan,omitempty"`
+}
+
+type allSetupsOut struct {
+	LastClosedDay string        `json:"last_closed_day"`
+	Setups        []marketSetup `json:"setups"`
+	NoSetup       []string      `json:"no_setup"`
+	Unavailable   []string      `json:"unavailable,omitempty"`
+	Note          string        `json:"note"`
+}
+
+// scanOne finds daily EMA bounces on one market.
+func scanOne(ctx context.Context, b brokers.Client, epic string) (*setupsOut, error) {
+	t := now().UTC()
+	cs, err := b.CandlesRange(ctx, epic, "HOUR", t.Add(-150*24*time.Hour), t)
+	if err != nil {
+		return nil, err
+	}
+	bars := analysis.ClosedDaily(cs, t)
+	if len(bars) < 60 {
+		return nil, fmt.Errorf("only %d closed daily bars available; need at least 60", len(bars))
+	}
+	ser := analysis.Compute(bars)
+	last := len(bars) - 1
+	out := &setupsOut{Epic: epic, LastClosedDay: bars[last].Time.Format("2006-01-02"), StrategyEvidence: ngEvidence,
+		Notes: "Bounce rule: the bar touches a rising (falling) EMA, closes above (below) it within 0.5 ATR and in the upper (lower) half of the bar."}
+	for i := last; i >= 0 && bars[i].Time.After(bars[last].Time.Add(-30*24*time.Hour)); i-- {
+		for _, bo := range ser.Bounces(i) {
+			row := bounceOut{Date: bars[i].Time.Format("2006-01-02"), EMA: bo.EMA, Direction: bo.Direction,
+				Close: bars[i].Close, ATR: round(ser.ATR[i], 5)}
+			out.BouncesLast30d = append(out.BouncesLast30d, row)
+			if i == last {
+				out.BouncesLastDay = append(out.BouncesLastDay, row)
+				if epic == "NATURALGAS" && bo.EMA == "EMA21" {
+					out.StrategySignal = true
+					a := ser.ATR[i]
+					d := 1.0
+					if bo.Direction == "short" {
+						d = -1
+					}
+					entry := bars[i].Close
+					out.Plan = &planOut{Direction: bo.Direction, Entry: entry, Stop: round(entry-d*a, 5),
+						Target: round(entry+d*3*a, 5), RiskPts: round(a, 5)}
+				}
+			}
+		}
+	}
+	sort.Slice(out.BouncesLast30d, func(i, j int) bool { return out.BouncesLast30d[i].Date > out.BouncesLast30d[j].Date })
+	return out, nil
 }

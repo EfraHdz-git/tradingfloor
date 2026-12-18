@@ -156,3 +156,12 @@ func TestWeeklySummary(t *testing.T) {
 func (f *fake) SetTrailing(context.Context, string, float64, *float64) (*capital.Confirmation, error) {
 	return nil, nil
 }
+
+func TestCurrencies(t *testing.T) {
+	if c := currencies("EURUSD"); len(c) != 2 || c[0] != "EUR" || c[1] != "USD" {
+		t.Fatal(c)
+	}
+	if c := currencies("NATURALGAS"); len(c) != 1 || c[0] != "USD" {
+		t.Fatal(c)
+	}
+}

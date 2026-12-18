@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,9 @@ func (f *fakeBroker) Quote(_ context.Context, epic string) (*capital.Quote, erro
 	}
 	if epic == "NATURALGAS" {
 		return &capital.Quote{Epic: epic, Bid: 3.15, Offer: 3.155}, nil
+	}
+	if epic == "USDJPY" {
+		return &capital.Quote{Epic: epic, Bid: 149.9, Offer: 150.1}, nil
 	}
 	return nil, errors.New("unknown market")
 }
@@ -489,5 +493,16 @@ func TestTrailingStopAndBreakeven(t *testing.T) {
 	}
 	if rules, _ := s.StopRules(ctx, uid); len(rules) != 0 {
 		t.Fatal("rule not removed after applying")
+	}
+}
+
+func TestFxThroughUSD(t *testing.T) {
+	fb := &fakeBroker{}
+	r, err := fx(context.Background(), fb, "JPY", "MXN") // 1/150 * 20
+	if err != nil || math.Abs(r-20.0/150) > 1e-9 {
+		t.Fatalf("%v %v", r, err)
+	}
+	if _, err := fx(context.Background(), fb, "CHF", "MXN"); err == nil {
+		t.Fatal("unknown rate accepted")
 	}
 }

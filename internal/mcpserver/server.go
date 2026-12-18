@@ -66,7 +66,10 @@ const instructions = "TradingBud connects you to the user's Capital.com CFD acco
 var aliases = map[string]string{
 	"GAS": "NATURALGAS", "NATURAL GAS": "NATURALGAS", "NATGAS": "NATURALGAS", "NG": "NATURALGAS",
 	"OIL": "OIL_CRUDE", "CRUDE": "OIL_CRUDE", "WTI": "OIL_CRUDE", "XAUUSD": "GOLD", "XAGUSD": "SILVER",
-	"NASDAQ": "US100", "NAS100": "US100", "SP500": "US500", "S&P 500": "US500", "SPX500": "US500",
+	"NASDAQ": "US100", "NAS100": "US100", "NASDAQ 100": "US100", "SP500": "US500", "S&P 500": "US500", "SPX500": "US500",
+	"S&P": "US500", "SPX": "US500", "CRUDE OIL": "OIL_CRUDE", "USOIL": "OIL_CRUDE", "XCUUSD": "COPPER", "HG": "COPPER",
+	"EURO": "EURUSD", "EUR": "EURUSD", "FIBER": "EURUSD", "POUND": "GBPUSD", "CABLE": "GBPUSD", "GBP": "GBPUSD",
+	"STERLING": "GBPUSD", "YEN": "USDJPY", "JPY": "USDJPY", "AUSSIE": "AUDUSD", "AUD": "AUDUSD",
 }
 
 func normalizeEpic(s string) string {
@@ -202,6 +205,7 @@ func (s *Server) build() *mcp.Server {
 	if s.watcher != nil {
 		s.addWatchTools(srv)
 	}
+	s.addMarketTools(srv)
 	if s.store != nil {
 		s.addAccessTools(srv)
 		srv.AddReceivingMiddleware(s.pendingGate)

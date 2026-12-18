@@ -263,12 +263,12 @@ func (w *Watcher) check(ctx context.Context, uid string, b brokers.Client, wt Wa
 
 	// High-impact US releases in the next 30 minutes.
 	if w.intel != nil {
-		if cal, err := w.intel.EconomicCalendar(ctx, []string{"USD"}, "high"); err == nil {
+		if cal, err := w.intel.EconomicCalendar(ctx, currencies(epic), "high"); err == nil {
 			for _, e := range cal.Events {
 				key := e.Time.Format(time.RFC3339) + " " + e.Title
 				if until := e.Time.Sub(now); until > 0 && until <= 30*time.Minute && !st.Calendar[key] {
-					add(true, "High-impact US release in %d min: %s (forecast %s, previous %s). Expect volatility.",
-						int(until.Minutes()), e.Title, dash(e.Forecast), dash(e.Previous))
+					add(true, "High-impact %s release in %d min: %s (forecast %s, previous %s). Expect volatility.",
+						e.Currency, int(until.Minutes()), e.Title, dash(e.Forecast), dash(e.Previous))
 					st.Calendar[key] = true
 				}
 			}
@@ -335,4 +335,15 @@ func dash(s string) string {
 		return "n/a"
 	}
 	return s
+}
+
+// currencies are the economies whose releases move a market.
+func currencies(epic string) []string {
+	if len(epic) == 6 && strings.ToUpper(epic) == epic && !strings.Contains(epic, "_") {
+		switch epic[:3] + epic[3:] {
+		case "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP", "EURJPY", "GBPJPY":
+			return []string{epic[:3], epic[3:]}
+		}
+	}
+	return []string{"USD"}
 }

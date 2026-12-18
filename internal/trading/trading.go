@@ -200,6 +200,14 @@ func fx(ctx context.Context, b brokers.Client, from, to string) (float64, error)
 	if q, err := b.Quote(ctx, to+from); err == nil && q.Bid > 0 {
 		return 2 / (q.Bid + q.Offer), nil
 	}
+	// No direct market (e.g. JPY to MXN): go through the US dollar.
+	if from != "USD" && to != "USD" {
+		a, err1 := fx(ctx, b, from, "USD")
+		c, err2 := fx(ctx, b, "USD", to)
+		if err1 == nil && err2 == nil {
+			return a * c, nil
+		}
+	}
 	return 0, fmt.Errorf("no exchange rate for %s/%s", from, to)
 }
 
