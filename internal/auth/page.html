@@ -65,8 +65,9 @@
     <p id="apExpires"></p>
     <button id="apBtn">Approve with passkey</button>
     <button id="apDeny" class="secondary">Reject</button>
-    <p style="font-size:14px">Is it asking for a QR code? This device has no TradingBud passkey yet: on a device that has one,
-      open <b>/devices</b> and choose "Add a device".</p>
+    <p style="font-size:14px">Is it asking for a QR code? If you opened this inside the ChatGPT app, open it in Chrome or Safari
+      instead (in-app browsers often can't use your saved passkeys). If this device really has no TradingBud passkey, open
+      <b>/devices</b> on a device that has one and choose "Add a device".</p>
   </section>
 
   <section id="devices" hidden>
@@ -245,7 +246,12 @@ function addDeviceView() {
       const begin = await api('/api/devices/begin', { code: $('adCode').value, device: $('adName').value });
       const r = await api('/api/devices/finish?ceremony=' + begin.ceremony, await createPasskey(begin));
       finished('Done: "' + r.device + '" now has its own passkey. You can approve TradingBud requests here.', true);
-    } catch (e) { failed(e); } finally { $('adBtn').disabled = false; }
+    } catch (e) {
+      if (e && e.name === 'InvalidStateError') {
+        finished('This device already has your TradingBud passkey (passkeys sync through Google Password Manager or iCloud Keychain), ' +
+          'so it can approve already. If an approval asks for a QR code, open the link in Chrome or Safari instead of inside the ChatGPT app.', true);
+      } else { failed(e); }
+    } finally { $('adBtn').disabled = false; }
   };
 }
 
