@@ -1,0 +1,266 @@
+package trading
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/EfraHdz-git/tradingbud/internal/brokers"
+	"github.com/EfraHdz-git/tradingbud/internal/capital"
+	"github.com/EfraHdz-git/tradingbud/internal/notify"
+	"github.com/EfraHdz-git/tradingbud/internal/store"
+)
+
+type fakeBroker struct {
+	positions []capital.Position
+	txs       []capital.Transaction
+	opened    []capital.OrderRequest
+	closed    []string
+	updates   [][2]*float64
+	balance   float64
+}
+
+func (f *fakeBroker) Quote(_ context.Context, epic string) (*capital.Quote, error) {
+	if epic == "USDMXN" {
+		return &capital.Quote{Epic: epic, Bid: 19.9, Offer: 20.1}, nil
+	}
+	if epic == "NATURALGAS" {
+		return &capital.Quote{Epic: epic, Bid: 3.15, Offer: 3.155}, nil
+	}
+	return nil, errors.New("unknown market")
+}
+func (f *fakeBroker) Candles(context.Context, string, string, int) ([]capital.Candle, error) {
+	return nil, nil
+}
+func (f *fakeBroker) Accounts(context.Context) ([]capital.Account, error) {
+	return []capital.Account{{ID: "a1", Currency: "MXN", Preferred: true, Balance: f.balance, Available: f.balance}}, nil
+}
+func (f *fakeBroker) Positions(context.Context) ([]capital.Position, error) { return f.positions, nil }
+func (f *fakeBroker) CandlesRange(context.Context, string, string, time.Time, time.Time) ([]capital.Candle, error) {
+	return nil, nil
+}
+func (f *fakeBroker) Transactions(context.Context, time.Time, time.Time) ([]capital.Transaction, error) {
+	return f.txs, nil
+}
+func (f *fakeBroker) Market(_ context.Context, epic string) (*capital.MarketRules, error) {
+	return &capital.MarketRules{Epic: epic, Name: "Natural Gas", Currency: "USD", MarginFactor: 10, MinDealSize: 100,
+		MaxDealSize: 100000, MinSizeIncrement: 10, Bid: 3.15, Offer: 3.155, MarketStatus: "TRADEABLE"}, nil
+}
+func (f *fakeBroker) Open(_ context.Context, o capital.OrderRequest) (*capital.Confirmation, error) {
+	f.opened = append(f.opened, o)
+	return &capital.Confirmation{DealID: "D-new", DealStatus: "ACCEPTED", Level: 3.155, Size: o.Size}, nil
+}
+func (f *fakeBroker) Close(_ context.Context, id string) (*capital.Confirmation, error) {
+	f.closed = append(f.closed, id)
+	return &capital.Confirmation{DealID: id, DealStatus: "ACCEPTED", Level: 3.2}, nil
+}
+func (f *fakeBroker) UpdateLevels(_ context.Context, id string, stop, profit *float64) (*capital.Confirmation, error) {
+	f.updates = append(f.updates, [2]*float64{stop, profit})
+	for i := range f.positions {
+		if f.positions[i].DealID == id {
+			f.positions[i].StopLevel, f.positions[i].ProfitLevel = stop, profit
+		}
+	}
+	return &capital.Confirmation{DealID: id, DealStatus: "ACCEPTED"}, nil
+}
+
+type src struct{ b *fakeBroker }
+
+func (s src) For(context.Context, string) (brokers.Client, error) { return s.b, nil }
+
+type sent struct{ msgs []notify.Message }
+
+func (s *sent) Send(_ context.Context, _ string, m notify.Message) error {
+	s.msgs = append(s.msgs, m)
+	return nil
+}
+
+func setup(t *testing.T) (*Service, *fakeBroker, *sent, string) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	u, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	acc := &store.BrokerAccount{ID: store.NewBrokerAccountID(), UserID: u.ID, Broker: "capital", Environment: "demo", Sealed: "x"}
+	if err := st.SaveBrokerAccount(ctx, acc); err != nil {
+		t.Fatal(err)
+	}
+	fb := &fakeBroker{balance: 10000, positions: []capital.Position{{DealID: "D1", Epic: "NATURALGAS", Direction: "SELL",
+		Size: 150, Level: 3.1505, Bid: 3.10, Offer: 3.105, Currency: "USD", ProfitLevel: ptr(2.9)}}}
+	n := &sent{}
+	s := New(st, src{fb}, n, "https://tb.example", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	_ = st.PutSetting(ctx, u.ID, "ntfy_topic", "tb-test")
+	return s, fb, n, u.ID
+}
+
+func ptr(f float64) *float64 { return &f }
+
+func approve(t *testing.T, s *Service, uid, id string) (any, error) {
+	t.Helper()
+	a, err := s.store.ClaimApproval(context.Background(), id, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Execute(context.Background(), a)
+}
+
+func TestPlaceTradeNeedsApprovalThenFills(t *testing.T) {
+	s, fb, n, uid := setup(t)
+	ctx := context.Background()
+	p, err := s.RequestTrade(ctx, uid, "NATURALGAS", "long", 100, ptr(3.0), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fb.opened) != 0 {
+		t.Fatal("order sent before approval")
+	}
+	if !p.Pushed || len(n.msgs) != 1 || n.msgs[0].ClickURL != "https://tb.example/approve/"+p.ApprovalID {
+		t.Fatalf("push: %+v %+v", p, n.msgs)
+	}
+	joined := strings.Join(p.Summary, "|")
+	// 100 * 3.155 * 10% = 31.55 USD * 20 = 631 MXN margin; risk (3.155-3.0)*100*20 = 310 MXN.
+	if !strings.Contains(joined, "631.00 MXN") || !strings.Contains(joined, "310.00 MXN") {
+		t.Fatalf("summary: %s", joined)
+	}
+	res, err := approve(t, s, uid, p.ApprovalID)
+	if err != nil || len(fb.opened) != 1 || fb.opened[0].Direction != "BUY" || *fb.opened[0].StopLevel != 3.0 {
+		t.Fatalf("execute: %v %+v %+v", err, res, fb.opened)
+	}
+	if n, _ := s.store.TradesOpenedSince(ctx, uid, time.Now().Add(-time.Hour)); n != 1 {
+		t.Fatalf("trades recorded = %d", n)
+	}
+}
+
+func TestTradeValidationAndLimits(t *testing.T) {
+	s, fb, _, uid := setup(t)
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		do   func() error
+		want string
+	}{
+		{"below min size", func() error { _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 50, nil, nil); return err }, "outside"},
+		{"bad increment", func() error { _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 105, nil, nil); return err }, "multiple"},
+		{"stop wrong side", func() error { _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "SELL", 100, ptr(3.0), nil); return err }, "wrong side"},
+		{"bad direction", func() error { _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "UP", 100, nil, nil); return err }, "direction"},
+		{"margin over limit", func() error { _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 10000, nil, nil); return err }, "margin"},
+	}
+	for _, c := range cases {
+		if err := c.do(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v", c.name, err)
+		}
+	}
+	// Daily loss: 5% of 10,000 = 500.
+	fb.txs = []capital.Transaction{{Type: "TRADE", Amount: -450}, {Type: "SWAP", Amount: -60}}
+	if _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil); err == nil || !strings.Contains(err.Error(), "daily limit") {
+		t.Errorf("daily loss: %v", err)
+	}
+	fb.txs = nil
+	// Max open positions.
+	_ = s.store.PutSetting(ctx, uid, "limits", Limits{MaxOpenPositions: 1})
+	if _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil); err == nil || !strings.Contains(err.Error(), "positions already open") {
+		t.Errorf("max positions: %v", err)
+	}
+}
+
+func TestHaltBlocksAtApprovalTime(t *testing.T) {
+	s, fb, _, uid := setup(t)
+	ctx := context.Background()
+	p, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopReq, err := s.RequestStop(ctx, uid, "D1", ptr(3.3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.HaltTrading(ctx, uid, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approve(t, s, uid, p.ApprovalID); err == nil || len(fb.opened) != 0 {
+		t.Fatalf("trade ran while halted: %v", err)
+	}
+	if _, err := approve(t, s, uid, stopReq.ApprovalID); err != nil {
+		t.Fatalf("adding a stop should still work while halted: %v", err)
+	}
+	if _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil); err == nil {
+		t.Fatal("request accepted while halted")
+	}
+	r, _ := s.RequestResume(ctx, uid)
+	if _, err := approve(t, s, uid, r.ApprovalID); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := s.Halt(ctx, uid); h.Halted {
+		t.Fatal("still halted")
+	}
+}
+
+func TestStopKeepsTakeProfitAndValidatesSide(t *testing.T) {
+	s, fb, _, uid := setup(t)
+	ctx := context.Background()
+	if _, err := s.RequestStop(ctx, uid, "D1", ptr(3.0)); err == nil {
+		t.Fatal("stop below price on a short accepted")
+	}
+	p, err := s.RequestStop(ctx, uid, "D1", ptr(3.3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := approve(t, s, uid, p.ApprovalID)
+	if err != nil || len(fb.updates) != 1 || *fb.updates[0][0] != 3.3 || *fb.updates[0][1] != 2.9 {
+		t.Fatalf("%v %+v", err, fb.updates)
+	}
+	if !strings.Contains(res.(Result).Message, "confirmed: stop 3.3") {
+		t.Fatalf("message: %v", res)
+	}
+	r, err := s.RequestStop(ctx, uid, "D1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approve(t, s, uid, r.ApprovalID); err != nil || fb.updates[1][0] != nil || *fb.updates[1][1] != 2.9 {
+		t.Fatalf("remove: %v %+v", err, fb.updates)
+	}
+	c, _ := s.RequestClose(ctx, uid, "D1")
+	if _, err := approve(t, s, uid, c.ApprovalID); err != nil || len(fb.closed) != 1 {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := s.RequestClose(ctx, uid, "nope"); err == nil {
+		t.Fatal("unknown deal accepted")
+	}
+}
+
+func TestMonitorFiresOnceAndCancelsClosedPositions(t *testing.T) {
+	s, fb, n, uid := setup(t)
+	ctx := context.Background()
+	// Short from 3.1505, offer now 3.105: +1.44% in favour.
+	if _, err := s.CreateAlert(ctx, uid, "D1", "", "profit_pct", 1, "take profit?"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateAlert(ctx, uid, "D1", "", "profit_pct", 5, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateAlert(ctx, uid, "", "NATURALGAS", "price_below", 3.0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateAlert(ctx, uid, "", "", "profit_pct", 1, ""); err == nil {
+		t.Fatal("profit alert without a position accepted")
+	}
+	rep, err := s.Monitor(ctx)
+	if err != nil || rep.Fired != 1 || rep.Checked != 3 || len(n.msgs) != 1 || !strings.Contains(n.msgs[0].Body, "take profit?") {
+		t.Fatalf("%+v %v %+v", rep, err, n.msgs)
+	}
+	if rep, _ := s.Monitor(ctx); rep.Fired != 0 || rep.Checked != 2 {
+		t.Fatalf("second pass %+v", rep)
+	}
+	fb.positions = nil
+	if rep, _ := s.Monitor(ctx); rep.Cancelled != 1 {
+		t.Fatalf("closed position: %+v", rep)
+	}
+}

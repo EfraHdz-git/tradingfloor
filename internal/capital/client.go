@@ -64,9 +64,23 @@ func (c *Client) login(ctx context.Context) error {
 	return nil
 }
 
-// get performs an authenticated GET, logging in when needed and once more if
-// the session has expired. Calls are spaced to stay under 10 per second.
+// get performs an authenticated GET.
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
+	return c.do(ctx, http.MethodGet, path, q, nil, out)
+}
+
+// do performs an authenticated request, logging in when needed and once more
+// if the session has expired. Calls are spaced to stay under 10 per second.
+// A request that changes something is never retried after it reached
+// Capital.com, except on 401 (which means it was not processed).
+func (c *Client) do(ctx context.Context, method, path string, q url.Values, body any, out any) error {
+	var payload []byte
+	if body != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
+			return err
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for attempt := 0; attempt < 2; attempt++ {
@@ -82,9 +96,16 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 		if len(q) > 0 {
 			u += "?" + q.Encode()
 		}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		var rd io.Reader
+		if payload != nil {
+			rd = bytes.NewReader(payload)
+		}
+		req, _ := http.NewRequestWithContext(ctx, method, u, rd)
 		req.Header.Set("CST", c.cst)
 		req.Header.Set("X-SECURITY-TOKEN", c.sec)
+		if payload != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		resp, err := c.http.Do(req)
 		c.lastCall = time.Now()
 		if err != nil {
@@ -97,11 +118,25 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, out any) er
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("capital.com %s: HTTP %d: %s", path, resp.StatusCode, apiError(data))
+			return &APIError{Path: path, Status: resp.StatusCode, Code: apiError(data)}
+		}
+		if out == nil {
+			return nil
 		}
 		return json.Unmarshal(data, out)
 	}
 	return ErrAuth
+}
+
+// APIError is a non-200 answer from Capital.com.
+type APIError struct {
+	Path   string
+	Status int
+	Code   string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("capital.com %s: HTTP %d: %s", e.Path, e.Status, e.Code)
 }
 
 func apiError(body []byte) string {

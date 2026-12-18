@@ -26,6 +26,10 @@ type Client interface {
 	Positions(ctx context.Context) ([]capital.Position, error)
 	CandlesRange(ctx context.Context, epic, resolution string, from, to time.Time) ([]capital.Candle, error)
 	Transactions(ctx context.Context, from, to time.Time) ([]capital.Transaction, error)
+	Market(ctx context.Context, epic string) (*capital.MarketRules, error)
+	Open(ctx context.Context, o capital.OrderRequest) (*capital.Confirmation, error)
+	Close(ctx context.Context, dealID string) (*capital.Confirmation, error)
+	UpdateLevels(ctx context.Context, dealID string, stop, profit *float64) (*capital.Confirmation, error)
 }
 
 type Registry struct {

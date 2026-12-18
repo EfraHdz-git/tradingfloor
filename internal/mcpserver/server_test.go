@@ -58,6 +58,15 @@ func (f *fakeBroker) Transactions(context.Context, time.Time, time.Time) ([]capi
 	}, nil
 }
 
+func (f *fakeBroker) Market(context.Context, string) (*capital.MarketRules, error) { return nil, nil }
+func (f *fakeBroker) Open(context.Context, capital.OrderRequest) (*capital.Confirmation, error) {
+	return nil, nil
+}
+func (f *fakeBroker) Close(context.Context, string) (*capital.Confirmation, error) { return nil, nil }
+func (f *fakeBroker) UpdateLevels(context.Context, string, *float64, *float64) (*capital.Confirmation, error) {
+	return nil, nil
+}
+
 // oneBroker gives every caller the same broker (or a not-connected error).
 type oneBroker struct{ b brokers.Client }
 
@@ -70,7 +79,7 @@ func (o oneBroker) For(context.Context, string) (brokers.Client, error) {
 
 func session(t *testing.T, b brokers.Client) *mcp.ClientSession {
 	t.Helper()
-	s := New(nil, oneBroker{b}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := New(nil, oneBroker{b}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	c := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)

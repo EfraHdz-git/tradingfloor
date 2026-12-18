@@ -97,3 +97,12 @@ func TestConnectValidatesEncryptsAndResolves(t *testing.T) {
 		t.Fatal("client not reused (would log in to Capital.com on every call)")
 	}
 }
+
+func (f *fakeClient) Market(context.Context, string) (*capital.MarketRules, error) { return nil, nil }
+func (f *fakeClient) Open(context.Context, capital.OrderRequest) (*capital.Confirmation, error) {
+	return nil, nil
+}
+func (f *fakeClient) Close(context.Context, string) (*capital.Confirmation, error) { return nil, nil }
+func (f *fakeClient) UpdateLevels(context.Context, string, *float64, *float64) (*capital.Confirmation, error) {
+	return nil, nil
+}

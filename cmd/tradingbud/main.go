@@ -31,8 +31,10 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/httpserver"
 	"github.com/EfraHdz-git/tradingbud/internal/logging"
 	"github.com/EfraHdz-git/tradingbud/internal/mcpserver"
+	"github.com/EfraHdz-git/tradingbud/internal/notify"
 	"github.com/EfraHdz-git/tradingbud/internal/sealer"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/trading"
 )
 
 func main() {
@@ -88,12 +90,20 @@ func run() error {
 		return err
 	}
 	reg := brokers.New(st, seal, publicURL)
-	mcpSrv := mcpserver.New(st, reg, log)
+	ntfyServer := getenv("NTFY_SERVER", "https://ntfy.sh")
+	tr := trading.New(st, reg, notify.NewNtfy(ntfyServer), publicURL, log)
+	au.SetExecutor(tr.Execute)
+	mcpSrv := mcpserver.New(st, reg, tr, log)
+	monitorToken := os.Getenv("MONITOR_TOKEN")
+	if monitorToken == "" {
+		log.Warn("no MONITOR_TOKEN: the alert monitor endpoint is disabled")
+	}
 	mux := httpserver.NewMux("tradingbud", map[string]httpserver.ReadyCheck{
 		"db": func(ctx context.Context) error { return st.DB().PingContext(ctx) },
 	})
 	au.Routes(mux)
 	reg.Routes(mux, au.SessionUser, au.SameOrigin)
+	tr.Routes(mux, au.SessionUser, au.SameOrigin, ntfyServer, monitorToken)
 	mux.Handle("/mcp", au.RequireBearer(mcpSrv.Handler()))
 
 	srv := &http.Server{Addr: fmt.Sprintf("%s:%s", host, port), Handler: mux,

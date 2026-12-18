@@ -19,6 +19,8 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
 
+var testLogOut io.Writer = io.Discard
+
 type fixture struct {
 	base  string // the server under a domain name: passkeys refuse IP addresses
 	srv   *httptest.Server
@@ -43,7 +45,7 @@ func setup(t *testing.T) *fixture {
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
 	f.base = strings.Replace(f.srv.URL, "127.0.0.1", "localhost", 1)
-	a, err := New(st, f.base, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a, err := New(st, f.base, slog.New(slog.NewTextHandler(testLogOut, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

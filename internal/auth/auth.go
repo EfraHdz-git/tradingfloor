@@ -44,6 +44,7 @@ type Auth struct {
 	log    *slog.Logger
 	cer    *ceremonies
 	limit  *limiter
+	exec   Executor
 }
 
 func New(st *store.Store, publicURL string, log *slog.Logger) (*Auth, error) {
@@ -79,6 +80,7 @@ func (a *Auth) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", a.resourceMetadata)
 	mux.HandleFunc("POST /oauth/register", a.register)
 	mux.HandleFunc("POST /oauth/token", a.token)
+	a.approvalRoutes(mux)
 }
 
 // RequireBearer protects the MCP endpoint with OAuth access tokens.

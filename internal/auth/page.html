@@ -16,6 +16,8 @@
   button.secondary { background: transparent; color: inherit; border: 1px solid #8886; }
   .err { color: #d33; } .ok { color: #2a2; } [hidden] { display: none; }
   .who { font-weight: 600; }
+  ul.sum { padding-left: 18px; margin: 10px 0; } ul.sum li { margin: 4px 0; }
+  .warn { color: #c80; } code { font-size: 15px; word-break: break-all; }
 </style>
 </head>
 <body>
@@ -55,6 +57,24 @@
     <button id="connectBtn">Connect</button>
   </section>
 
+  <section id="approve" hidden>
+    <p>Approve with your passkey. Nothing happens unless you approve.</p>
+    <p class="who" id="apTitle"></p>
+    <ul class="sum" id="apSummary"></ul>
+    <ul class="sum warn" id="apWarnings"></ul>
+    <p id="apExpires"></p>
+    <button id="apBtn">Approve with passkey</button>
+    <button id="apDeny" class="secondary">Reject</button>
+  </section>
+
+  <section id="notify" hidden>
+    <p>Get approval requests and alerts on your phone with the free <b>ntfy</b> app (Android or iPhone).
+      In the app, tap + and subscribe to this topic on the server below. Keep the topic private: anyone who knows it can read your alerts.</p>
+    <label>Server</label><p><code id="ntServer"></code></p>
+    <label>Topic</label><p><code id="ntTopic"></code></p>
+    <button id="ntTest">Send a test notification</button>
+  </section>
+
   <section id="done" hidden><p class="ok" id="doneMsg"></p></section>
   <p class="err" id="err"></p>
 </main>
@@ -74,8 +94,8 @@ async function api(path, body) {
   if (!r.ok) throw new Error(data.error || data.error_description || ('HTTP ' + r.status));
   return data;
 }
-function show(id) { ['join', 'signin', 'consent', 'connect', 'done'].forEach((s) => $(s).hidden = s !== id); $('err').textContent = ''; }
-function failed(e) { $('err').textContent = e.message || String(e); }
+function show(id) { ['join', 'signin', 'consent', 'connect', 'approve', 'notify', 'done'].forEach((s) => $(s).hidden = s !== id); $('err').textContent = ''; }
+function failed(e) { $('err').className = 'err'; $('err').textContent = e.message || String(e); }
 
 async function createPasskey(begin) {
   const pk = begin.options.publicKey;
@@ -127,7 +147,48 @@ async function connectView() {
   };
 }
 
-if (location.pathname === '/join') {
+function lines(id, items) {
+  const ul = $(id); ul.textContent = '';
+  (items || []).forEach((t) => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+}
+function finished(msg, ok) { show('done'); $('doneMsg').className = ok ? 'ok' : 'err'; $('doneMsg').textContent = msg; }
+async function approveView(id) {
+  let ap;
+  try { ap = await api('/api/approvals/' + encodeURIComponent(id)); } catch (e) { show('done'); failed(e); return; }
+  if (ap.status !== 'pending') {
+    const r = ap.result || {};
+    finished('This request is ' + ap.status + '.' + (r.message ? ' ' + r.message : ''), ap.status === 'executed');
+    return;
+  }
+  const p = ap.payload || {};
+  $('apTitle').textContent = p.title || ap.action;
+  lines('apSummary', p.summary); lines('apWarnings', p.warnings);
+  $('apExpires').textContent = 'Expires at ' + new Date(ap.expires_at).toLocaleTimeString() + '.';
+  show('approve');
+  $('apBtn').onclick = async () => {
+    $('apBtn').disabled = true; $('apDeny').disabled = true; $('err').textContent = '';
+    try {
+      const begin = await api('/api/approvals/' + id + '/begin', {});
+      const cred = await usePasskey(begin);
+      $('apBtn').textContent = 'Sending to Capital.com...';
+      const r = await api('/api/approvals/' + id + '/finish?ceremony=' + begin.ceremony, cred);
+      finished((r.result && r.result.message) || r.status, r.status === 'executed');
+    } catch (e) { failed(e); $('apBtn').disabled = false; $('apDeny').disabled = false; $('apBtn').textContent = 'Approve with passkey'; }
+  };
+  $('apDeny').onclick = () => api('/api/approvals/' + id + '/deny', {}).then(() => finished('Rejected. Nothing was done.', true)).catch(failed);
+}
+async function notifyView() {
+  try { await api('/api/me'); } catch { show('signin'); $('signinBtn').onclick = () => signIn().then(notifyView).catch(failed); return; }
+  const n = await api('/api/notify');
+  $('ntServer').textContent = n.server; $('ntTopic').textContent = n.topic; show('notify');
+  $('ntTest').onclick = () => api('/api/notify/test', {}).then(() => { $('err').className = 'ok'; $('err').textContent = 'Sent. Check your phone.'; }).catch(failed);
+}
+
+if (location.pathname.startsWith('/approve/')) {
+  approveView(location.pathname.slice('/approve/'.length));
+} else if (location.pathname === '/notify') {
+  notifyView();
+} else if (location.pathname === '/join') {
   show('join'); $('invite').value = q.get('invite') || '';
   $('joinBtn').onclick = async () => {
     try {
