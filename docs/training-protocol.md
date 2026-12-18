@@ -743,3 +743,36 @@ exits and selection as round 6 (`scripts/strategy_scan.py`), so results compare 
   within 0.2 ATR) fired rarely: a median of 8 trades in 2018-25 per market on daily
   bars and 39 on H4, too few to judge. A broader trendline definition would have to be
   a new, pre-registered round.
+
+## Round 17 protocol: shadow AI trader, forward test on live prices (fixed before any decision, 2026-12-18)
+
+The user's question: can an AI that reads the chart and context like a discretionary
+trader, at a chosen hour, enter and take quick profits on its own? Two trades that
+went well in chat are not evidence; this tests it forward, where the model cannot
+know the outcome, with no money at risk.
+
+- **Agent:** Gemini 3.5 Flash on Vertex AI, temperature default, one call per market
+  per run. Context: live bid/offer and spread; 15-minute, hourly, 4-hour and daily
+  candles; EMA 9/21/50, RSI, ATR (hourly and daily); last swing high/low; the user's
+  open positions there; for NATURALGAS the EIA storage report and weather demand;
+  high-impact releases in the next 24 h for the market's currencies; up to 6 news
+  headlines screened by Model Armor (marked untrusted). Output: BUY, SELL or NONE,
+  stop and target prices, maximum hold (15 to 240 minutes), confidence, reasoning.
+- **Schedule:** weekdays 08:45, 11:00 and 13:30 Mexico City time.
+- **Markets:** NATURALGAS, OIL_CRUDE, GOLD, US100, EURUSD. At most one open agent trade
+  per market; a market that is not tradeable is skipped.
+- **Simulated execution:** entry at the live offer (BUY) or bid (SELL) when the decision
+  returns; tracked every minute with 1-minute candles (mid ± current half-spread),
+  stop checked before target within a minute, closed at the live price when the
+  maximum hold ends. Overnight funding is charged if a trade crosses 22:00 UTC.
+  Result in R = profit per unit / initial stop distance (spread included).
+- **Control:** every agent trade gets a twin at the same moment with a random direction
+  and the same stop and target distances. Agent minus control isolates the reasoning
+  from the stop/target structure.
+- **Pass rule (all must hold, judged once at 100 agent trades):** mean at least +0.10R
+  per trade after costs; at least 55% of the agent's per-market means positive or a
+  positive total in at least 3 of 5 markets; and a bootstrap probability of at least
+  90% that the agent's mean beats the control's. Otherwise it fails; no re-tuning of the
+  prompt on the same trades. A fail is reported as plainly as a pass.
+- **Cost guard:** measured per decision from the API's token counts; stopped if it
+  would exceed MX$600 a month.
