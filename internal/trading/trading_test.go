@@ -354,3 +354,43 @@ func TestApprovalOutcomeIsReported(t *testing.T) {
 		t.Fatalf("%+v", n.msgs)
 	}
 }
+
+func TestSameRequestIsNotDuplicated(t *testing.T) {
+	s, _, _, uid := setup(t)
+	ctx := context.Background()
+	a, err := s.RequestStop(ctx, uid, "D1", ptr(3.3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := s.RequestStop(ctx, uid, "D1", ptr(3.3))
+	c, _ := s.RequestStop(ctx, uid, "D1", ptr(3.4))
+	if a.ApprovalID != b.ApprovalID || a.ApprovalID == c.ApprovalID || !strings.Contains(b.Next, "already waiting") {
+		t.Fatalf("%s %s %s", a.ApprovalID, b.ApprovalID, c.ApprovalID)
+	}
+	// Once decided, the same request makes a new approval.
+	approve(t, s, uid, a.ApprovalID)
+	d, _ := s.RequestStop(ctx, uid, "D1", ptr(3.3))
+	if d.ApprovalID == a.ApprovalID {
+		t.Fatal("reused a decided approval")
+	}
+}
+
+func TestDailyLimitsUseTheUsersDay(t *testing.T) {
+	s, fb, _, uid := setup(t)
+	ctx := context.Background()
+	// 01:00 UTC on Dec 18 is still Dec 17 (19:00) in Mexico City.
+	s.now = func() time.Time { return time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC) }
+	l := Limits{Timezone: "America/Mexico_City"}
+	if got := l.dayStart(s.now()).UTC(); !got.Equal(time.Date(2026, 12, 17, 6, 0, 0, 0, time.UTC)) {
+		t.Fatalf("day start %v", got)
+	}
+	_ = fb
+	if _, err := s.RequestLimits(ctx, uid, Limits{MaxOpenPositions: 3, Timezone: "Mars/Olympus"}); err == nil {
+		t.Fatal("bad time zone accepted")
+	}
+	p, err := s.RequestLimits(ctx, uid, Limits{MaxOpenPositions: 3, MaxTradesPerDay: 6, DailyLossLimitPct: 5, MaxMarginPct: 50,
+		Timezone: "America/Mexico_City"})
+	if err != nil || !strings.Contains(strings.Join(p.Summary, "|"), "UTC -> America/Mexico_City") {
+		t.Fatalf("%v %+v", err, p)
+	}
+}

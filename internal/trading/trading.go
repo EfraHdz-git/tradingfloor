@@ -5,11 +5,15 @@ package trading
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
@@ -37,6 +41,7 @@ type Service struct {
 	publicURL string
 	log       *slog.Logger
 	now       func() time.Time
+	monitorMu sync.Mutex
 }
 
 func New(st *store.Store, b BrokerSource, pub Publisher, publicURL string, log *slog.Logger) *Service {
@@ -49,9 +54,25 @@ type Limits struct {
 	MaxTradesPerDay   int     `json:"max_trades_per_day" jsonschema:"most trades opened through TradingBud per UTC day"`
 	DailyLossLimitPct float64 `json:"daily_loss_limit_pct" jsonschema:"block new trades after losing this % of the balance today (realized P&L and funding, UTC day)"`
 	MaxMarginPct      float64 `json:"max_margin_pct" jsonschema:"largest estimated margin for one trade, as % of available funds"`
+	Timezone          string  `json:"timezone" jsonschema:"IANA time zone that defines the trading day for the daily limits, e.g. America/Mexico_City"`
 }
 
-var DefaultLimits = Limits{MaxOpenPositions: 3, MaxTradesPerDay: 6, DailyLossLimitPct: 5, MaxMarginPct: 50}
+var DefaultLimits = Limits{MaxOpenPositions: 3, MaxTradesPerDay: 6, DailyLossLimitPct: 5, MaxMarginPct: 50, Timezone: "UTC"}
+
+func (l Limits) location() *time.Location {
+	if l.Timezone != "" {
+		if loc, err := time.LoadLocation(l.Timezone); err == nil {
+			return loc
+		}
+	}
+	return time.UTC
+}
+
+// dayStart is midnight today in the limits' time zone.
+func (l Limits) dayStart(now time.Time) time.Time {
+	t := now.In(l.location())
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+}
 
 func (s *Service) Limits(ctx context.Context, userID string) (Limits, error) {
 	l := DefaultLimits
@@ -96,6 +117,23 @@ type Payload struct {
 	Profit *float64              `json:"profit_level,omitempty"` // set_take_profit; nil with remove_take_profit
 	Pct    *float64              `json:"pct,omitempty"`          // set_auto_take_profit
 	Limits *Limits               `json:"limits,omitempty"`
+	// Key identifies the same request (what would run, not the live prices
+	// in the summary): a repeat while one is pending returns that one.
+	Key string `json:"key,omitempty"`
+}
+
+func requestKey(action string, p Payload) string {
+	b, _ := json.Marshal(struct {
+		A      string
+		Order  *capital.OrderRequest
+		DealID string
+		Stop   *float64
+		Profit *float64
+		Pct    *float64
+		Limits *Limits
+	}{action, p.Order, p.DealID, p.Stop, p.Profit, p.Pct, p.Limits})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:12])
 }
 
 // Pending is returned to the chat after a request is created.
@@ -110,6 +148,17 @@ type Pending struct {
 }
 
 func (s *Service) request(ctx context.Context, userID, action string, p Payload) (*Pending, error) {
+	p.Key = requestKey(action, p)
+	if pending, err := s.store.PendingApprovals(ctx, userID, action); err == nil {
+		for _, a := range pending {
+			var prev Payload
+			if json.Unmarshal(a.Payload, &prev) == nil && prev.Key == p.Key {
+				return &Pending{ApprovalID: a.ID, ApprovalURL: s.publicURL + "/approve/" + a.ID, ExpiresAt: a.ExpiresAt,
+					Title: prev.Title, Summary: prev.Summary, Warnings: prev.Warnings,
+					Next: "The same request is already waiting for approval (no duplicate was created). Give the user this link."}, nil
+			}
+		}
+	}
 	a, err := s.store.CreateApproval(ctx, userID, action, p, ApprovalTTL)
 	if err != nil {
 		return nil, err
@@ -166,18 +215,19 @@ func (s *Service) checkRisk(ctx context.Context, userID string, b brokers.Client
 			return fmt.Errorf("limit: %d positions already open (max %d)", len(ps), l.MaxOpenPositions)
 		}
 	}
-	day := s.now().UTC().Truncate(24 * time.Hour)
+	day := l.dayStart(s.now())
+	tz := l.location().String()
 	if l.MaxTradesPerDay > 0 {
 		n, err := s.store.TradesOpenedSince(ctx, userID, day)
 		if err != nil {
 			return err
 		}
 		if n >= l.MaxTradesPerDay {
-			return fmt.Errorf("limit: %d trades already opened today (max %d)", n, l.MaxTradesPerDay)
+			return fmt.Errorf("limit: %d trades already opened today (%s day; max %d)", n, tz, l.MaxTradesPerDay)
 		}
 	}
 	if l.DailyLossLimitPct > 0 && acct.Balance > 0 {
-		txs, err := b.Transactions(ctx, day, s.now().UTC())
+		txs, err := b.Transactions(ctx, day.UTC(), s.now().UTC())
 		if err != nil {
 			return fmt.Errorf("can't check today's losses: %w", err)
 		}
@@ -188,8 +238,8 @@ func (s *Service) checkRisk(ctx context.Context, userID string, b brokers.Client
 			}
 		}
 		if limit := acct.Balance * l.DailyLossLimitPct / 100; today <= -limit {
-			return fmt.Errorf("limit: today's loss %.2f %s reached the daily limit of %.2f (%.1f%% of balance)",
-				-today, acct.Currency, limit, l.DailyLossLimitPct)
+			return fmt.Errorf("limit: today's loss %.2f %s (since midnight %s) reached the daily limit of %.2f (%.1f%% of balance)",
+				-today, acct.Currency, tz, limit, l.DailyLossLimitPct)
 		}
 	}
 	return nil
@@ -511,6 +561,12 @@ func (s *Service) RequestLimits(ctx context.Context, userID string, l Limits) (*
 	if l.MaxOpenPositions < 0 || l.MaxTradesPerDay < 0 || l.DailyLossLimitPct < 0 || l.MaxMarginPct < 0 || l.MaxMarginPct > 100 {
 		return nil, errors.New("limits must be zero (off) or positive; max_margin_pct at most 100")
 	}
+	if l.Timezone == "" {
+		l.Timezone = "UTC"
+	}
+	if _, err := time.LoadLocation(l.Timezone); err != nil || strings.EqualFold(l.Timezone, "local") {
+		return nil, fmt.Errorf("unknown time zone %q; use an IANA name such as America/Mexico_City", l.Timezone)
+	}
 	cur, err := s.Limits(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -519,7 +575,8 @@ func (s *Service) RequestLimits(ctx context.Context, userID string, l Limits) (*
 		fmt.Sprintf("Max open positions: %d -> %d", cur.MaxOpenPositions, l.MaxOpenPositions),
 		fmt.Sprintf("Max trades per day: %d -> %d", cur.MaxTradesPerDay, l.MaxTradesPerDay),
 		fmt.Sprintf("Daily loss limit: %.1f%% -> %.1f%% of balance", cur.DailyLossLimitPct, l.DailyLossLimitPct),
-		fmt.Sprintf("Max margin per trade: %.0f%% -> %.0f%% of available", cur.MaxMarginPct, l.MaxMarginPct)}}
+		fmt.Sprintf("Max margin per trade: %.0f%% -> %.0f%% of available", cur.MaxMarginPct, l.MaxMarginPct),
+		fmt.Sprintf("Trading day (daily limits reset at midnight): %s -> %s", cur.location(), l.Timezone)}}
 	return s.request(ctx, userID, "set_limits", p)
 }
 

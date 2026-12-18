@@ -25,6 +25,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // time zones for the daily limits, independent of the container
 
 	"github.com/EfraHdz-git/tradingbud/internal/auth"
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"

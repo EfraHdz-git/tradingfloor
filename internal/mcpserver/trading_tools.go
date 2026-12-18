@@ -63,6 +63,7 @@ type limitsIn struct {
 	MaxTradesPerDay   *int     `json:"max_trades_per_day,omitempty" jsonschema:"most trades opened per UTC day (0 = off); omit to keep"`
 	DailyLossLimitPct *float64 `json:"daily_loss_limit_pct,omitempty" jsonschema:"block new trades after losing this % of balance today (0 = off); omit to keep"`
 	MaxMarginPct      *float64 `json:"max_margin_pct,omitempty" jsonschema:"largest margin for one trade as % of available funds (0 = off); omit to keep"`
+	Timezone          *string  `json:"timezone,omitempty" jsonschema:"IANA time zone whose midnight resets the daily limits, e.g. America/Mexico_City; omit to keep"`
 }
 
 type limitsOut struct {
@@ -230,6 +231,9 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 			}
 			if in.MaxMarginPct != nil {
 				l.MaxMarginPct = *in.MaxMarginPct
+			}
+			if in.Timezone != nil {
+				l.Timezone = strings.TrimSpace(*in.Timezone)
 			}
 			p, err := t.RequestLimits(ctx, userID(req), l)
 			return toolErr(err), p, nil

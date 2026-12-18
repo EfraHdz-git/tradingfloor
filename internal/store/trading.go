@@ -294,3 +294,27 @@ func (s *Store) AlertUserIDs(ctx context.Context) ([]string, error) {
 	}
 	return out, rows.Err()
 }
+
+// PendingApprovals lists a user's unexpired pending approvals for an action.
+func (s *Store) PendingApprovals(ctx context.Context, userID, action string) ([]*Approval, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM approvals WHERE user_id = ? AND action = ? AND status = 'pending'
+		AND expires_at > ? ORDER BY created_at DESC LIMIT 20`, userID, action, time.Now().UTC().Unix())
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	var out []*Approval
+	for _, id := range ids {
+		if a, err := s.Approval(ctx, id); err == nil && a.Status == "pending" {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}

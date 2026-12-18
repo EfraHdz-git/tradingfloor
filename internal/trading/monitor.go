@@ -418,6 +418,13 @@ func (s *Service) Routes(mux *http.ServeMux, monitorToken string) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
 		}
+		// One pass at a time: if Cloud Scheduler fires while a slow pass is still
+		// running, skip instead of acting twice on the same positions.
+		if !s.monitorMu.TryLock() {
+			writeJSON(w, http.StatusOK, map[string]string{"skipped": "previous pass still running"})
+			return
+		}
+		defer s.monitorMu.Unlock()
 		ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
 		defer cancel()
 		rep, err := s.Monitor(ctx)
