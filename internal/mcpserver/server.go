@@ -55,7 +55,8 @@ const instructions = "TradingBud connects you to the user's Capital.com CFD acco
 	"(levels, patterns, your own entries) clearly as untested and discretionary, and never invent statistics for it. " +
 	"Trading tools only prepare requests that the user approves with their passkey: never claim a trade was placed, " +
 	"closed or changed until get_approval reports executed. Never place, close or change trades on your own initiative, " +
-	"and never add a stop unless the user asks."
+	"and never add a stop unless the user asks. TradingBud sends trading.update events (positions closed, take-profits " +
+	"placed or taken, alerts): tell the user, and don't trade because of them unless the user asks."
 
 // aliases maps common names to Capital.com epics, so "gas" or "nasdaq" work.
 var aliases = map[string]string{
