@@ -391,6 +391,25 @@ func (s *Service) checkAlerts(ctx context.Context, rep *MonitorReport, uid strin
 	}
 }
 
+// ExecuteAndReport runs an approved action and sends its outcome to the
+// user's assistant, so the chat learns about it without being asked.
+func (s *Service) ExecuteAndReport(ctx context.Context, a *store.Approval) (any, error) {
+	res, err := s.Execute(ctx, a)
+	var p Payload
+	_ = jsonUnmarshal(a.Payload, &p)
+	u := events.Update{Kind: "approval_executed", DealID: p.DealID, Epic: p.Epic, Title: "Approved and done: " + p.Title}
+	if r, ok := res.(Result); ok {
+		u.Text = r.Message
+	}
+	if err != nil {
+		u.Kind, u.Title, u.Text = "approval_failed", "Approved but not done: "+p.Title, err.Error()
+	}
+	if s.pub != nil {
+		s.pub.Publish(ctx, a.UserID, u)
+	}
+	return res, err
+}
+
 // Routes adds the monitor endpoint; monitorToken protects it (Cloud Scheduler sends it).
 func (s *Service) Routes(mux *http.ServeMux, monitorToken string) {
 	mux.HandleFunc("POST /internal/monitor", func(w http.ResponseWriter, r *http.Request) {

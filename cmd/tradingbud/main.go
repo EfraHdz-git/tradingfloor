@@ -92,7 +92,7 @@ func run() error {
 	reg := brokers.New(st, seal, publicURL)
 	hub := events.New(st, seal, log, false)
 	tr := trading.New(st, reg, hub, publicURL, log)
-	au.SetExecutor(tr.Execute)
+	au.SetExecutor(tr.ExecuteAndReport)
 	mcpSrv := mcpserver.New(st, reg, tr, log)
 	monitorToken := os.Getenv("MONITOR_TOKEN")
 	if monitorToken == "" {

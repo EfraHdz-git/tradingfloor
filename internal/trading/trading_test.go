@@ -338,3 +338,19 @@ func TestTakeProfitByPercent(t *testing.T) {
 		t.Fatal("take-profit above the price on a short accepted")
 	}
 }
+
+func TestApprovalOutcomeIsReported(t *testing.T) {
+	s, _, n, uid := setup(t)
+	ctx := context.Background()
+	p, err := s.RequestStop(ctx, uid, "D1", ptr(3.3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := s.store.ClaimApproval(ctx, p.ApprovalID, uid)
+	if _, err := s.ExecuteAndReport(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.msgs) != 1 || n.msgs[0].Kind != "approval_executed" || !strings.Contains(n.msgs[0].Text, "Stop set at 3.3") {
+		t.Fatalf("%+v", n.msgs)
+	}
+}

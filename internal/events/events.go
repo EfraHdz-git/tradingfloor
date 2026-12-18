@@ -119,6 +119,9 @@ func (h *Hub) Wrap(next http.Handler) http.Handler {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		var req rpcReq
 		_ = json.Unmarshal(body, &req) // batches and others pass through
+		if strings.HasPrefix(req.Method, "events/") || req.Method == "initialize" || req.Method == "server/discover" {
+			h.log.Info("mcp call", "method", req.Method, "client", r.UserAgent())
+		}
 		switch {
 		case strings.HasPrefix(req.Method, "events/"):
 			h.handle(w, r, req)
