@@ -1,0 +1,111 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/EfraHdz-git/tradingbud/internal/events"
+	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/trading"
+)
+
+type bearer struct{ tok string }
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+b.tok)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// TestOutputsMatchDeclaredSchemas calls tools as a signed-in user and checks
+// each structured result against the tool's output schema, as ChatGPT does.
+func TestOutputsMatchDeclaredSchemas(t *testing.T) {
+	ctx := context.Background()
+	st, _ := store.Open(ctx, ":memory:")
+	defer st.Close()
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	u, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	tr := trading.New(st, oneBroker{&fakeBroker{}}, nil, "https://tb.example", log)
+	s := New(st, oneBroker{&fakeBroker{}}, tr, log)
+
+	// Data the tools will return.
+	_ = st.SaveUpdate(ctx, u.ID, "watch", events.Update{Kind: "watch", Title: "Watching NATURALGAS", Text: "status"}, 1)
+	ap, _ := st.CreateApproval(ctx, u.ID, "set_stop", map[string]any{"title": "Stop 3.45", "summary": []string{"a"}}, time.Minute)
+	_, _ = st.ClaimApproval(ctx, ap.ID, u.ID)
+	_ = st.FinishApproval(ctx, ap.ID, "executed", map[string]string{"message": "done"})
+
+	verify := func(_ context.Context, tok string, _ *http.Request) (*auth.TokenInfo, error) {
+		return &auth.TokenInfo{UserID: tok, Expiration: time.Now().Add(time.Hour)}, nil
+	}
+	ts := httptest.NewServer(auth.RequireBearerToken(verify, nil)(s.Handler()))
+	defer ts.Close()
+	c := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	cs, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: ts.URL,
+		HTTPClient: &http.Client{Transport: bearer{u.ID}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemas := map[string]*jsonschema.Resolved{}
+	for _, tl := range tools.Tools {
+		if tl.OutputSchema == nil {
+			continue
+		}
+		b, _ := json.Marshal(tl.OutputSchema)
+		var sc jsonschema.Schema
+		if err := json.Unmarshal(b, &sc); err != nil {
+			t.Fatalf("%s schema: %v", tl.Name, err)
+		}
+		r, err := sc.Resolve(nil)
+		if err != nil {
+			t.Fatalf("%s resolve: %v", tl.Name, err)
+		}
+		schemas[tl.Name] = r
+	}
+	calls := map[string]map[string]any{
+		"get_quote": {"epic": "gas"}, "get_candles": {"epic": "gas", "count": 5}, "get_account": {},
+		"list_positions": {}, "get_performance": {"days": 7}, "get_trade_history": {}, "get_updates": {},
+		"get_approval": {"approval_id": ap.ID}, "get_limits": {}, "list_alerts": {}, "access_status": {},
+		"get_indicators": {"epic": "gas"},
+	}
+	for name, args := range calls {
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if res.IsError {
+			t.Errorf("%s returned an error: %v", name, res.Content[0].(*mcp.TextContent).Text)
+			continue
+		}
+		sch, ok := schemas[name]
+		if !ok {
+			t.Errorf("%s has no output schema", name)
+			continue
+		}
+		b, _ := json.Marshal(res.StructuredContent)
+		var inst any
+		_ = json.Unmarshal(b, &inst)
+		if err := sch.Validate(inst); err != nil {
+			t.Errorf("%s output does not match its schema: %v", name, err)
+		}
+		if name == "get_updates" && !strings.Contains(string(b), `"text":"status"`) {
+			t.Errorf("get_updates content: %s", b)
+		}
+	}
+}

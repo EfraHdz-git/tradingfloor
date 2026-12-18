@@ -93,7 +93,7 @@ func TestSubscribeVerifyAndDeliverSigned(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 	if us, _ := hub.store.Updates(context.Background(), uid, time.Now().Add(-time.Hour), 10); len(us) != 1 || us[0].Delivered != 1 ||
-		!strings.Contains(string(us[0].Data), "NG closed") {
+		us[0].Data["text"] != "NG closed" {
 		t.Fatalf("stored %+v", us)
 	}
 	// Another user's updates don't go to this subscription.

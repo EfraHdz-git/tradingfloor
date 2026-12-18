@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -50,6 +51,21 @@ type autoTPIn struct {
 
 type approvalIn struct {
 	ApprovalID string `json:"approval_id"`
+}
+
+// approvalOut is get_approval's result: plain objects, so the declared
+// output schema matches what is returned.
+type approvalOut struct {
+	ID        string         `json:"id"`
+	Action    string         `json:"action"`
+	Status    string         `json:"status"`
+	Title     string         `json:"title,omitempty"`
+	Summary   []string       `json:"summary,omitempty"`
+	Warnings  []string       `json:"warnings,omitempty"`
+	Result    map[string]any `json:"result,omitempty"`
+	ExpiresAt time.Time      `json:"expires_at"`
+	DecidedAt *time.Time     `json:"decided_at,omitempty"`
+	CreatedAt time.Time      `json:"created_at"`
 }
 
 type haltIn struct {
@@ -174,12 +190,23 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "get_approval", Annotations: readOnly,
 		Description: "Status of an approval request: pending, executed (with the fill), failed (with the reason), denied or expired."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in approvalIn) (*mcp.CallToolResult, *store.Approval, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest, in approvalIn) (*mcp.CallToolResult, *approvalOut, error) {
 			a, err := s.store.Approval(ctx, strings.TrimSpace(in.ApprovalID))
 			if err != nil || a.UserID != userID(req) {
 				return toolErr(errors.New("approval not found")), nil, nil
 			}
-			return nil, a, nil
+			var p struct {
+				Title    string   `json:"title"`
+				Summary  []string `json:"summary"`
+				Warnings []string `json:"warnings"`
+			}
+			_ = json.Unmarshal(a.Payload, &p)
+			out := &approvalOut{ID: a.ID, Action: a.Action, Status: a.Status, Title: p.Title, Summary: p.Summary,
+				Warnings: p.Warnings, ExpiresAt: a.ExpiresAt, DecidedAt: a.DecidedAt, CreatedAt: a.CreatedAt}
+			if len(a.Result) > 0 {
+				_ = json.Unmarshal(a.Result, &out.Result)
+			}
+			return nil, out, nil
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "halt_trading", Annotations: change,

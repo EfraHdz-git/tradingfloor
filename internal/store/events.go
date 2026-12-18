@@ -92,7 +92,7 @@ func (s *Store) BrokerUserIDs(ctx context.Context) ([]string, error) {
 type StoredUpdate struct {
 	ID        string          `json:"id"`
 	Kind      string          `json:"kind"`
-	Data      json.RawMessage `json:"data"`
+	Data      map[string]any  `json:"data"`
 	Delivered int             `json:"delivered_to"`
 	CreatedAt time.Time       `json:"created_at"`
 }
@@ -123,7 +123,8 @@ func (s *Store) Updates(ctx context.Context, userID string, since time.Time, lim
 		if err := rows.Scan(&u.ID, &u.Kind, &data, &u.Delivered, &created); err != nil {
 			return nil, err
 		}
-		u.Data, u.CreatedAt = json.RawMessage(data), time.Unix(created, 0).UTC()
+		_ = json.Unmarshal([]byte(data), &u.Data)
+		u.CreatedAt = time.Unix(created, 0).UTC()
 		out = append(out, u)
 	}
 	return out, rows.Err()
