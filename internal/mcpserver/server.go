@@ -15,6 +15,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/httpserver"
 	"github.com/EfraHdz-git/tradingbud/internal/intel"
+	"github.com/EfraHdz-git/tradingbud/internal/shadow"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
 	"github.com/EfraHdz-git/tradingbud/internal/watch"
@@ -32,6 +33,7 @@ type Server struct {
 	trading *trading.Service
 	intel   *intel.Service
 	watcher *watch.Watcher
+	shadow  *shadow.Trader
 	log     *slog.Logger
 }
 
@@ -207,6 +209,9 @@ func (s *Server) build() *mcp.Server {
 	}
 	s.addMarketTools(srv)
 	s.addStatusTools(srv)
+	if s.shadow != nil && s.store != nil {
+		s.addShadowTools(srv)
+	}
 	if s.store != nil {
 		s.addAccessTools(srv)
 		srv.AddReceivingMiddleware(s.pendingGate, s.toolLog)

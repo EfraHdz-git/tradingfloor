@@ -233,4 +233,32 @@ CREATE TABLE access_requests (
 );
 CREATE INDEX access_requests_status ON access_requests(status, created_at);
 `,
+	// 8: shadow AI trader (round 17): every decision and its simulated trade.
+	`
+CREATE TABLE shadow_trades (
+    id            TEXT PRIMARY KEY,
+    run_id        TEXT NOT NULL,
+    arm           TEXT NOT NULL CHECK (arm IN ('agent', 'control')),
+    epic          TEXT NOT NULL,
+    action        TEXT NOT NULL CHECK (action IN ('BUY', 'SELL', 'NONE')),
+    entry         REAL,
+    stop          REAL,
+    target        REAL,
+    spread        REAL,
+    opened_at     INTEGER NOT NULL,
+    hold_until    INTEGER,
+    status        TEXT NOT NULL CHECK (status IN ('open', 'closed', 'none')),
+    exit          REAL,
+    exit_reason   TEXT,
+    r             REAL,
+    closed_at     INTEGER,
+    checked_until INTEGER,
+    confidence    REAL,
+    reasoning     TEXT NOT NULL DEFAULT '',
+    in_tokens     INTEGER NOT NULL DEFAULT 0,
+    out_tokens    INTEGER NOT NULL DEFAULT 0,
+    twin_id       TEXT
+);
+CREATE INDEX shadow_open ON shadow_trades(status, epic);
+`,
 }

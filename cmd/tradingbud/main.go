@@ -17,6 +17,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -38,6 +39,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/logging"
 	"github.com/EfraHdz-git/tradingbud/internal/mcpserver"
 	"github.com/EfraHdz-git/tradingbud/internal/sealer"
+	"github.com/EfraHdz-git/tradingbud/internal/shadow"
 	"github.com/EfraHdz-git/tradingbud/internal/site"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
@@ -144,6 +146,10 @@ func run() error {
 	mcpSrv.SetIntel(in)
 	watcher := watch.New(st, reg, in, hub, log)
 	mcpSrv.SetWatcher(watcher)
+	// Round 17: the shadow AI trader (simulated trades on live prices, no orders).
+	shadowTr := shadow.New(st, reg, in, hub,
+		shadow.NewGemini(getenv("GCP_PROJECT", "codetrend-personal-tradelab"), getenv("SHADOW_MODEL", "gemini-3.5-flash")), log)
+	mcpSrv.SetShadow(shadowTr)
 	monitorToken := os.Getenv("MONITOR_TOKEN")
 	if monitorToken == "" {
 		log.Warn("no MONITOR_TOKEN: the alert monitor endpoint is disabled")
@@ -171,7 +177,22 @@ func run() error {
 		}
 		return nil
 	}
-	tr.Routes(mux, monitorToken, func(ctx context.Context) error { _, err := watcher.Run(ctx); return err }, announce)
+	tr.Routes(mux, monitorToken, func(ctx context.Context) error { _, err := watcher.Run(ctx); return err }, announce,
+		shadowTr.Track)
+	mux.HandleFunc("POST /internal/shadow", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
+		defer cancel()
+		rep, err := shadowTr.Run(ctx)
+		if err != nil {
+			log.Warn("shadow run", "err", err)
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		log.Info("shadow run", "decisions", rep.Decisions, "trades", rep.Trades, "skipped", rep.Skipped,
+			"cost_usd", rep.CostUSD, "errors", rep.Errors)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(rep)
+	}))
 	mux.HandleFunc("POST /internal/weekly", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
 		n, err := watcher.Weekly(r.Context())
 		if err != nil {
