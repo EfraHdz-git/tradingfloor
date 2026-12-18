@@ -212,6 +212,10 @@ func TestStopKeepsTakeProfitAndValidatesSide(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Short 150 from 3.1505, stop 3.3: -22.425 USD, x20 = -448.50 MXN.
+	if j := strings.Join(p.Summary, "|"); !strings.Contains(j, "-448.50 MXN (-22.42 USD)") {
+		t.Fatalf("summary %s", j)
+	}
 	res, err := approve(t, s, uid, p.ApprovalID)
 	if err != nil || len(fb.updates) != 1 || *fb.updates[0][0] != 3.3 || *fb.updates[0][1] != 2.9 {
 		t.Fatalf("%v %+v", err, fb.updates)

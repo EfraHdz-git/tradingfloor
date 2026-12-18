@@ -325,25 +325,54 @@ func (s *Service) position(ctx context.Context, userID, dealID string) (brokers.
 	return b, p, nil
 }
 
+// money shows an amount in the instrument's currency converted to the
+// account's, e.g. "-848.30 MXN (-44.93 USD)"; it falls back to the
+// instrument currency when there is no exchange rate.
+func money(ctx context.Context, b brokers.Client, amount float64, instCcy string) string {
+	accts, err := b.Accounts(ctx)
+	if err != nil {
+		return fmt.Sprintf("%.2f %s", amount, instCcy)
+	}
+	acct, err := preferred(accts)
+	if err != nil || acct.Currency == "" || strings.EqualFold(acct.Currency, instCcy) {
+		return fmt.Sprintf("%.2f %s", amount, instCcy)
+	}
+	rate, err := fx(ctx, b, instCcy, acct.Currency)
+	if err != nil {
+		return fmt.Sprintf("%.2f %s", amount, instCcy)
+	}
+	return fmt.Sprintf("%.2f %s (%.2f %s)", amount*rate, acct.Currency, amount, instCcy)
+}
+
+// accountCurrency is the preferred account's currency ("" if unknown).
+func accountCurrency(ctx context.Context, b brokers.Client) string {
+	if accts, err := b.Accounts(ctx); err == nil {
+		if a, err := preferred(accts); err == nil {
+			return a.Currency
+		}
+	}
+	return ""
+}
+
 func describe(p *capital.Position) string {
 	return fmt.Sprintf("%s %s %s from %s", p.Direction, fmtNum(p.Size), p.Epic, fmtNum(p.Level))
 }
 
 // RequestClose creates the approval to close a whole position.
 func (s *Service) RequestClose(ctx context.Context, userID, dealID string) (*Pending, error) {
-	_, p, err := s.position(ctx, userID, dealID)
+	b, p, err := s.position(ctx, userID, dealID)
 	if err != nil {
 		return nil, err
 	}
 	pl := Payload{Title: "Close " + describe(p), DealID: dealID, Epic: p.Epic,
 		Summary: []string{"Close the whole position at market: " + describe(p),
-			fmt.Sprintf("Unrealized P&L now: %.2f %s (it will differ at execution)", p.UPL, p.PnLCurrency)}}
+			fmt.Sprintf("Unrealized P&L now: %.2f %s (it will differ at execution)", p.UPL, accountCurrency(ctx, b))}}
 	return s.request(ctx, userID, "close_position", pl)
 }
 
 // RequestStop creates the approval to set (stop != nil) or remove a stop.
 func (s *Service) RequestStop(ctx context.Context, userID, dealID string, stop *float64) (*Pending, error) {
-	_, p, err := s.position(ctx, userID, dealID)
+	b, p, err := s.position(ctx, userID, dealID)
 	if err != nil {
 		return nil, err
 	}
@@ -371,15 +400,15 @@ func (s *Service) RequestStop(ctx context.Context, userID, dealID string, stop *
 	}
 	pl.Title = fmt.Sprintf("Stop %s on %s", fmtNum(*stop), describe(p))
 	pl.Summary = []string{fmt.Sprintf("Set stop at %s (now %s) on %s", fmtNum(*stop), cur, describe(p)),
-		fmt.Sprintf("Price now %s; result at the stop vs entry: about %.2f %s, before slippage",
-			fmtNum(exitSide), (*stop-p.Level)*sign*p.Size, p.Currency)}
+		fmt.Sprintf("Price now %s; result at the stop vs entry: about %s, before slippage and funding",
+			fmtNum(exitSide), money(ctx, b, (*stop-p.Level)*sign*p.Size, p.Currency))}
 	return s.request(ctx, userID, "set_stop", pl)
 }
 
 // RequestTakeProfit creates the approval to set (level != nil) or remove a
 // take-profit on an open position; the stop is kept.
 func (s *Service) RequestTakeProfit(ctx context.Context, userID, dealID string, level *float64) (*Pending, error) {
-	_, p, err := s.position(ctx, userID, dealID)
+	b, p, err := s.position(ctx, userID, dealID)
 	if err != nil {
 		return nil, err
 	}
@@ -406,8 +435,8 @@ func (s *Service) RequestTakeProfit(ctx context.Context, userID, dealID string, 
 	}
 	pl.Title = fmt.Sprintf("Take-profit %s on %s", fmtNum(*level), describe(p))
 	pl.Summary = []string{fmt.Sprintf("Set take-profit at %s (now %s) on %s", fmtNum(*level), cur, describe(p)),
-		fmt.Sprintf("Price now %s; result at the take-profit vs entry: about %.2f %s (%+.2f%% price move)",
-			fmtNum(exitSide), (*level-p.Level)*sign*p.Size, p.Currency, (*level-p.Level)*sign/p.Level*100)}
+		fmt.Sprintf("Price now %s; result at the take-profit vs entry: about %s (%+.2f%% price move)",
+			fmtNum(exitSide), money(ctx, b, (*level-p.Level)*sign*p.Size, p.Currency), (*level-p.Level)*sign/p.Level*100)}
 	return s.request(ctx, userID, "set_take_profit", pl)
 }
 
