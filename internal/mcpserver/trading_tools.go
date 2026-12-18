@@ -28,6 +28,7 @@ type placeIn struct {
 	Size        float64  `json:"size" jsonschema:"deal size in units, as on Capital.com"`
 	StopLevel   *float64 `json:"stop_level,omitempty" jsonschema:"optional stop-loss price; only if the user asks for one"`
 	ProfitLevel *float64 `json:"profit_level,omitempty" jsonschema:"optional take-profit price; only if the user asks for one"`
+	Override    bool     `json:"override_limits,omitempty" jsonschema:"true only when the user explicitly asks to trade despite a limit; the approval then shows the limits overridden for this one trade"`
 }
 
 type dealIn struct {
@@ -151,7 +152,7 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 		Description: "Prepare a market order on the user's Capital.com account after checking size, price and the user's limits." +
 			approvalNote + " Only when the user explicitly asks to open a trade with a direction and size; never on your own initiative."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in placeIn) (*mcp.CallToolResult, *trading.Pending, error) {
-			p, err := t.RequestTrade(ctx, userID(req), normalizeEpic(in.Epic), in.Direction, in.Size, in.StopLevel, in.ProfitLevel)
+			p, err := t.RequestTrade(ctx, userID(req), normalizeEpic(in.Epic), in.Direction, in.Size, in.StopLevel, in.ProfitLevel, in.Override)
 			return toolErr(err), p, nil
 		})
 

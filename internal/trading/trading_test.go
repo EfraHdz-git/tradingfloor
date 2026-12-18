@@ -134,7 +134,7 @@ func approve(t *testing.T, s *Service, uid, id string) (any, error) {
 func TestPlaceTradeNeedsApprovalThenFills(t *testing.T) {
 	s, fb, n, uid := setup(t)
 	ctx := context.Background()
-	p, err := s.RequestTrade(ctx, uid, "NATURALGAS", "long", 100, ptr(3.0), nil)
+	p, err := s.RequestTrade(ctx, uid, "NATURALGAS", "long", 100, ptr(3.0), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,11 +166,20 @@ func TestTradeValidationAndLimits(t *testing.T) {
 		do   func() error
 		want string
 	}{
-		{"below min size", func() error { _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 50, nil, nil); return err }, "outside"},
-		{"bad increment", func() error { _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 105, nil, nil); return err }, "multiple"},
-		{"stop wrong side", func() error { _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "SELL", 100, ptr(3.0), nil); return err }, "wrong side"},
-		{"bad direction", func() error { _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "UP", 100, nil, nil); return err }, "direction"},
-		{"margin over limit", func() error { _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 10000, nil, nil); return err }, "margin"},
+		{"below min size", func() error { _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 50, nil, nil, false); return err }, "outside"},
+		{"bad increment", func() error {
+			_, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 105, nil, nil, false)
+			return err
+		}, "multiple"},
+		{"stop wrong side", func() error {
+			_, err := s.RequestTrade(ctx, uid, "NATURALGAS", "SELL", 100, ptr(3.0), nil, false)
+			return err
+		}, "wrong side"},
+		{"bad direction", func() error { _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "UP", 100, nil, nil, false); return err }, "direction"},
+		{"margin over limit", func() error {
+			_, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 10000, nil, nil, false)
+			return err
+		}, "margin"},
 	}
 	for _, c := range cases {
 		if err := c.do(); err == nil || !strings.Contains(err.Error(), c.want) {
@@ -179,13 +188,13 @@ func TestTradeValidationAndLimits(t *testing.T) {
 	}
 	// Daily loss: 5% of 10,000 = 500.
 	fb.txs = []capital.Transaction{{Type: "TRADE", Amount: -450}, {Type: "SWAP", Amount: -60}}
-	if _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil); err == nil || !strings.Contains(err.Error(), "daily limit") {
+	if _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil, false); err == nil || !strings.Contains(err.Error(), "daily limit") {
 		t.Errorf("daily loss: %v", err)
 	}
 	fb.txs = nil
 	// Max open positions.
 	_ = s.store.PutSetting(ctx, uid, "limits", Limits{MaxOpenPositions: 1})
-	if _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil); err == nil || !strings.Contains(err.Error(), "positions already open") {
+	if _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil, false); err == nil || !strings.Contains(err.Error(), "positions already open") {
 		t.Errorf("max positions: %v", err)
 	}
 }
@@ -193,7 +202,7 @@ func TestTradeValidationAndLimits(t *testing.T) {
 func TestHaltBlocksAtApprovalTime(t *testing.T) {
 	s, fb, _, uid := setup(t)
 	ctx := context.Background()
-	p, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil)
+	p, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +219,7 @@ func TestHaltBlocksAtApprovalTime(t *testing.T) {
 	if _, err := approve(t, s, uid, stopReq.ApprovalID); err != nil {
 		t.Fatalf("adding a stop should still work while halted: %v", err)
 	}
-	if _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil); err == nil {
+	if _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil, false); err == nil {
 		t.Fatal("request accepted while halted")
 	}
 	r, _ := s.RequestResume(ctx, uid)
@@ -504,5 +513,34 @@ func TestFxThroughUSD(t *testing.T) {
 	}
 	if _, err := fx(context.Background(), fb, "CHF", "MXN"); err == nil {
 		t.Fatal("unknown rate accepted")
+	}
+}
+
+func TestLimitOverrideWithPasskey(t *testing.T) {
+	s, fb, _, uid := setup(t)
+	ctx := context.Background()
+	fb.txs = []capital.Transaction{{Type: "TRADE", Instrument: "Gold", Amount: -600}} // over 5% of 10,000
+	if _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil, false); err == nil ||
+		!strings.Contains(err.Error(), "override_limits=true") {
+		t.Fatalf("expected an overridable refusal, got %v", err)
+	}
+	p, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(p.Title, "OVERRIDE LIMITS:") || len(p.Warnings) == 0 || !strings.Contains(p.Warnings[0], "Gold -600") {
+		t.Fatalf("%+v", p)
+	}
+	if _, err := approve(t, s, uid, p.ApprovalID); err != nil || len(fb.opened) != 1 {
+		t.Fatalf("override not executed: %v", err)
+	}
+	// The next trade is checked normally again, and a new limit is not covered by an old override.
+	if _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil, false); err == nil {
+		t.Fatal("override leaked to the next trade")
+	}
+	// The kill switch can't be overridden.
+	_, _ = s.HaltTrading(ctx, uid, "test")
+	if _, err := s.RequestTrade(ctx, uid, "NATURALGAS", "BUY", 100, nil, nil, true); err == nil || !strings.Contains(err.Error(), "halted") {
+		t.Fatalf("halt overridden: %v", err)
 	}
 }

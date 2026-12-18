@@ -120,6 +120,8 @@ type Payload struct {
 	Limits *Limits               `json:"limits,omitempty"`
 	Target string                `json:"target_user,omitempty"` // approve_access
 	Trail  *float64              `json:"trail_distance,omitempty"`
+	// Overrides are the limits the user chose to bypass for this one trade.
+	Overrides []string `json:"overrides,omitempty"`
 	// Key identifies the same request (what would run, not the live prices
 	// in the summary): a repeat while one is pending returns that one.
 	Key string `json:"key,omitempty"`
@@ -136,7 +138,8 @@ func requestKey(action string, p Payload) string {
 		Limits *Limits
 		Target string
 		Trail  *float64
-	}{action, p.Order, p.DealID, p.Stop, p.Profit, p.Pct, p.Limits, p.Target, p.Trail})
+		Over   []string
+	}{action, p.Order, p.DealID, p.Stop, p.Profit, p.Pct, p.Limits, p.Target, p.Trail, p.Overrides})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:12])
 }
@@ -212,20 +215,39 @@ func fx(ctx context.Context, b brokers.Client, from, to string) (float64, error)
 	return 0, fmt.Errorf("no exchange rate for %s/%s", from, to)
 }
 
-// checkRisk applies the limits that don't depend on the order itself.
-func (s *Service) checkRisk(ctx context.Context, userID string, b brokers.Client, l Limits, acct capital.Account) error {
+// Violation is a limit a trade would break; the user can override it for
+// one trade with their passkey. The kill switch is not a Violation.
+type Violation struct {
+	Rule string `json:"rule"` // max_open_positions, max_trades_per_day, daily_loss, max_margin
+	Text string `json:"text"`
+}
+
+func violationsError(vs []Violation) error {
+	var parts []string
+	for _, v := range vs {
+		parts = append(parts, v.Text)
+	}
+	return fmt.Errorf("limit: %s. To trade anyway, the user can override this for this one trade: call place_trade again "+
+		"with override_limits=true only if the user explicitly asks; they approve the override with their passkey",
+		strings.Join(parts, "; "))
+}
+
+// checkRisk applies the limits that don't depend on the order itself. It
+// returns the limits broken (overridable) and errors (kill switch, broker).
+func (s *Service) checkRisk(ctx context.Context, userID string, b brokers.Client, l Limits, acct capital.Account) ([]Violation, error) {
+	var vs []Violation
 	if h, err := s.Halt(ctx, userID); err != nil {
-		return err
+		return nil, err
 	} else if h.Halted {
-		return fmt.Errorf("trading is halted (%s); use resume_trading first", h.Reason)
+		return nil, fmt.Errorf("trading is halted (%s); use resume_trading first", h.Reason)
 	}
 	if l.MaxOpenPositions > 0 {
 		ps, err := b.Positions(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if len(ps) >= l.MaxOpenPositions {
-			return fmt.Errorf("limit: %d positions already open (max %d)", len(ps), l.MaxOpenPositions)
+			vs = append(vs, Violation{"max_open_positions", fmt.Sprintf("%d positions already open (max %d)", len(ps), l.MaxOpenPositions)})
 		}
 	}
 	day := l.dayStart(s.now())
@@ -233,16 +255,16 @@ func (s *Service) checkRisk(ctx context.Context, userID string, b brokers.Client
 	if l.MaxTradesPerDay > 0 {
 		n, err := s.store.TradesOpenedSince(ctx, userID, day)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if n >= l.MaxTradesPerDay {
-			return fmt.Errorf("limit: %d trades already opened today (%s day; max %d)", n, tz, l.MaxTradesPerDay)
+			vs = append(vs, Violation{"max_trades_per_day", fmt.Sprintf("%d trades already opened today (%s day; max %d)", n, tz, l.MaxTradesPerDay)})
 		}
 	}
 	if l.DailyLossLimitPct > 0 && acct.Balance > 0 {
 		txs, err := b.Transactions(ctx, day.UTC(), s.now().UTC())
 		if err != nil {
-			return fmt.Errorf("can't check today's losses: %w", err)
+			return nil, fmt.Errorf("can't check today's losses: %w", err)
 		}
 		var today, trades, funding float64
 		n := 0
@@ -265,13 +287,13 @@ func (s *Service) checkRisk(ctx context.Context, userID string, b brokers.Client
 				parts = append(parts, fmt.Sprintf("%s %.2f", k, v))
 			}
 			sort.Strings(parts)
-			return fmt.Errorf("limit: today's loss %.2f %s (since midnight %s) reached the daily limit of %.2f (%.1f%% of balance). "+
-				"It is the whole Capital.com account: %d closed trade(s) %.2f [%s] and overnight funding %.2f, including trades "+
-				"placed outside TradingBud (the Capital.com app or other automated systems). get_trade_history with days=1 lists them",
-				-today, acct.Currency, tz, limit, l.DailyLossLimitPct, n, trades, strings.Join(parts, ", "), funding)
+			vs = append(vs, Violation{"daily_loss", fmt.Sprintf("today's loss %.2f %s (since midnight %s) reached the daily limit "+
+				"of %.2f (%.1f%% of balance); it is the whole Capital.com account: %d closed trade(s) %.2f [%s] and overnight "+
+				"funding %.2f, including trades placed outside TradingBud (get_trade_history with days=1 lists them)",
+				-today, acct.Currency, tz, limit, l.DailyLossLimitPct, n, trades, strings.Join(parts, ", "), funding)})
 		}
 	}
-	return nil
+	return vs, nil
 }
 
 func normDirection(d string) (string, error) {
@@ -291,7 +313,10 @@ func fmtNum(x float64) string {
 }
 
 // RequestTrade checks a market order and creates its approval.
-func (s *Service) RequestTrade(ctx context.Context, userID, epic, direction string, size float64, stop, profit *float64) (*Pending, error) {
+// RequestTrade checks a market order and creates its approval. With
+// override, broken limits become warnings that the passkey approves for this
+// one trade; without it they refuse the request.
+func (s *Service) RequestTrade(ctx context.Context, userID, epic, direction string, size float64, stop, profit *float64, override bool) (*Pending, error) {
 	dir, err := normDirection(direction)
 	if err != nil {
 		return nil, err
@@ -338,7 +363,8 @@ func (s *Service) RequestTrade(ctx context.Context, userID, epic, direction stri
 	if err != nil {
 		return nil, err
 	}
-	if err := s.checkRisk(ctx, userID, b, l, acct); err != nil {
+	vs, err := s.checkRisk(ctx, userID, b, l, acct)
+	if err != nil {
 		return nil, err
 	}
 
@@ -357,8 +383,8 @@ func (s *Service) RequestTrade(ctx context.Context, userID, epic, direction stri
 			marginAcct := margin * rate
 			line = fmt.Sprintf("Estimated margin: %.2f %s (available %.2f %s)", marginAcct, acct.Currency, acct.Available, acct.Currency)
 			if l.MaxMarginPct > 0 && acct.Available > 0 && marginAcct > acct.Available*l.MaxMarginPct/100 {
-				return nil, fmt.Errorf("limit: estimated margin %.2f %s is over %.0f%% of available funds (%.2f %s)",
-					marginAcct, acct.Currency, l.MaxMarginPct, acct.Available, acct.Currency)
+				vs = append(vs, Violation{"max_margin", fmt.Sprintf("estimated margin %.2f %s is over %.0f%% of available funds (%.2f %s)",
+					marginAcct, acct.Currency, l.MaxMarginPct, acct.Available, acct.Currency)})
 			}
 		}
 		p.Summary = append(p.Summary, line)
@@ -375,6 +401,16 @@ func (s *Service) RequestTrade(ctx context.Context, userID, epic, direction stri
 	}
 	if profit != nil {
 		p.Summary = append(p.Summary, "Take-profit: "+fmtNum(*profit))
+	}
+	if len(vs) > 0 {
+		if !override {
+			return nil, violationsError(vs)
+		}
+		p.Title = "OVERRIDE LIMITS: " + p.Title
+		for _, v := range vs {
+			p.Overrides = append(p.Overrides, v.Rule)
+			p.Warnings = append(p.Warnings, "Overrides your limit, for this trade only: "+v.Text)
+		}
 	}
 	return s.request(ctx, userID, "place_trade", p)
 }
@@ -742,8 +778,25 @@ func (s *Service) Execute(ctx context.Context, a *store.Approval) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := s.checkRisk(ctx, userID, b, l, acct); err != nil {
+		vs, err := s.checkRisk(ctx, userID, b, l, acct)
+		if err != nil {
 			return nil, err
+		}
+		allowed := map[string]bool{}
+		for _, r := range p.Overrides {
+			allowed[r] = true
+		}
+		var still []Violation
+		for _, v := range vs {
+			if !allowed[v.Rule] {
+				still = append(still, v)
+			}
+		}
+		if len(still) > 0 {
+			return nil, fmt.Errorf("limit (not overridden in this approval): %s", still[0].Text)
+		}
+		if len(p.Overrides) > 0 {
+			_ = s.store.Audit(ctx, userID, "passkey", "limit.override", map[string]any{"approval": a.ID, "rules": p.Overrides})
 		}
 		cf, err := b.Open(ctx, *p.Order)
 		if err != nil {
