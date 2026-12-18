@@ -208,4 +208,15 @@ CREATE TABLE updates (
 );
 CREATE INDEX updates_user_time ON updates(user_id, created_at);
 `,
+	// 6: one-time codes to add a passkey on another device of the same person.
+	`
+CREATE TABLE device_links (
+    code_hash  TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id),
+    expires_at INTEGER NOT NULL,
+    used_at    INTEGER,
+    created_at INTEGER NOT NULL
+);
+ALTER TABLE passkeys ADD COLUMN device_hint TEXT;
+`,
 }

@@ -65,6 +65,25 @@
     <p id="apExpires"></p>
     <button id="apBtn">Approve with passkey</button>
     <button id="apDeny" class="secondary">Reject</button>
+    <p style="font-size:14px">Is it asking for a QR code? This device has no TradingBud passkey yet: on a device that has one,
+      open <b>/devices</b> and choose "Add a device".</p>
+  </section>
+
+  <section id="devices" hidden>
+    <p>Your passkeys. To use TradingBud on another device (for example your phone), add a passkey there.</p>
+    <ul class="sum" id="dvList"></ul>
+    <button id="dvAdd">Add a device</button>
+    <div id="dvCode" hidden>
+      <p>On the other device, open <b id="dvUrl"></b> and enter this code (valid 10 minutes, once):</p>
+      <p style="font-size:32px;font-weight:700;letter-spacing:3px;text-align:center;color:inherit" id="dvCodeText"></p>
+    </div>
+  </section>
+
+  <section id="adddevice" hidden>
+    <p>Add this device to your TradingBud account. Enter the code shown on your other device (TradingBud &rarr; Devices &rarr; Add a device).</p>
+    <label for="adCode">Code</label><input id="adCode" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX">
+    <label for="adName">Name for this device</label><input id="adName" autocomplete="off" placeholder="My phone">
+    <button id="adBtn">Create a passkey on this device</button>
   </section>
 
   <section id="claude" hidden>
@@ -101,7 +120,7 @@ async function api(path, body) {
   if (!r.ok) throw new Error(data.error || data.error_description || ('HTTP ' + r.status));
   return data;
 }
-function show(id) { ['join', 'signin', 'consent', 'connect', 'approve', 'claude', 'done'].forEach((s) => $(s).hidden = s !== id); $('err').textContent = ''; }
+function show(id) { ['join', 'signin', 'consent', 'connect', 'approve', 'claude', 'devices', 'adddevice', 'done'].forEach((s) => $(s).hidden = s !== id); $('err').textContent = ''; }
 function failed(e) { $('err').className = 'err'; $('err').textContent = e.message || String(e); }
 
 async function createPasskey(begin) {
@@ -199,7 +218,37 @@ async function claudeView() {
   $('clClear').onclick = save(() => ({ routine_id: '', token: '' }), 'Claude routine disconnected.');
 }
 
-if (location.pathname.startsWith('/approve/')) {
+async function devicesView() {
+  try { await api('/api/me'); } catch { show('signin'); $('signinBtn').onclick = () => signIn().then(devicesView).catch(failed); return; }
+  const d = await api('/api/devices');
+  lines('dvList', (d.passkeys || []).map((p) => p.device + ' - added ' + new Date(p.created_at).toLocaleDateString() +
+    (p.last_used_at ? ', last used ' + new Date(p.last_used_at).toLocaleString() : '')));
+  show('devices');
+  $('dvAdd').onclick = async () => {
+    try {
+      const r = await api('/api/devices/link', {});
+      $('dvUrl').textContent = r.url; $('dvCodeText').textContent = r.code; $('dvCode').hidden = false;
+    } catch (e) { failed(e); }
+  };
+}
+function addDeviceView() {
+  show('adddevice');
+  $('adCode').value = q.get('code') || '';
+  $('adBtn').onclick = async () => {
+    $('adBtn').disabled = true;
+    try {
+      const begin = await api('/api/devices/begin', { code: $('adCode').value, device: $('adName').value });
+      const r = await api('/api/devices/finish?ceremony=' + begin.ceremony, await createPasskey(begin));
+      finished('Done: "' + r.device + '" now has its own passkey. You can approve TradingBud requests here.', true);
+    } catch (e) { failed(e); } finally { $('adBtn').disabled = false; }
+  };
+}
+
+if (location.pathname === '/devices') {
+  devicesView();
+} else if (location.pathname === '/add-device') {
+  addDeviceView();
+} else if (location.pathname.startsWith('/approve/')) {
   approveView(location.pathname.slice('/approve/'.length));
 } else if (location.pathname === '/claude') {
   claudeView();

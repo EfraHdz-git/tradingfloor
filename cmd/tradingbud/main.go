@@ -94,6 +94,10 @@ func run() error {
 	hub := events.New(st, seal, log, false)
 	tr := trading.New(st, reg, hub, publicURL, log)
 	au.SetExecutor(tr.ExecuteAndReport)
+	au.OnPasskeyAdded(func(ctx context.Context, userID, device string) {
+		hub.Publish(ctx, userID, events.Update{Kind: "passkey_added", Title: "New passkey added to TradingBud",
+			Text: "A passkey for \"" + device + "\" was added to your account. If this wasn't you, tell the owner at once."})
+	})
 	mcpSrv := mcpserver.New(st, reg, tr, log)
 	// Outside text (news, calendar) is screened by Model Armor; without a
 	// template it is withheld, never passed through unscreened.
