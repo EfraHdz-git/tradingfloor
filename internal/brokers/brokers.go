@@ -30,6 +30,7 @@ type Client interface {
 	Open(ctx context.Context, o capital.OrderRequest) (*capital.Confirmation, error)
 	Close(ctx context.Context, dealID string) (*capital.Confirmation, error)
 	UpdateLevels(ctx context.Context, dealID string, stop, profit *float64) (*capital.Confirmation, error)
+	SetTrailing(ctx context.Context, dealID string, distance float64, profit *float64) (*capital.Confirmation, error)
 }
 
 type Registry struct {

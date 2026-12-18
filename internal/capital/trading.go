@@ -25,6 +25,7 @@ type MarketRules struct {
 	Offer            float64 `json:"offer"`
 	MarketStatus     string  `json:"market_status"`
 	Decimals         int     `json:"price_decimals"`
+	TrailingAllowed  bool    `json:"trailing_stops_allowed"`
 }
 
 type ruleValue struct {
@@ -44,6 +45,7 @@ func (c *Client) Market(ctx context.Context, epic string) (*MarketRules, error) 
 			MaxDealSize             ruleValue `json:"maxDealSize"`
 			MinSizeIncrement        ruleValue `json:"minSizeIncrement"`
 			MinStopOrProfitDistance ruleValue `json:"minStopOrProfitDistance"`
+			TrailingStopsPreference string    `json:"trailingStopsPreference"`
 		} `json:"dealingRules"`
 		Snapshot struct {
 			MarketStatus        string  `json:"marketStatus"`
@@ -59,7 +61,8 @@ func (c *Client) Market(ctx context.Context, epic string) (*MarketRules, error) 
 		MarginFactor: r.Instrument.MarginFactor, MinDealSize: r.DealingRules.MinDealSize.Value,
 		MaxDealSize: r.DealingRules.MaxDealSize.Value, MinSizeIncrement: r.DealingRules.MinSizeIncrement.Value,
 		MinStopDistance: r.DealingRules.MinStopOrProfitDistance.Value, StopDistanceUnit: r.DealingRules.MinStopOrProfitDistance.Unit,
-		Bid: r.Snapshot.Bid, Offer: r.Snapshot.Offer, MarketStatus: r.Snapshot.MarketStatus, Decimals: r.Snapshot.DecimalPlacesFactor}
+		Bid: r.Snapshot.Bid, Offer: r.Snapshot.Offer, MarketStatus: r.Snapshot.MarketStatus, Decimals: r.Snapshot.DecimalPlacesFactor,
+		TrailingAllowed: r.DealingRules.TrailingStopsPreference != "NOT_AVAILABLE"}
 	if r.Instrument.MarginFactorUnit != "" && r.Instrument.MarginFactorUnit != "PERCENTAGE" {
 		m.MarginFactor = 0 // unknown unit: margin is not estimated
 	}
@@ -163,6 +166,16 @@ func (c *Client) Open(ctx context.Context, o OrderRequest) (*Confirmation, error
 // Close closes a whole position.
 func (c *Client) Close(ctx context.Context, dealID string) (*Confirmation, error) {
 	return c.send(ctx, http.MethodDelete, "/api/v1/positions/"+url.PathEscape(dealID), nil)
+}
+
+// SetTrailing gives an open position a trailing stop that follows the price
+// at distance (price units); the take-profit is kept when given.
+func (c *Client) SetTrailing(ctx context.Context, dealID string, distance float64, profit *float64) (*Confirmation, error) {
+	body := map[string]any{"guaranteedStop": false, "trailingStop": true, "stopDistance": distance}
+	if profit != nil {
+		body["profitLevel"] = *profit
+	}
+	return c.send(ctx, http.MethodPut, "/api/v1/positions/"+url.PathEscape(dealID), body)
 }
 
 // UpdateLevels sets the stop and take-profit of an open position. A nil level

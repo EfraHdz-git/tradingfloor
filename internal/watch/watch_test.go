@@ -152,3 +152,7 @@ func TestWeeklySummary(t *testing.T) {
 		t.Fatalf("%d %v %+v", n, err, p.got)
 	}
 }
+
+func (f *fake) SetTrailing(context.Context, string, float64, *float64) (*capital.Confirmation, error) {
+	return nil, nil
+}

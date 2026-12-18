@@ -49,6 +49,22 @@ type autoTPIn struct {
 	Pct float64 `json:"pct" jsonschema:"price move in the position's favour, as % of entry, at which to take profit (0 turns it off)"`
 }
 
+type trailIn struct {
+	DealID   string   `json:"deal_id" jsonschema:"the position's deal_id from list_positions"`
+	Distance *float64 `json:"distance,omitempty" jsonschema:"trailing distance in price units, e.g. 0.06"`
+	ATR      *float64 `json:"atr,omitempty" jsonschema:"or: trailing distance in multiples of the hourly ATR, e.g. 1.5"`
+	Pct      *float64 `json:"pct,omitempty" jsonschema:"or: trailing distance as % of the current price, e.g. 2"`
+}
+
+type breakevenIn struct {
+	DealID     string  `json:"deal_id" jsonschema:"the position's deal_id from list_positions"`
+	TriggerPct float64 `json:"trigger_pct" jsonschema:"profit (price move from entry, %) at which the stop moves to the entry"`
+}
+
+type stopRulesOut struct {
+	Rules []trading.BreakevenRule `json:"rules"`
+}
+
 type approvalIn struct {
 	ApprovalID string `json:"approval_id"`
 }
@@ -186,6 +202,40 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 		func(ctx context.Context, req *mcp.CallToolRequest, in autoTPIn) (*mcp.CallToolResult, *trading.Pending, error) {
 			p, err := t.RequestAutoTakeProfit(ctx, userID(req), in.Pct)
 			return toolErr(err), p, nil
+		})
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "set_trailing_stop", Annotations: risky,
+		Description: "Prepare a Capital.com trailing stop on one open position: the stop follows the price at a fixed distance as " +
+			"it moves in the position's favour, never back, and works even if TradingBud is down. Give exactly one of: distance " +
+			"(price units), atr (multiples of the hourly ATR, e.g. 1.5) or pct (% of price). Replaces a fixed stop; keeps the " +
+			"take-profit. Only when the user asks." + approvalNote},
+		func(ctx context.Context, req *mcp.CallToolRequest, in trailIn) (*mcp.CallToolResult, *trading.Pending, error) {
+			p, err := t.RequestTrailingStop(ctx, userID(req), in.DealID, in.Distance, in.ATR, in.Pct)
+			return toolErr(err), p, nil
+		})
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "set_breakeven", Annotations: risky,
+		Description: "Prepare a breakeven rule on one open position: once it is trigger_pct in profit (price move from entry), " +
+			"TradingBud moves its stop to the entry price and tells the user. One-time. Only when the user asks." + approvalNote},
+		func(ctx context.Context, req *mcp.CallToolRequest, in breakevenIn) (*mcp.CallToolResult, *trading.Pending, error) {
+			p, err := t.RequestBreakeven(ctx, userID(req), in.DealID, in.TriggerPct)
+			return toolErr(err), p, nil
+		})
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "list_stop_rules", Annotations: readOnly,
+		Description: "The user's pending breakeven rules (trailing stops themselves show in list_positions)."},
+		func(ctx context.Context, req *mcp.CallToolRequest, _ emptyIn) (*mcp.CallToolResult, *stopRulesOut, error) {
+			rs, err := t.StopRules(ctx, userID(req))
+			return toolErr(err), &stopRulesOut{Rules: rs}, nil
+		})
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "cancel_breakeven", Annotations: change,
+		Description: "Cancel a pending breakeven rule (no change at the broker)."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in dealIn) (*mcp.CallToolResult, *okOut, error) {
+			if err := t.CancelBreakeven(ctx, userID(req), strings.TrimSpace(in.DealID)); err != nil {
+				return toolErr(err), nil, nil
+			}
+			return nil, &okOut{OK: true, Message: "Breakeven rule cancelled."}, nil
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "get_approval", Annotations: readOnly,

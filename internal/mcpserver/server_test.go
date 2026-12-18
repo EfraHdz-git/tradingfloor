@@ -213,3 +213,7 @@ func TestIndicatorsAndScanRun(t *testing.T) {
 		t.Fatalf("last closed day %s must be before today %s", sc.LastClosedDay, today)
 	}
 }
+
+func (f *fakeBroker) SetTrailing(context.Context, string, float64, *float64) (*capital.Confirmation, error) {
+	return nil, nil
+}

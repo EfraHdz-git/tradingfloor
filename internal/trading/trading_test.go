@@ -21,7 +21,23 @@ type fakeBroker struct {
 	opened    []capital.OrderRequest
 	closed    []string
 	updates   [][2]*float64
+	trails    []float64
 	balance   float64
+}
+
+func (f *fakeBroker) SetTrailing(_ context.Context, id string, d float64, profit *float64) (*capital.Confirmation, error) {
+	f.trails = append(f.trails, d)
+	for i := range f.positions {
+		if f.positions[i].DealID == id {
+			f.positions[i].Trailing, f.positions[i].TrailDist, f.positions[i].ProfitLevel = true, &d, profit
+			lvl := f.positions[i].Offer + d
+			if f.positions[i].Direction == "BUY" {
+				lvl = f.positions[i].Bid - d
+			}
+			f.positions[i].StopLevel = &lvl
+		}
+	}
+	return &capital.Confirmation{DealID: id, DealStatus: "ACCEPTED"}, nil
 }
 
 func (f *fakeBroker) Quote(_ context.Context, epic string) (*capital.Quote, error) {
@@ -48,7 +64,7 @@ func (f *fakeBroker) Transactions(context.Context, time.Time, time.Time) ([]capi
 }
 func (f *fakeBroker) Market(_ context.Context, epic string) (*capital.MarketRules, error) {
 	return &capital.MarketRules{Epic: epic, Name: "Natural Gas", Currency: "USD", MarginFactor: 10, MinDealSize: 100,
-		MaxDealSize: 100000, MinSizeIncrement: 10, Bid: 3.15, Offer: 3.155, MarketStatus: "TRADEABLE"}, nil
+		MaxDealSize: 100000, MinSizeIncrement: 10, Bid: 3.15, Offer: 3.155, MarketStatus: "TRADEABLE", TrailingAllowed: true}, nil
 }
 func (f *fakeBroker) Open(_ context.Context, o capital.OrderRequest) (*capital.Confirmation, error) {
 	f.opened = append(f.opened, o)
@@ -424,5 +440,54 @@ func TestOwnerApprovesOrRejectsAccess(t *testing.T) {
 	}
 	if u, _ := s.store.User(ctx, "usr_bob"); u.Status != "disabled" {
 		t.Fatalf("rejected user %+v", u)
+	}
+}
+
+func TestTrailingStopAndBreakeven(t *testing.T) {
+	s, fb, n, uid := setup(t)
+	ctx := context.Background()
+	// Short 150 from 3.1505, offer 3.105 (+1.44%), take-profit 2.9.
+	if _, err := s.RequestTrailingStop(ctx, uid, "D1", nil, nil, nil); err == nil {
+		t.Fatal("no distance accepted")
+	}
+	p, err := s.RequestTrailingStop(ctx, uid, "D1", nil, nil, ptr(2)) // 2% of ~3.1025
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fb.trails) != 0 {
+		t.Fatal("trailing set before approval")
+	}
+	res, err := approve(t, s, uid, p.ApprovalID)
+	if err != nil || len(fb.trails) != 1 || fb.trails[0] != 0.06205 {
+		t.Fatalf("%v %v %v", res, err, fb.trails)
+	}
+	if !strings.Contains(res.(Result).Message, "confirmed") || *fb.positions[0].ProfitLevel != 2.9 {
+		t.Fatalf("message %v / take-profit kept?", res)
+	}
+
+	// Breakeven at +1%: already past it, so the next monitor pass moves the stop to the entry.
+	fb.positions[0].Trailing, fb.positions[0].StopLevel = false, nil
+	b, err := s.RequestBreakeven(ctx, uid, "D1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approve(t, s, uid, b.ApprovalID); err != nil {
+		t.Fatal(err)
+	}
+	if rules, _ := s.StopRules(ctx, uid); len(rules) != 1 {
+		t.Fatalf("rules %v", rules)
+	}
+	before := len(fb.updates)
+	if _, err := s.Monitor(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(fb.updates) != before+1 || *fb.updates[before][0] != 3.1505 || *fb.updates[before][1] != 2.9 {
+		t.Fatalf("breakeven not applied: %+v", fb.updates)
+	}
+	if last := n.msgs[len(n.msgs)-1]; last.Kind != "breakeven" || !strings.Contains(last.Text, "3.1505") {
+		t.Fatalf("update %+v", last)
+	}
+	if rules, _ := s.StopRules(ctx, uid); len(rules) != 0 {
+		t.Fatal("rule not removed after applying")
 	}
 }

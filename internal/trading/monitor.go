@@ -225,8 +225,9 @@ func (s *Service) monitorUser(ctx context.Context, uid string, rep *MonitorRepor
 		}
 	}
 
-	// 3. Alerts.
+	// 3. Alerts and breakeven rules.
 	s.checkAlerts(ctx, rep, uid, b, open)
+	s.applyStopRules(ctx, rep, uid, b, open)
 
 	// Remember what is open now; forget deals that are gone.
 	st.Init = true

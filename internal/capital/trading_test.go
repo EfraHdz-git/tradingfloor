@@ -76,3 +76,18 @@ func TestUpdateLevelsOmitsRemovedStop(t *testing.T) {
 		t.Fatal(bodies[0])
 	}
 }
+
+func TestSetTrailingBody(t *testing.T) {
+	var bodies []string
+	c := tradingServer(t, "ACCEPTED", &bodies)
+	tp := 2.9
+	if _, err := c.SetTrailing(context.Background(), "D9", 0.06, &tp); err != nil {
+		t.Fatal(err)
+	}
+	var sent map[string]any
+	json.Unmarshal([]byte(strings.SplitN(bodies[0], " ", 3)[2]), &sent)
+	if !strings.HasPrefix(bodies[0], "PUT /api/v1/positions/D9") || sent["trailingStop"] != true || sent["stopDistance"] != 0.06 ||
+		sent["profitLevel"] != 2.9 || sent["guaranteedStop"] != false || sent["stopLevel"] != nil {
+		t.Fatal(bodies[0])
+	}
+}

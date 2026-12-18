@@ -118,6 +118,7 @@ type Payload struct {
 	Pct    *float64              `json:"pct,omitempty"`          // set_auto_take_profit
 	Limits *Limits               `json:"limits,omitempty"`
 	Target string                `json:"target_user,omitempty"` // approve_access
+	Trail  *float64              `json:"trail_distance,omitempty"`
 	// Key identifies the same request (what would run, not the live prices
 	// in the summary): a repeat while one is pending returns that one.
 	Key string `json:"key,omitempty"`
@@ -133,7 +134,8 @@ func requestKey(action string, p Payload) string {
 		Pct    *float64
 		Limits *Limits
 		Target string
-	}{action, p.Order, p.DealID, p.Stop, p.Profit, p.Pct, p.Limits, p.Target})
+		Trail  *float64
+	}{action, p.Order, p.DealID, p.Stop, p.Profit, p.Pct, p.Limits, p.Target, p.Trail})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:12])
 }
@@ -689,7 +691,8 @@ func (s *Service) Execute(ctx context.Context, a *store.Approval) (any, error) {
 
 	if h, err := s.Halt(ctx, userID); err != nil {
 		return nil, err
-	} else if h.Halted && a.Action != "close_position" && a.Action != "set_stop" && a.Action != "set_take_profit" {
+	} else if h.Halted && a.Action != "close_position" && a.Action != "set_stop" && a.Action != "set_take_profit" &&
+		a.Action != "set_trailing_stop" && a.Action != "set_breakeven" {
 		// Closing, stops and take-profits only reduce or lock in risk, so they still run.
 		return nil, fmt.Errorf("trading is halted (%s)", h.Reason)
 	}
@@ -780,6 +783,59 @@ func (s *Service) Execute(ctx context.Context, a *store.Approval) (any, error) {
 			}
 		}
 		return Result{Message: msg, Confirmation: cf}, nil
+
+	case "set_trailing_stop":
+		ps, err := b.Positions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		pos := findPosition(ps, p.DealID)
+		if pos == nil || p.Trail == nil {
+			return nil, errors.New("the position is no longer open")
+		}
+		cf, err := b.SetTrailing(ctx, p.DealID, *p.Trail, pos.ProfitLevel)
+		if err != nil {
+			return Result{Confirmation: cf}, fmt.Errorf("%w (if Capital.com says trailing stops are off, enable them in the "+
+				"Capital.com platform settings)", err)
+		}
+		msg := fmt.Sprintf("Trailing stop %s behind the price on %s", fmtNum(*p.Trail), p.Epic)
+		if ps, err := b.Positions(ctx); err == nil {
+			if now := findPosition(ps, p.DealID); now != nil {
+				if now.Trailing {
+					msg += " (confirmed"
+					if now.StopLevel != nil {
+						msg += ", stop now at " + fmtNum(*now.StopLevel)
+					}
+					msg += ")"
+				} else {
+					msg += " (warning: the position doesn't show a trailing stop yet; check list_positions)"
+				}
+			}
+		}
+		return Result{Message: msg, Confirmation: cf}, nil
+
+	case "set_breakeven":
+		if p.Pct == nil {
+			return nil, errors.New("no trigger in request")
+		}
+		ps, err := b.Positions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		pos := findPosition(ps, p.DealID)
+		if pos == nil {
+			return nil, errors.New("the position is no longer open")
+		}
+		rules, err := s.stopRules(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		rules[p.DealID] = BreakevenRule{DealID: p.DealID, Epic: p.Epic, TriggerPct: *p.Pct, Created: s.now().UTC()}
+		if err := s.store.PutSetting(ctx, userID, "breakeven_rules", rules); err != nil {
+			return nil, err
+		}
+		return Result{Message: fmt.Sprintf("Breakeven rule on: the stop moves to %s once %s is %.2f%% in profit.",
+			fmtNum(pos.Level), p.Epic, *p.Pct)}, nil
 
 	case "set_take_profit", "remove_take_profit":
 		ps, err := b.Positions(ctx)

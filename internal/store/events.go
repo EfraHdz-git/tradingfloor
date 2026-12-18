@@ -90,11 +90,11 @@ func (s *Store) BrokerUserIDs(ctx context.Context) ([]string, error) {
 
 // StoredUpdate is an update kept for get_updates.
 type StoredUpdate struct {
-	ID        string          `json:"id"`
-	Kind      string          `json:"kind"`
-	Data      map[string]any  `json:"data"`
-	Delivered int             `json:"delivered_to"`
-	CreatedAt time.Time       `json:"created_at"`
+	ID        string         `json:"id"`
+	Kind      string         `json:"kind"`
+	Data      map[string]any `json:"data"`
+	Delivered int            `json:"delivered_to"`
+	CreatedAt time.Time      `json:"created_at"`
 }
 
 func (s *Store) SaveUpdate(ctx context.Context, userID, kind string, data any, delivered int) error {

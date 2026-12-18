@@ -284,6 +284,8 @@ type Position struct {
 	Size        float64  `json:"size"`
 	Level       float64  `json:"entry_level"`
 	StopLevel   *float64 `json:"stop_level,omitempty"`
+	Trailing    bool     `json:"trailing_stop,omitempty"`
+	TrailDist   *float64 `json:"trailing_distance,omitempty"`
 	ProfitLevel *float64 `json:"profit_level,omitempty"`
 	UPL         float64  `json:"unrealized_pnl"`          // in the account's currency (not the instrument's)
 	PnLCurrency string   `json:"unrealized_pnl_currency"` // set by the caller from the account
@@ -302,6 +304,8 @@ func (c *Client) Positions(ctx context.Context) ([]Position, error) {
 				Size           float64  `json:"size"`
 				Level          float64  `json:"level"`
 				StopLevel      *float64 `json:"stopLevel"`
+				TrailingStop   bool     `json:"trailingStop"`
+				StopDistance   *float64 `json:"stopDistance"`
 				ProfitLevel    *float64 `json:"profitLevel"`
 				UPL            float64  `json:"upl"`
 				Currency       string   `json:"currency"`
@@ -322,7 +326,8 @@ func (c *Client) Positions(ctx context.Context) ([]Position, error) {
 	for _, p := range r.Positions {
 		out = append(out, Position{DealID: p.Position.DealID, Epic: p.Market.Epic, Instrument: p.Market.InstrumentName,
 			Direction: p.Position.Direction, Size: p.Position.Size, Level: p.Position.Level,
-			StopLevel: p.Position.StopLevel, ProfitLevel: p.Position.ProfitLevel, UPL: p.Position.UPL,
+			StopLevel: p.Position.StopLevel, Trailing: p.Position.TrailingStop, TrailDist: p.Position.StopDistance,
+			ProfitLevel: p.Position.ProfitLevel, UPL: p.Position.UPL,
 			Currency: p.Position.Currency, Bid: p.Market.Bid, Offer: p.Market.Offer, OpenedUTC: p.Position.CreatedDateUTC})
 	}
 	return out, nil

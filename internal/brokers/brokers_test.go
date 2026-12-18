@@ -106,3 +106,7 @@ func (f *fakeClient) Close(context.Context, string) (*capital.Confirmation, erro
 func (f *fakeClient) UpdateLevels(context.Context, string, *float64, *float64) (*capital.Confirmation, error) {
 	return nil, nil
 }
+
+func (f *fakeClient) SetTrailing(context.Context, string, float64, *float64) (*capital.Confirmation, error) {
+	return nil, nil
+}
