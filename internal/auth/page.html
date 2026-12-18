@@ -74,7 +74,9 @@
     <ul class="sum" id="dvList"></ul>
     <button id="dvAdd">Add a device</button>
     <div id="dvCode" hidden>
-      <p>On the other device, open <b id="dvUrl"></b> and enter this code (valid 10 minutes, once):</p>
+      <p>Scan this with the other device's camera (valid 10 minutes, once):</p>
+      <canvas id="dvQR" width="264" height="264" style="display:block;margin:10px auto;background:#fff;border-radius:8px"></canvas>
+      <p>Or open <b id="dvUrl"></b> there and enter this code:</p>
       <p style="font-size:32px;font-weight:700;letter-spacing:3px;text-align:center;color:inherit" id="dvCodeText"></p>
     </div>
   </section>
@@ -228,6 +230,9 @@ async function devicesView() {
     try {
       const r = await api('/api/devices/link', {});
       $('dvUrl').textContent = r.url; $('dvCodeText').textContent = r.code; $('dvCode').hidden = false;
+      const cv = $('dvQR'), g = cv.getContext('2d'), n = r.qr.length, cell = Math.floor(cv.width / n), off = Math.floor((cv.width - cell * n) / 2);
+      g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.fillStyle = '#000';
+      r.qr.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '1') g.fillRect(off + x * cell, off + y * cell, cell, cell); });
     } catch (e) { failed(e); }
   };
 }

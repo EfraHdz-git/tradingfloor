@@ -54,6 +54,9 @@ func TestAddDeviceWithOneTimeCode(t *testing.T) {
 	if resp.StatusCode != 200 || len(code) != 9 || code[4] != '-' {
 		t.Fatalf("link: %d %v", resp.StatusCode, link)
 	}
+	if qr, _ := link["qr"].([]any); len(qr) < 21 || !strings.Contains(link["link"].(string), "/add-device?code="+code) {
+		t.Fatalf("qr: %v", link["link"])
+	}
 	// Not signed in: no code.
 	if resp, _ := f.postJSON(t, "/api/devices/link", map[string]any{}, nil, f.base); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatal("code created without a session")

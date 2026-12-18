@@ -5,11 +5,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 const deviceCodeTTL = 10 * time.Minute
@@ -53,7 +55,26 @@ func (a *Auth) deviceLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = a.store.Audit(r.Context(), u.ID, "user:"+u.ID, "device_link.created", nil)
-	writeJSON(w, map[string]any{"code": code, "expires_at": exp, "url": a.url + "/add-device"})
+	link := a.url + "/add-device?code=" + url.QueryEscape(code)
+	qr, err := qrcode.New(link, qrcode.Medium)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	// Rows of 0/1 for the page to draw on a canvas (no outside scripts or images).
+	var rows []string
+	for _, row := range qr.Bitmap() {
+		var b strings.Builder
+		for _, on := range row {
+			if on {
+				b.WriteByte('1')
+			} else {
+				b.WriteByte('0')
+			}
+		}
+		rows = append(rows, b.String())
+	}
+	writeJSON(w, map[string]any{"code": code, "expires_at": exp, "url": a.url + "/add-device", "link": link, "qr": rows})
 }
 
 func (a *Auth) deviceBegin(w http.ResponseWriter, r *http.Request) {
