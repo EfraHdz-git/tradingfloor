@@ -100,6 +100,14 @@ US$10–25 a month.
 - The monitor also detects positions that closed (take-profit, stop, manual) and reports the realized P&L.
 - Approvals: `/approve/{id}`; the passkey challenge is 16 random bytes + SHA-256(approval id, payload
   digest), the approval is claimed once, then executed; limits and the kill switch are checked again then.
+- **Monitoring (2026-12-18):** structured logs from the app (`monitor pass` with `duration_ms` and
+  `errors` every minute; `capital call` for failed or slow (>2 s) Capital.com calls; `event refused` /
+  `event delivery gave up`; `approval failed`). Log-based metrics `tb_monitor_passes`, `tb_monitor_errors`,
+  `tb_monitor_duration`, `tb_capital_failures`, `tb_event_failures`, `tb_approval_failures`. Uptime
+  check on `/readyz` every 5 min from Oregon, Virginia and Iowa. Seven alert policies (down, monitor
+  stopped, monitor errors, Capital.com errors, updates not delivered, approved action failed, 5xx) email
+  efraim.hernandez@codetrend.com; about US$0.70/month at $0.10 per condition. Dashboard "TradingBud".
+  The owner's `system_status` tool reports the same counters since the last restart.
 - Cloud Run reserves `/healthz`; use `/health` (liveness) and `/readyz` (database).
 - Broker credentials are per user, entered on `/connect`, sealed with AES-256-GCM in
   the database; the chat never sees them.
