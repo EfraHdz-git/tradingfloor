@@ -35,6 +35,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/logging"
 	"github.com/EfraHdz-git/tradingbud/internal/mcpserver"
 	"github.com/EfraHdz-git/tradingbud/internal/sealer"
+	"github.com/EfraHdz-git/tradingbud/internal/site"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
 	"github.com/EfraHdz-git/tradingbud/internal/watch"
@@ -132,6 +133,7 @@ func run() error {
 		"db": func(ctx context.Context) error { return st.DB().PingContext(ctx) },
 	})
 	au.Routes(mux)
+	site.Routes(mux, publicURL)
 	reg.Routes(mux, au.MemberOnly, au.SameOrigin) // pending accounts can't connect a broker
 	hub.Routes(mux, au.SessionUser, au.SameOrigin)
 	tr.Routes(mux, monitorToken, func(ctx context.Context) error { _, err := watcher.Run(ctx); return err })

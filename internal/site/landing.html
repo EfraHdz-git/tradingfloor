@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TradingBud: trade from your AI assistant, approve with your passkey</title>
+<meta name="description" content="TradingBud connects ChatGPT or Claude to your Capital.com account. Ask in plain words, approve every trade with your passkey, and get told when something important happens.">
+<link rel="icon" href="/assets/logo.svg">
+<style>
+  :root {
+    --bg: #0b1320; --panel: #111c2e; --line: #22314a; --text: #e8eef7; --muted: #93a3ba;
+    --accent: #3ddc97; --accent-ink: #062b1c; --warn: #ffb547;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); }
+  .wrap { width: min(1080px, 92vw); margin: 0 auto; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+  .brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 20px; color: var(--text); text-decoration: none; }
+  .brand img { width: 40px; height: 40px; }
+  .nav a { color: var(--muted); text-decoration: none; margin-left: 22px; font-size: 15px; }
+  .nav a:hover { color: var(--text); }
+  .hero { padding: 64px 0 40px; display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 48px; align-items: center; }
+  h1 { font-size: clamp(34px, 5vw, 54px); line-height: 1.1; margin: 0 0 18px; letter-spacing: -0.02em; }
+  h1 em { font-style: normal; color: var(--accent); }
+  .lead { color: var(--muted); font-size: 19px; margin: 0 0 28px; max-width: 34em; }
+  .btn { display: inline-block; padding: 14px 22px; border-radius: 10px; font-weight: 650; text-decoration: none; border: 0; cursor: pointer; font-size: 16px; }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); }
+  .btn.ghost { color: var(--text); border: 1px solid var(--line); margin-left: 10px; }
+  .chat { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; font-size: 15px; }
+  .msg { padding: 10px 14px; border-radius: 12px; margin: 8px 0; max-width: 88%; }
+  .msg.me { background: #1d3557; margin-left: auto; }
+  .msg.bot { background: #18263b; }
+  .msg.evt { background: #132c22; border: 1px solid #1f5a40; }
+  .msg small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 2px; }
+  section { padding: 56px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 30px; margin: 0 0 10px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 34px; max-width: 46em; }
+  .flow { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; position: relative; }
+  .step { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 16px; position: relative; }
+  .step .n { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 800; font-size: 14px; margin-bottom: 10px; }
+  .step h3 { margin: 0 0 6px; font-size: 17px; }
+  .step p { margin: 0; color: var(--muted); font-size: 14.5px; line-height: 1.5; }
+  .step svg { width: 34px; height: 34px; margin-bottom: 8px; }
+  .step:not(:last-child)::after { content: "→"; position: absolute; right: -14px; top: 42%; color: var(--accent); font-weight: 700; z-index: 1; }
+  .loop { margin-top: 16px; padding: 14px 18px; border: 1px dashed #1f5a40; border-radius: 12px; color: var(--muted); font-size: 15px; }
+  .loop b { color: var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  .card h3 { margin: 0 0 8px; font-size: 18px; }
+  .card p, .card li { color: var(--muted); font-size: 15px; margin: 0; }
+  .card ul { margin: 6px 0 0; padding-left: 18px; }
+  .access { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+  ol.steps { margin: 0; padding-left: 22px; } ol.steps li { margin: 0 0 14px; }
+  .url { display: flex; gap: 8px; margin: 8px 0 4px; }
+  .url code { flex: 1; background: #08101b; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 15px; overflow-x: auto; white-space: nowrap; }
+  .url button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0 14px; cursor: pointer; }
+  .note { font-size: 14px; color: var(--muted); }
+  footer { padding: 34px 0 50px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; }
+  .risk { color: var(--warn); }
+  @media (max-width: 900px) {
+    .hero, .access { grid-template-columns: 1fr; }
+    .flow { grid-template-columns: 1fr; }
+    .step:not(:last-child)::after { content: "↓"; right: auto; left: 50%; top: auto; bottom: -18px; }
+    .grid { grid-template-columns: 1fr; }
+    .nav a:not(:last-child) { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <a class="brand" href="/"><img src="/assets/logo.svg" alt="">TradingBud</a>
+    <nav class="nav"><a href="#how">How it works</a><a href="#features">Features</a><a href="#access">Request access</a><a href="/signin">Sign in</a></nav>
+  </header>
+
+  <div class="hero">
+    <div>
+      <h1>Trade from your chat.<br><em>Approve with your face.</em></h1>
+      <p class="lead">TradingBud connects ChatGPT or Claude to your Capital.com account. Ask in plain words, see exactly what will happen,
+        and nothing trades until you approve it with your passkey. Then it keeps watching and tells you when something matters.</p>
+      <a class="btn primary" href="#access">Request access</a><a class="btn ghost" href="#how">See how it works</a>
+    </div>
+    <div class="chat" aria-label="Example conversation">
+      <div class="msg me">Sell 150 gas with a stop at 3.45</div>
+      <div class="msg bot"><small>Assistant · TradingBud</small>SELL 150 NATURALGAS at ~3.15. Margin ≈ 850 MXN, loss at the stop ≈ 810 MXN.
+        <a href="#how">Approve with your passkey →</a></div>
+      <div class="msg evt"><small>Update · 2 min later</small>Filled at 3.1505. Take-profit placed at 3.0875 (2%).</div>
+      <div class="msg evt"><small>Update · Thursday</small>EIA storage −55 Bcf, 6% above the 5-year average. Weather next 7 days 25% milder than normal.</div>
+      <div class="msg evt"><small>Update</small>Profit taken: closed at 3.0875, +2.0%, P&amp;L ≈ +170 MXN.</div>
+    </div>
+  </div>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <p class="sub">Your assistant does the talking. TradingBud does the checking. You stay the one who decides.</p>
+    <div class="flow">
+      <div class="step"><div class="n">1</div>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="1.8"><path d="M4 5h16v11H9l-5 4z"/></svg>
+        <h3>Ask</h3><p>In ChatGPT or Claude: "scan gas for setups", "buy 1 gold", "watch my gas trade".</p></div>
+      <div class="step"><div class="n">2</div>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="1.8"><path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+        <h3>Check</h3><p>TradingBud checks size, price and your limits, and prepares a request with margin and risk in your currency.</p></div>
+      <div class="step"><div class="n">3</div>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="1.8"><circle cx="12" cy="10" r="4"/><path d="M5 21c1.5-4 4-5 7-5s5.5 1 7 5"/></svg>
+        <h3>Approve</h3><p>You open the link and confirm with Face ID, fingerprint or PIN. Your passkey signs that exact request, once.</p></div>
+      <div class="step"><div class="n">4</div>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="1.8"><path d="M4 18l5-6 4 3 7-9"/><path d="M15 6h5v5"/></svg>
+        <h3>Execute</h3><p>The order goes to Capital.com and the fill is confirmed. Your automatic take-profit is placed at the broker.</p></div>
+      <div class="step"><div class="n">5</div>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+        <h3>Watch</h3><p>TradingBud keeps an eye on your markets every minute and messages your assistant only when something matters.</p></div>
+    </div>
+    <div class="loop"><b>The loop closes in your chat:</b> setups, big moves, nearing your stop, storage reports, weather shifts, releases and
+      closed positions arrive as updates in the same conversation. Updates inform; they never place a trade.</div>
+  </section>
+
+  <section id="features">
+    <h2>What you get</h2>
+    <p class="sub">Built for someone who trades by hand and wants a second pair of eyes, not a robot.</p>
+    <div class="grid">
+      <div class="card"><h3>Watch a market</h3><p>"Watch natural gas" and get told about new daily setups, moves measured in normal volatility,
+        structure breaks, breakeven, and a regular status on your open positions.</p></div>
+      <div class="card"><h3>Automatic take-profit</h3><p>Set it once (say 2%). Every open position gets a take-profit at the broker, even ones
+        you open in the Capital.com app, and you hear when profit is taken.</p></div>
+      <div class="card"><h3>Market context</h3><p>EIA gas storage, heating and cooling demand vs normal, the economic calendar and news,
+        with outside text screened by Google Model Armor before your assistant sees it.</p></div>
+      <div class="card"><h3>Nothing without you</h3><ul><li>Every trade, stop and limit change needs your passkey</li>
+        <li>Limits on positions, trades per day and daily loss</li><li>A kill switch that works instantly</li></ul></div>
+      <div class="card"><h3>Your numbers</h3><p>"How did I do this week?": win rate, P&amp;L by instrument, best and worst trade, funding,
+        and a weekly summary in your chat.</p></div>
+      <div class="card"><h3>Private by design</h3><p>No passwords. Your broker keys are entered on a TradingBud page, never in the chat, and stored
+        encrypted. Every action is in a tamper-evident log.</p></div>
+    </div>
+  </section>
+
+  <section id="access">
+    <h2>Request access</h2>
+    <p class="sub">TradingBud is invite-only. Connect it to your assistant and request access from the sign-in screen; we review every request.</p>
+    <div class="access">
+      <ol class="steps">
+        <li><b>Copy the TradingBud address</b>
+          <div class="url"><code id="mcpUrl">{{MCP_URL}}</code><button id="copy" type="button">Copy</button></div>
+          <span class="note">It's the server your assistant talks to.</span></li>
+        <li><b>Add it to your assistant</b><br>
+          <span class="note"><b>ChatGPT:</b> Settings → Apps &amp; Connectors → add a custom connector (MCP) and paste the address.<br>
+          <b>Claude:</b> Settings → Connectors → Add custom connector and paste the address.</span></li>
+        <li><b>Request access when it asks you to sign in</b><br>
+          <span class="note">Choose "New here? Request access", enter your name and email, and create a passkey on your device.</span></li>
+        <li><b>Wait for approval</b><br>
+          <span class="note">Your assistant stays connected; its TradingBud tools start working as soon as you're approved. Then connect your
+          Capital.com account on the page it points you to.</span></li>
+      </ol>
+      <div class="card">
+        <h3>Before you ask</h3>
+        <ul>
+          <li>You need a Capital.com account (live or demo) with an API key.</li>
+          <li>A ChatGPT plan with connectors, or Claude with custom connectors.</li>
+          <li>A device with passkeys: Face ID, fingerprint or a PIN.</li>
+        </ul>
+        <p style="margin-top:14px"><a class="btn primary" href="/request-access">Request access in the browser instead</a></p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <p class="risk">CFDs are complex instruments and come with a high risk of losing money rapidly due to leverage. TradingBud is a tool,
+      not financial advice; you make every decision and you're responsible for your trades.</p>
+    <p>TradingBud is not affiliated with Capital.com, OpenAI or Anthropic. © 2026 CodeTrend.</p>
+  </footer>
+</div>
+<script>
+document.getElementById('copy').onclick = async () => {
+  const b = document.getElementById('copy');
+  try { await navigator.clipboard.writeText(document.getElementById('mcpUrl').textContent); b.textContent = 'Copied'; }
+  catch { b.textContent = 'Select & copy'; }
+  setTimeout(() => (b.textContent = 'Copy'), 2000);
+};
+</script>
+</body>
+</html>
