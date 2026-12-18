@@ -8,13 +8,14 @@
 <link rel="icon" href="/assets/logo.svg">
 <style>
   :root {
-    --bg: #0b1320; --panel: #111c2e; --line: #22314a; --text: #e8eef7; --muted: #93a3ba;
-    --accent: #3ddc97; --accent-ink: #062b1c; --warn: #ffb547;
+    --bg: #F7F5F0; --panel: #FFFFFF; --line: #E4E0D8; --text: #161513; --muted: #6B6760;
+    --accent: #2E5E4E; --accent-ink: #FFFFFF; --warn: #9A5B13; --soft: #EFEBE3;
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   a { color: var(--accent); }
+  h1, h2, h3 { font-weight: 650; }
   .wrap { width: min(1080px, 92vw); margin: 0 auto; }
   header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
   .brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 20px; color: var(--text); text-decoration: none; }
@@ -24,37 +25,39 @@
   .hero { padding: 64px 0 40px; display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 48px; align-items: center; }
   h1 { font-size: clamp(34px, 5vw, 54px); line-height: 1.1; margin: 0 0 18px; letter-spacing: -0.02em; }
   h1 em { font-style: normal; color: var(--accent); }
+  .chat, .step, .card { box-shadow: 0 1px 2px #0000000a; }
   .lead { color: var(--muted); font-size: 19px; margin: 0 0 28px; max-width: 34em; }
   .btn { display: inline-block; padding: 14px 22px; border-radius: 10px; font-weight: 650; text-decoration: none; border: 0; cursor: pointer; font-size: 16px; }
   .btn.primary { background: var(--accent); color: var(--accent-ink); }
   .btn.ghost { color: var(--text); border: 1px solid var(--line); margin-left: 10px; }
   .chat { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; font-size: 15px; }
   .msg { padding: 10px 14px; border-radius: 12px; margin: 8px 0; max-width: 88%; }
-  .msg.me { background: #1d3557; margin-left: auto; }
-  .msg.bot { background: #18263b; }
-  .msg.evt { background: #132c22; border: 1px solid #1f5a40; }
+  .msg.me { background: var(--text); color: var(--bg); margin-left: auto; }
+  .msg.bot { background: var(--soft); }
+  .msg.evt { background: #E7EFEA; border: 1px solid #C9DBD2; }
+  .msg.me small { color: #B9B4AA; }
   .msg small { display: block; color: var(--muted); font-size: 12px; margin-bottom: 2px; }
   section { padding: 56px 0; border-top: 1px solid var(--line); }
   h2 { font-size: 30px; margin: 0 0 10px; letter-spacing: -0.01em; }
   .sub { color: var(--muted); margin: 0 0 34px; max-width: 46em; }
   .flow { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; position: relative; }
   .step { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 16px; position: relative; }
-  .step .n { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 800; font-size: 14px; margin-bottom: 10px; }
+  .step .n { width: 30px; height: 30px; border-radius: 50%; background: var(--text); color: var(--bg); display: grid; place-items: center; font-weight: 800; font-size: 14px; margin-bottom: 10px; }
   .step h3 { margin: 0 0 6px; font-size: 17px; }
   .step p { margin: 0; color: var(--muted); font-size: 14.5px; line-height: 1.5; }
   .step svg { width: 34px; height: 34px; margin-bottom: 8px; }
   .step:not(:last-child)::after { content: "→"; position: absolute; right: -14px; top: 42%; color: var(--accent); font-weight: 700; z-index: 1; }
-  .loop { margin-top: 16px; padding: 14px 18px; border: 1px dashed #1f5a40; border-radius: 12px; color: var(--muted); font-size: 15px; }
+  .loop { margin-top: 16px; padding: 14px 18px; border: 1px dashed #9DBBAD; border-radius: 12px; color: var(--muted); font-size: 15px; }
   .loop b { color: var(--accent); }
   .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
   .card h3 { margin: 0 0 8px; font-size: 18px; }
   .card p, .card li { color: var(--muted); font-size: 15px; margin: 0; }
   .card ul { margin: 6px 0 0; padding-left: 18px; }
-  .access { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+  .access { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
   ol.steps { margin: 0; padding-left: 22px; } ol.steps li { margin: 0 0 14px; }
   .url { display: flex; gap: 8px; margin: 8px 0 4px; }
-  .url code { flex: 1; background: #08101b; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 15px; overflow-x: auto; white-space: nowrap; }
+  .url code { flex: 1; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 15px; overflow-x: auto; white-space: nowrap; }
   .url button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0 14px; cursor: pointer; }
   .note { font-size: 14px; color: var(--muted); }
   footer { padding: 34px 0 50px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; }
@@ -97,19 +100,19 @@
     <p class="sub">Your assistant does the talking. TradingBud does the checking. You stay the one who decides.</p>
     <div class="flow">
       <div class="step"><div class="n">1</div>
-        <svg viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="1.8"><path d="M4 5h16v11H9l-5 4z"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#2E5E4E" stroke-width="1.8"><path d="M4 5h16v11H9l-5 4z"/></svg>
         <h3>Ask</h3><p>In ChatGPT or Claude: "scan gas for setups", "buy 1 gold", "watch my gas trade".</p></div>
       <div class="step"><div class="n">2</div>
-        <svg viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="1.8"><path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#2E5E4E" stroke-width="1.8"><path d="M12 3l8 3v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>
         <h3>Check</h3><p>TradingBud checks size, price and your limits, and prepares a request with margin and risk in your currency.</p></div>
       <div class="step"><div class="n">3</div>
-        <svg viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="1.8"><circle cx="12" cy="10" r="4"/><path d="M5 21c1.5-4 4-5 7-5s5.5 1 7 5"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#2E5E4E" stroke-width="1.8"><circle cx="12" cy="10" r="4"/><path d="M5 21c1.5-4 4-5 7-5s5.5 1 7 5"/></svg>
         <h3>Approve</h3><p>You open the link and confirm with Face ID, fingerprint or PIN. Your passkey signs that exact request, once.</p></div>
       <div class="step"><div class="n">4</div>
-        <svg viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="1.8"><path d="M4 18l5-6 4 3 7-9"/><path d="M15 6h5v5"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#2E5E4E" stroke-width="1.8"><path d="M4 18l5-6 4 3 7-9"/><path d="M15 6h5v5"/></svg>
         <h3>Execute</h3><p>The order goes to Capital.com and the fill is confirmed. Your automatic take-profit is placed at the broker.</p></div>
       <div class="step"><div class="n">5</div>
-        <svg viewBox="0 0 24 24" fill="none" stroke="#3ddc97" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="#2E5E4E" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
         <h3>Watch</h3><p>TradingBud keeps an eye on your markets every minute and messages your assistant only when something matters.</p></div>
     </div>
     <div class="loop"><b>The loop closes in your chat:</b> setups, big moves, nearing your stop, storage reports, weather shifts, releases and

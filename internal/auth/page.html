@@ -4,25 +4,34 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TradingBud</title>
+<link rel="icon" href="/assets/logo.svg">
 <style>
-  :root { color-scheme: light dark; --accent: #2f6fed; }
-  body { font: 16px/1.5 system-ui, -apple-system, Segoe UI, sans-serif; margin: 0; display: grid; place-items: center; min-height: 100vh; }
-  main { width: min(420px, 92vw); padding: 28px; border: 1px solid #8884; border-radius: 14px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  p { margin: 8px 0; color: #888; }
-  label { display: block; margin: 14px 0 4px; font-size: 14px; }
-  input { width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border-radius: 8px; border: 1px solid #8886; }
-  button { width: 100%; margin-top: 18px; padding: 12px; font-size: 16px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
-  button.secondary { background: transparent; color: inherit; border: 1px solid #8886; }
-  .err { color: #d33; } .ok { color: #2a2; } [hidden] { display: none; }
-  .who { font-weight: 600; }
-  ul.sum { padding-left: 18px; margin: 10px 0; } ul.sum li { margin: 4px 0; }
-  .warn { color: #c80; } code { font-size: 15px; word-break: break-all; }
+  :root { --bg: #F7F5F0; --panel: #FFFFFF; --line: #E4E0D8; --text: #161513; --muted: #6B6760; --accent: #2E5E4E; --soft: #EFEBE3; }
+  body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; display: grid; place-items: center;
+    min-height: 100vh; background: var(--bg); color: var(--text); }
+  main { width: min(440px, 92vw); padding: 30px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
+    box-shadow: 0 1px 2px #0000000a; margin: 24px 0; }
+  .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); margin: 0 0 14px; }
+  .brand img { width: 34px; height: 34px; } .brand span { font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+  p { margin: 8px 0; color: var(--muted); }
+  label { display: block; margin: 14px 0 4px; font-size: 14px; color: var(--text); }
+  input, select { width: 100%; box-sizing: border-box; padding: 11px 12px; font-size: 16px; border-radius: 10px;
+    border: 1px solid var(--line); background: #FDFCFA; color: var(--text); }
+  input:focus, select:focus { outline: 2px solid #2E5E4E55; border-color: var(--accent); }
+  button { width: 100%; margin-top: 18px; padding: 13px; font-size: 16px; font-weight: 600; border: 0; border-radius: 10px;
+    background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+  .err { color: #A3341F; } .ok { color: var(--accent); } [hidden] { display: none; }
+  .who { font-weight: 600; color: var(--text); }
+  ul.sum { padding-left: 18px; margin: 10px 0; color: var(--text); } ul.sum li { margin: 4px 0; }
+  .warn { color: #9A5B13 !important; } code { font-size: 15px; word-break: break-all; background: var(--soft); padding: 2px 6px; border-radius: 6px; }
+  canvas { border: 1px solid var(--line); }
 </style>
 </head>
 <body>
 <main>
-  <h1>TradingBud</h1>
+  <a class="brand" href="/"><img src="/assets/logo.svg" alt=""><span>TradingBud</span></a>
 
   <section id="join" hidden>
     <p>Join with your invite code. You'll create a passkey (Face ID, fingerprint or your device PIN); there is no password.</p>
@@ -60,7 +69,7 @@
       Your details are checked with Capital.com and stored encrypted; they are never shown again.</p>
     <p id="connStatus"></p>
     <label for="env">Account</label>
-    <select id="env" style="width:100%;padding:10px;font-size:16px;border-radius:8px">
+    <select id="env">
       <option value="live">Live (real money)</option><option value="demo">Demo</option></select>
     <label for="apikey">API key</label><input id="apikey" autocomplete="off">
     <label for="ident">Capital.com login email</label><input id="ident" type="email" autocomplete="username">
@@ -89,7 +98,7 @@
       <p>Scan this with the other device's camera (valid 10 minutes, once):</p>
       <canvas id="dvQR" width="264" height="264" style="display:block;margin:10px auto;background:#fff;border-radius:8px"></canvas>
       <p>Or open <b id="dvUrl"></b> there and enter this code:</p>
-      <p style="font-size:32px;font-weight:700;letter-spacing:3px;text-align:center;color:inherit" id="dvCodeText"></p>
+      <p style="font-size:32px;font-weight:700;letter-spacing:3px;text-align:center;color:var(--text)" id="dvCodeText"></p>
     </div>
   </section>
 
