@@ -784,3 +784,29 @@ know the outcome, with no money at risk.
   no model cost. The first scheduled run is Monday 2026-12-21 08:45 Mexico City time.
 - Results: `shadow_scorecard` tool (owner); every decision with its reasoning is in the
   `shadow_trades` table.
+
+## Round 18 protocol: AI trader backtest after the model's knowledge cutoff (fixed before results, 2026-12-18)
+
+Same question as round 17, answered faster on history the model cannot know.
+
+- **Model and instructions:** Gemini 3.5 Flash, the round 17 system prompt unchanged.
+  Reported knowledge cutoff: January 2025.
+- **Decisions:** every weekday from 2025-02-03 to 2026-12-11 at 17:00 UTC (11:00 Mexico
+  City), for NATURALGAS, OIL_CRUDE, GOLD, US100 and EURUSD, when an hourly bar opens at
+  that time. About 2,400 decisions.
+- **Context at each moment (only data available then):** the last 30 daily and 30
+  4-hour bars and 72 hourly bars (built from hourly mid candles), the last 32 15-minute
+  bars, EMA 9/21/50, RSI14, ATR14 and last swings per timeframe, bid/offer from the
+  research spread; for NATURALGAS the latest EIA storage report released before that
+  moment. No news, calendar or weather forecasts (not available point-in-time); the
+  prompt says they are unavailable.
+- **Execution:** entry at the 17:00 open plus or minus half the spread; exits on
+  15-minute bars (bid for longs, offer for shorts), stop first when a bar touches
+  both, closed at the bar close when the maximum hold ends; overnight funding when
+  crossing 22:00 UTC. Same random-direction twin as round 17.
+- **Pilot:** the first 50 decisions (random sample, seed 18) run online to measure
+  cost per decision; the rest run in Vertex AI batch mode at half price. Stop if the
+  projected total would exceed the remaining Google Cloud credit.
+- **Pass rule:** the round 17 rule on all decisions: mean at least +0.10R per trade
+  after costs, positive in at least 3 of 5 markets, and at least 90% bootstrap
+  probability of beating the random control. Also reported per year (2025, 2026).
