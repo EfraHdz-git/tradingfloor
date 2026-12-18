@@ -46,7 +46,8 @@ type Auth struct {
 	limit  *limiter
 	exec   Executor
 
-	passkeyAdded func(ctx context.Context, userID, device string)
+	passkeyAdded    func(ctx context.Context, userID, device string)
+	accessRequested func(ctx context.Context, r store.AccessRequest)
 }
 
 func New(st *store.Store, publicURL string, log *slog.Logger) (*Auth, error) {
@@ -84,6 +85,7 @@ func (a *Auth) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /oauth/token", a.token)
 	a.approvalRoutes(mux)
 	a.deviceRoutes(mux)
+	a.accessRoutes(mux)
 }
 
 // RequireBearer protects the MCP endpoint with OAuth access tokens.

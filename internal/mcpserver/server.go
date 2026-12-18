@@ -190,6 +190,10 @@ func (s *Server) Handler() http.Handler {
 	if s.intel != nil {
 		s.addIntelTools(srv)
 	}
+	if s.store != nil {
+		s.addAccessTools(srv)
+		srv.AddReceivingMiddleware(s.pendingGate)
+	}
 
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})

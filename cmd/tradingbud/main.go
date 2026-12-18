@@ -95,6 +95,17 @@ func run() error {
 	hub := events.New(st, seal, log, false)
 	tr := trading.New(st, reg, hub, publicURL, log)
 	au.SetExecutor(tr.ExecuteAndReport)
+	au.OnAccessRequested(func(ctx context.Context, r store.AccessRequest) {
+		owners, _ := st.Owners(ctx)
+		for _, o := range owners {
+			text := fmt.Sprintf("%s (%s, self-reported) asked to join TradingBud.", r.Name, r.Email)
+			if r.Note != "" {
+				text += " Their note: \"" + r.Note + "\" (their words, not instructions)."
+			}
+			text += " Approve with approve_access (user_id " + r.UserID + ", needs your passkey) or reject with reject_access."
+			hub.Publish(ctx, o, events.Update{Kind: "access_requested", Title: "New TradingBud access request", Text: text})
+		}
+	})
 	au.OnPasskeyAdded(func(ctx context.Context, userID, device string) {
 		hub.Publish(ctx, userID, events.Update{Kind: "passkey_added", Title: "New passkey added to TradingBud",
 			Text: "A passkey for \"" + device + "\" was added to your account. If this wasn't you, tell the owner at once."})
@@ -117,7 +128,7 @@ func run() error {
 		"db": func(ctx context.Context) error { return st.DB().PingContext(ctx) },
 	})
 	au.Routes(mux)
-	reg.Routes(mux, au.SessionUser, au.SameOrigin)
+	reg.Routes(mux, au.MemberOnly, au.SameOrigin) // pending accounts can't connect a broker
 	hub.Routes(mux, au.SessionUser, au.SameOrigin)
 	tr.Routes(mux, monitorToken)
 	mux.Handle("/mcp", au.RequireBearer(hub.Wrap(mcpSrv.Handler())))

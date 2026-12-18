@@ -34,6 +34,17 @@
   <section id="signin" hidden>
     <p>Sign in with your passkey.</p>
     <button id="signinBtn">Sign in</button>
+    <button id="toRequest" class="secondary">New here? Request access</button>
+  </section>
+
+  <section id="request" hidden>
+    <p>TradingBud is invite-only. Tell us who you are and create a passkey (Face ID, fingerprint or device PIN; no password).
+      You can connect your assistant right away; its tools start working once your request is approved.</p>
+    <label for="rqName">Name</label><input id="rqName" autocomplete="name">
+    <label for="rqEmail">Email</label><input id="rqEmail" type="email" autocomplete="email">
+    <label for="rqNote">How do you know us? (optional)</label><input id="rqNote" autocomplete="off">
+    <input id="rqWebsite" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+    <button id="rqBtn">Request access</button>
   </section>
 
   <section id="consent" hidden>
@@ -123,7 +134,7 @@ async function api(path, body) {
   if (!r.ok) throw new Error(data.error || data.error_description || ('HTTP ' + r.status));
   return data;
 }
-function show(id) { ['join', 'signin', 'consent', 'connect', 'approve', 'claude', 'devices', 'adddevice', 'done'].forEach((s) => $(s).hidden = s !== id); $('err').textContent = ''; }
+function show(id) { ['join', 'signin', 'request', 'consent', 'connect', 'approve', 'claude', 'devices', 'adddevice', 'done'].forEach((s) => $(s).hidden = s !== id); $('err').textContent = ''; }
 function failed(e) { $('err').className = 'err'; $('err').textContent = e.message || String(e); }
 
 async function createPasskey(begin) {
@@ -145,13 +156,33 @@ async function usePasskey(begin) {
     response: { clientDataJSON: b64u.enc(cred.response.clientDataJSON), authenticatorData: b64u.enc(cred.response.authenticatorData),
                 signature: b64u.enc(cred.response.signature), userHandle: cred.response.userHandle ? b64u.enc(cred.response.userHandle) : null } });
 }
+// After signing in or requesting access, then: where to continue.
+let afterSignIn = null;
+function requestView() {
+  show('request');
+  $('rqBtn').onclick = async () => {
+    $('rqBtn').disabled = true;
+    try {
+      const begin = await api('/api/access/begin', { name: $('rqName').value, email: $('rqEmail').value,
+        note: $('rqNote').value, website: $('rqWebsite').value });
+      await api('/api/access/finish?ceremony=' + begin.ceremony, await createPasskey(begin));
+      if (afterSignIn) { afterSignIn(); return; }
+      finished('Request sent. You will be able to use TradingBud from your assistant once it is approved.', true);
+    } catch (e) { failed(e); } finally { $('rqBtn').disabled = false; }
+  };
+}
 async function signIn() {
   const begin = await api('/api/signin/begin', {});
   return api('/api/signin/finish?ceremony=' + begin.ceremony, await usePasskey(begin));
 }
 
 async function consentView() {
-  try { await api('/api/me'); } catch { show('signin'); $('signinBtn').onclick = () => signIn().then(consentView).catch(failed); return; }
+  try { await api('/api/me'); } catch {
+    show('signin'); afterSignIn = consentView;
+    $('signinBtn').onclick = () => signIn().then(consentView).catch(failed);
+    $('toRequest').onclick = requestView;
+    return;
+  }
   const params = Object.fromEntries(['client_id', 'redirect_uri', 'code_challenge', 'code_challenge_method', 'state', 'response_type'].map((k) => [k, q.get(k) || '']));
   try {
     const info = await api('/api/oauth/client?' + new URLSearchParams(params));
@@ -276,8 +307,11 @@ if (location.pathname === '/devices') {
   consentView();
 } else if (location.pathname === '/connect') {
   connectView();
+} else if (location.pathname === '/request-access') {
+  requestView();
 } else {
   show('signin');
+  $('toRequest').onclick = requestView;
   $('signinBtn').onclick = () => signIn().then((r) => { show('done'); $('doneMsg').textContent = 'Signed in as ' + r.name + '.'; }).catch(failed);
 }
 </script>

@@ -219,4 +219,18 @@ CREATE TABLE device_links (
 );
 ALTER TABLE passkeys ADD COLUMN device_hint TEXT;
 `,
+	// 7: access requests: people who connect without an invite get a pending
+	// account (their passkey) that the owner approves or rejects.
+	`
+CREATE TABLE access_requests (
+    user_id    TEXT PRIMARY KEY REFERENCES users(id),
+    name       TEXT NOT NULL,
+    email      TEXT NOT NULL,
+    note       TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    decided_at INTEGER,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX access_requests_status ON access_requests(status, created_at);
+`,
 }

@@ -117,6 +117,7 @@ type Payload struct {
 	Profit *float64              `json:"profit_level,omitempty"` // set_take_profit; nil with remove_take_profit
 	Pct    *float64              `json:"pct,omitempty"`          // set_auto_take_profit
 	Limits *Limits               `json:"limits,omitempty"`
+	Target string                `json:"target_user,omitempty"` // approve_access
 	// Key identifies the same request (what would run, not the live prices
 	// in the summary): a repeat while one is pending returns that one.
 	Key string `json:"key,omitempty"`
@@ -131,7 +132,8 @@ func requestKey(action string, p Payload) string {
 		Profit *float64
 		Pct    *float64
 		Limits *Limits
-	}{action, p.Order, p.DealID, p.Stop, p.Profit, p.Pct, p.Limits})
+		Target string
+	}{action, p.Order, p.DealID, p.Stop, p.Profit, p.Pct, p.Limits, p.Target})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:12])
 }
@@ -556,6 +558,45 @@ func (s *Service) RequestAutoTakeProfit(ctx context.Context, userID string, pct 
 	return s.request(ctx, userID, "set_auto_take_profit", p)
 }
 
+// RequestApproveAccess lets an owner approve someone's access request.
+func (s *Service) RequestApproveAccess(ctx context.Context, ownerID, targetID string) (*Pending, error) {
+	if err := s.requireOwner(ctx, ownerID); err != nil {
+		return nil, err
+	}
+	r, err := s.store.AccessRequestFor(ctx, targetID)
+	if err != nil || r.Status != "pending" {
+		return nil, errors.New("no pending access request for that user (list_access_requests shows them)")
+	}
+	p := Payload{Title: "Approve access for " + r.Name, Target: targetID, Summary: []string{
+		"Name: " + r.Name, "Email (self-reported): " + r.Email,
+		"Requested: " + r.CreatedAt.Format("2006-01-02 15:04 UTC"),
+		"They become a member: their assistant can use TradingBud and they can connect their own Capital.com account."}}
+	if r.Note != "" {
+		p.Summary = append(p.Summary[:2], append([]string{"Note (from them): " + r.Note}, p.Summary[2:]...)...)
+	}
+	return s.request(ctx, ownerID, "approve_access", p)
+}
+
+func (s *Service) requireOwner(ctx context.Context, userID string) error {
+	u, err := s.store.User(ctx, userID)
+	if err != nil || u.Role != "owner" {
+		return errors.New("only the owner can do this")
+	}
+	return nil
+}
+
+// RejectAccess refuses a request at once (it only removes access, so no passkey).
+func (s *Service) RejectAccess(ctx context.Context, ownerID, targetID string) error {
+	if err := s.requireOwner(ctx, ownerID); err != nil {
+		return err
+	}
+	if err := s.store.DecideAccess(ctx, targetID, false); err != nil {
+		return err
+	}
+	_ = s.store.Audit(ctx, ownerID, "user:"+ownerID, "access.rejected", map[string]string{"user": targetID})
+	return nil
+}
+
 // RequestLimits creates the approval to change the limits.
 func (s *Service) RequestLimits(ctx context.Context, userID string, l Limits) (*Pending, error) {
 	if l.MaxOpenPositions < 0 || l.MaxTradesPerDay < 0 || l.DailyLossLimitPct < 0 || l.MaxMarginPct < 0 || l.MaxMarginPct > 100 {
@@ -623,6 +664,19 @@ func (s *Service) Execute(ctx context.Context, a *store.Approval) (any, error) {
 			return Result{Message: "Automatic take-profit is off."}, nil
 		}
 		return Result{Message: fmt.Sprintf("Automatic take-profit at %.2f%% is on; open positions get it within a minute.", *p.Pct)}, nil
+	case "approve_access":
+		if err := s.requireOwner(ctx, userID); err != nil {
+			return nil, err
+		}
+		if err := s.store.DecideAccess(ctx, p.Target, true); err != nil {
+			return nil, err
+		}
+		if s.pub != nil {
+			s.pub.Publish(ctx, p.Target, events.Update{Kind: "access_approved", Title: "Welcome to TradingBud",
+				Text: "Your access was approved. Connect your Capital.com account at " + s.publicURL + "/connect " +
+					"(never type keys or passwords in the chat), then ask your assistant what TradingBud can do."})
+		}
+		return Result{Message: "Access approved."}, nil
 	case "set_limits":
 		if p.Limits == nil {
 			return nil, errors.New("no limits in request")

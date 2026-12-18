@@ -394,3 +394,35 @@ func TestDailyLimitsUseTheUsersDay(t *testing.T) {
 		t.Fatalf("%v %+v", err, p)
 	}
 }
+
+func TestOwnerApprovesOrRejectsAccess(t *testing.T) {
+	s, _, n, owner := setup(t)
+	ctx := context.Background()
+	_ = s.store.RequestAccess(ctx, "usr_ana", "Ana", "ana@example.com", "")
+	_ = s.store.RequestAccess(ctx, "usr_bob", "Bob", "bob@example.com", "")
+	if _, err := s.RequestApproveAccess(ctx, "usr_bob", "usr_ana"); err == nil {
+		t.Fatal("non-owner could approve")
+	}
+	p, err := s.RequestApproveAccess(ctx, owner, "usr_ana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.store.AccessStatus(ctx, "usr_ana"); st != "pending" {
+		t.Fatal("approved before the passkey")
+	}
+	if _, err := approve(t, s, owner, p.ApprovalID); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := s.store.AccessStatus(ctx, "usr_ana"); st != "member" {
+		t.Fatalf("status %s", st)
+	}
+	if last := n.msgs[len(n.msgs)-1]; last.Kind != "access_approved" {
+		t.Fatalf("welcome %+v", last)
+	}
+	if err := s.RejectAccess(ctx, owner, "usr_bob"); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := s.store.User(ctx, "usr_bob"); u.Status != "disabled" {
+		t.Fatalf("rejected user %+v", u)
+	}
+}
