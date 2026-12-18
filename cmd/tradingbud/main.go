@@ -30,6 +30,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/events"
 	"github.com/EfraHdz-git/tradingbud/internal/httpserver"
+	"github.com/EfraHdz-git/tradingbud/internal/intel"
 	"github.com/EfraHdz-git/tradingbud/internal/logging"
 	"github.com/EfraHdz-git/tradingbud/internal/mcpserver"
 	"github.com/EfraHdz-git/tradingbud/internal/sealer"
@@ -94,6 +95,15 @@ func run() error {
 	tr := trading.New(st, reg, hub, publicURL, log)
 	au.SetExecutor(tr.ExecuteAndReport)
 	mcpSrv := mcpserver.New(st, reg, tr, log)
+	// Outside text (news, calendar) is screened by Model Armor; without a
+	// template it is withheld, never passed through unscreened.
+	var screener intel.Screener
+	if tpl := os.Getenv("MODEL_ARMOR_TEMPLATE"); tpl != "" {
+		screener = intel.NewArmor(tpl)
+	} else {
+		log.Warn("no MODEL_ARMOR_TEMPLATE: news and calendar titles will be withheld")
+	}
+	mcpSrv.SetIntel(intel.New(screener, log))
 	monitorToken := os.Getenv("MONITOR_TOKEN")
 	if monitorToken == "" {
 		log.Warn("no MONITOR_TOKEN: the alert monitor endpoint is disabled")

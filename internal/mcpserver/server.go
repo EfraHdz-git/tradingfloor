@@ -14,6 +14,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/httpserver"
+	"github.com/EfraHdz-git/tradingbud/internal/intel"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
 )
@@ -28,6 +29,7 @@ type Server struct {
 	store   *store.Store
 	brokers BrokerSource
 	trading *trading.Service
+	intel   *intel.Service
 	log     *slog.Logger
 }
 
@@ -184,6 +186,9 @@ func (s *Server) Handler() http.Handler {
 	s.addAnalysisTools(srv)
 	if s.trading != nil {
 		s.addTradingTools(srv)
+	}
+	if s.intel != nil {
+		s.addIntelTools(srv)
 	}
 
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },

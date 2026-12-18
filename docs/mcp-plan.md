@@ -57,7 +57,7 @@ Reused from Owlid (Go, `VisualCodeProjects/owlid`):
 |---|---|---|
 | Market | `get_quote`, `get_candles(epic, resolution, lookback)` | 1m to daily; data the chat can chart |
 | | `get_indicators(epic, resolution)`, `scan_setups(epic)` | EMA 9/21/50, RSI, ATR, trend, swing highs/lows; daily EMA bounces on the last closed UTC day, with a 1 ATR stop / 3 ATR target plan for the tested NG EMA21 bounce |
-| Context | `get_gas_storage`, `get_weather_demand`, `get_economic_calendar`, `get_news` | news screened by Model Armor and marked untrusted |
+| Context | `get_gas_storage`, `get_weather_demand`, `get_economic_calendar`, `get_news` | no API keys: EIA weekly storage JSON, Open-Meteo (8 cities, degree days vs 10-year normal and last year), Forex Factory weekly feed, Google News RSS (personal use). Calendar titles and headlines are screened by Model Armor (template `tradingbud-untrusted`: prompt injection/jailbreak low-and-above, malicious URLs) and marked untrusted; fail closed (withheld) when screening fails or isn't configured |
 | Account | `get_account`, `list_positions`, `get_position` | live P&L, margin |
 | Trading | `place_trade(epic, direction, size, stop_level?, profit_level?)` | checks size, side, limits; shows margin and risk; returns a passkey approval link; executes once approved |
 | | `close_position(deal_id)` | whole position; passkey approval |
@@ -111,5 +111,5 @@ US$10–25 a month.
 2. **Trading and alerts:** place, close and stops with passkey approval; limits and
    kill switch; the monitor, automatic take-profit and updates to ChatGPT/Claude. Done 2026-12-17; first live test on
    the open NATURALGAS short.
-3. **Context:** gas storage, weather, calendar, news (with Model Armor).
+3. **Context:** gas storage, weather, calendar, news (with Model Armor). Done 2026-12-17.
 4. **Live account** at minimum size once the demo runs cleanly.
