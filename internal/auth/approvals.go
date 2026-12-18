@@ -25,7 +25,7 @@ func (a *Auth) SetExecutor(e Executor) { a.exec = e }
 
 func (a *Auth) approvalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /approve/{id}", a.page)
-	mux.HandleFunc("GET /notify", a.page)
+	mux.HandleFunc("GET /claude", a.page)
 	mux.HandleFunc("GET /api/approvals/{id}", a.approvalView)
 	mux.HandleFunc("POST /api/approvals/{id}/begin", a.sameOrigin(a.approvalBegin))
 	mux.HandleFunc("POST /api/approvals/{id}/finish", a.sameOrigin(a.approvalFinish))

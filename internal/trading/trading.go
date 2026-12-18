@@ -14,7 +14,7 @@ import (
 
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
-	"github.com/EfraHdz-git/tradingbud/internal/notify"
+	"github.com/EfraHdz-git/tradingbud/internal/events"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
 
@@ -25,17 +25,22 @@ type BrokerSource interface {
 	For(ctx context.Context, userID string) (brokers.Client, error)
 }
 
+// Publisher tells the user's assistant about an update (MCP Events, Claude routine).
+type Publisher interface {
+	Publish(ctx context.Context, userID string, u events.Update) int
+}
+
 type Service struct {
 	store     *store.Store
 	brokers   BrokerSource
-	notifier  notify.Sender
+	pub       Publisher
 	publicURL string
 	log       *slog.Logger
 	now       func() time.Time
 }
 
-func New(st *store.Store, b BrokerSource, n notify.Sender, publicURL string, log *slog.Logger) *Service {
-	return &Service{store: st, brokers: b, notifier: n, publicURL: strings.TrimRight(publicURL, "/"), log: log, now: time.Now}
+func New(st *store.Store, b BrokerSource, pub Publisher, publicURL string, log *slog.Logger) *Service {
+	return &Service{store: st, brokers: b, pub: pub, publicURL: strings.TrimRight(publicURL, "/"), log: log, now: time.Now}
 }
 
 // Limits are the user's guardrails. Zero disables a limit.
@@ -87,7 +92,9 @@ type Payload struct {
 	Order  *capital.OrderRequest `json:"order,omitempty"`
 	DealID string                `json:"deal_id,omitempty"`
 	Epic   string                `json:"epic,omitempty"`
-	Stop   *float64              `json:"stop_level,omitempty"` // set_stop; nil with remove_stop
+	Stop   *float64              `json:"stop_level,omitempty"`   // set_stop; nil with remove_stop
+	Profit *float64              `json:"profit_level,omitempty"` // set_take_profit; nil with remove_take_profit
+	Pct    *float64              `json:"pct,omitempty"`          // set_auto_take_profit
 	Limits *Limits               `json:"limits,omitempty"`
 }
 
@@ -99,7 +106,6 @@ type Pending struct {
 	Title       string    `json:"title"`
 	Summary     []string  `json:"summary"`
 	Warnings    []string  `json:"warnings,omitempty"`
-	Pushed      bool      `json:"pushed_to_phone"`
 	Next        string    `json:"next_step"`
 }
 
@@ -112,18 +118,7 @@ func (s *Service) request(ctx context.Context, userID, action string, p Payload)
 	out := &Pending{ApprovalID: a.ID, ApprovalURL: url, ExpiresAt: a.ExpiresAt, Title: p.Title, Summary: p.Summary,
 		Warnings: p.Warnings,
 		Next: "Nothing has happened yet. Give the user the approval link; they approve or reject it with their passkey " +
-			"within 5 minutes. Check the outcome with get_approval."}
-	if topic := s.topic(ctx, userID, false); topic != "" {
-		err := s.notifier.Send(ctx, topic, notify.Message{Title: "Approve: " + p.Title, Body: strings.Join(p.Summary, "\n"),
-			ClickURL: url, Priority: "high", Tags: []string{"key"}})
-		out.Pushed = err == nil
-		if err != nil {
-			s.log.Warn("push failed", "err", err)
-		}
-	}
-	if !out.Pushed {
-		out.Next += " Tip for the user: to get these requests and alerts on the phone, set up notifications at " + s.publicURL + "/notify."
-	}
+			"within 5 minutes. Then check the outcome with get_approval."}
 	_ = s.store.Audit(ctx, userID, "chat", "approval.request", map[string]string{"id": a.ID, "action": action, "title": p.Title})
 	return out, nil
 }
@@ -381,6 +376,107 @@ func (s *Service) RequestStop(ctx context.Context, userID, dealID string, stop *
 	return s.request(ctx, userID, "set_stop", pl)
 }
 
+// RequestTakeProfit creates the approval to set (level != nil) or remove a
+// take-profit on an open position; the stop is kept.
+func (s *Service) RequestTakeProfit(ctx context.Context, userID, dealID string, level *float64) (*Pending, error) {
+	_, p, err := s.position(ctx, userID, dealID)
+	if err != nil {
+		return nil, err
+	}
+	pl := Payload{DealID: dealID, Epic: p.Epic, Profit: level}
+	cur := "none"
+	if p.ProfitLevel != nil {
+		cur = fmtNum(*p.ProfitLevel)
+	}
+	if level == nil {
+		if p.ProfitLevel == nil {
+			return nil, errors.New("this position has no take-profit")
+		}
+		pl.Title = "Remove take-profit on " + describe(p)
+		pl.Summary = []string{"Remove the take-profit (now " + cur + ") on " + describe(p)}
+		return s.request(ctx, userID, "remove_take_profit", pl)
+	}
+	exitSide, sign := p.Bid, 1.0
+	if p.Direction == "SELL" {
+		exitSide, sign = p.Offer, -1
+	}
+	if (*level-exitSide)*sign <= 0 {
+		return nil, fmt.Errorf("take-profit %s is not beyond the current price %s for a %s position; to take the profit now, close it",
+			fmtNum(*level), fmtNum(exitSide), p.Direction)
+	}
+	pl.Title = fmt.Sprintf("Take-profit %s on %s", fmtNum(*level), describe(p))
+	pl.Summary = []string{fmt.Sprintf("Set take-profit at %s (now %s) on %s", fmtNum(*level), cur, describe(p)),
+		fmt.Sprintf("Price now %s; result at the take-profit vs entry: about %.2f %s (%+.2f%% price move)",
+			fmtNum(exitSide), (*level-p.Level)*sign*p.Size, p.Currency, (*level-p.Level)*sign/p.Level*100)}
+	return s.request(ctx, userID, "set_take_profit", pl)
+}
+
+// TakeProfitLevel resolves a take-profit given as a level or as a % move
+// from the position's entry.
+func (s *Service) TakeProfitLevel(ctx context.Context, userID, dealID string, level, pct *float64) (float64, error) {
+	if (level == nil) == (pct == nil) {
+		return 0, errors.New("give either level or pct")
+	}
+	if level != nil {
+		return *level, nil
+	}
+	if *pct <= 0 {
+		return 0, errors.New("pct must be positive")
+	}
+	b, p, err := s.position(ctx, userID, dealID)
+	if err != nil {
+		return 0, err
+	}
+	sign := 1.0
+	if p.Direction == "SELL" {
+		sign = -1
+	}
+	decimals := 5
+	if m, err := b.Market(ctx, p.Epic); err == nil && m.Decimals > 0 {
+		decimals = m.Decimals
+	}
+	return roundTo(p.Level*(1+sign**pct/100), decimals), nil
+}
+
+// AutoTakeProfit is the standing take-profit rule; Pct 0 means off.
+type AutoTakeProfit struct {
+	Pct float64 `json:"pct"`
+}
+
+func (s *Service) AutoTP(ctx context.Context, userID string) (AutoTakeProfit, error) {
+	var a AutoTakeProfit
+	_, err := s.store.Setting(ctx, userID, "auto_take_profit", &a)
+	return a, err
+}
+
+// RequestAutoTakeProfit creates the approval for the standing rule.
+func (s *Service) RequestAutoTakeProfit(ctx context.Context, userID string, pct float64) (*Pending, error) {
+	if pct < 0 || pct > 50 {
+		return nil, errors.New("pct must be between 0 (off) and 50")
+	}
+	cur, err := s.AutoTP(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	p := Payload{Pct: &pct}
+	if pct == 0 {
+		p.Title = "Turn off automatic take-profit"
+		p.Summary = []string{fmt.Sprintf("Stop adding take-profits automatically (now %.2f%%). Take-profits already placed stay.", cur.Pct)}
+		return s.request(ctx, userID, "set_auto_take_profit", p)
+	}
+	p.Title = fmt.Sprintf("Automatic take-profit at %+.2f%%", pct)
+	p.Summary = []string{
+		fmt.Sprintf("Every open position without a take-profit gets one at %.2f%% price move in its favour from its entry, "+
+			"placed at Capital.com (it fills even if TradingBud is down).", pct),
+		"Applies to positions opened anywhere (TradingBud or the Capital.com app), checked every minute.",
+		"A position already past that level is closed at market.",
+		"Positions where you set or remove a take-profit yourself are left alone. You'll get a message for every action."}
+	if cur.Pct > 0 {
+		p.Summary = append(p.Summary, fmt.Sprintf("Replaces the current rule (%.2f%%) for positions not handled yet.", cur.Pct))
+	}
+	return s.request(ctx, userID, "set_auto_take_profit", p)
+}
+
 // RequestLimits creates the approval to change the limits.
 func (s *Service) RequestLimits(ctx context.Context, userID string, l Limits) (*Pending, error) {
 	if l.MaxOpenPositions < 0 || l.MaxTradesPerDay < 0 || l.DailyLossLimitPct < 0 || l.MaxMarginPct < 0 || l.MaxMarginPct > 100 {
@@ -430,6 +526,17 @@ func (s *Service) Execute(ctx context.Context, a *store.Approval) (any, error) {
 			return nil, err
 		}
 		return Result{Message: "Trading resumed."}, nil
+	case "set_auto_take_profit":
+		if p.Pct == nil {
+			return nil, errors.New("no percentage in request")
+		}
+		if err := s.store.PutSetting(ctx, userID, "auto_take_profit", AutoTakeProfit{Pct: *p.Pct}); err != nil {
+			return nil, err
+		}
+		if *p.Pct == 0 {
+			return Result{Message: "Automatic take-profit is off."}, nil
+		}
+		return Result{Message: fmt.Sprintf("Automatic take-profit at %.2f%% is on; open positions get it within a minute.", *p.Pct)}, nil
 	case "set_limits":
 		if p.Limits == nil {
 			return nil, errors.New("no limits in request")
@@ -442,8 +549,8 @@ func (s *Service) Execute(ctx context.Context, a *store.Approval) (any, error) {
 
 	if h, err := s.Halt(ctx, userID); err != nil {
 		return nil, err
-	} else if h.Halted && a.Action != "close_position" && a.Action != "set_stop" {
-		// Closing and adding a stop only reduce risk, so they still run.
+	} else if h.Halted && a.Action != "close_position" && a.Action != "set_stop" && a.Action != "set_take_profit" {
+		// Closing, stops and take-profits only reduce or lock in risk, so they still run.
 		return nil, fmt.Errorf("trading is halted (%s)", h.Reason)
 	}
 	b, err := s.brokers.For(ctx, userID)
@@ -529,6 +636,41 @@ func (s *Service) Execute(ctx context.Context, a *store.Approval) (any, error) {
 					msg += " (confirmed: stop " + fmtNum(*now.StopLevel) + ")"
 				default:
 					msg += " (confirmed: no stop)"
+				}
+			}
+		}
+		return Result{Message: msg, Confirmation: cf}, nil
+
+	case "set_take_profit", "remove_take_profit":
+		ps, err := b.Positions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		pos := findPosition(ps, p.DealID)
+		if pos == nil {
+			return nil, errors.New("the position is no longer open")
+		}
+		// The user decided this position's take-profit: the automatic rule leaves it alone.
+		_ = s.markManualTP(ctx, userID, p.DealID, true)
+		cf, err := b.UpdateLevels(ctx, p.DealID, pos.StopLevel, p.Profit)
+		if err != nil {
+			return Result{Confirmation: cf}, err
+		}
+		msg := "Take-profit removed on " + p.Epic
+		if p.Profit != nil {
+			msg = "Take-profit set at " + fmtNum(*p.Profit) + " on " + p.Epic
+		}
+		if ps, err := b.Positions(ctx); err == nil {
+			if now := findPosition(ps, p.DealID); now != nil {
+				switch {
+				case now.ProfitLevel == nil && p.Profit != nil:
+					msg += " (warning: the position shows no take-profit yet; check list_positions)"
+				case now.ProfitLevel != nil && p.Profit == nil:
+					msg += " (warning: the position still shows a take-profit at " + fmtNum(*now.ProfitLevel) + ")"
+				case now.ProfitLevel != nil:
+					msg += " (confirmed: take-profit " + fmtNum(*now.ProfitLevel) + ")"
+				default:
+					msg += " (confirmed: no take-profit)"
 				}
 			}
 		}

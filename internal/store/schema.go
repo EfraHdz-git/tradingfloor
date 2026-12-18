@@ -181,4 +181,19 @@ CREATE TABLE web_sessions (
 ALTER TABLE broker_accounts ADD COLUMN credentials_enc TEXT;
 ALTER TABLE broker_accounts ADD COLUMN updated_at INTEGER;
 `,
+	// 4: MCP Events subscriptions (webhooks to ChatGPT and other clients).
+	`
+CREATE TABLE event_subs (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id),
+    name       TEXT NOT NULL,
+    arguments  TEXT NOT NULL DEFAULT '{}',
+    url        TEXT NOT NULL,
+    secret     TEXT NOT NULL,
+    old_secret TEXT NOT NULL DEFAULT '',
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX event_subs_user ON event_subs(user_id, expires_at);
+`,
 }

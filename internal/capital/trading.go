@@ -24,6 +24,7 @@ type MarketRules struct {
 	Bid              float64 `json:"bid"`
 	Offer            float64 `json:"offer"`
 	MarketStatus     string  `json:"market_status"`
+	Decimals         int     `json:"price_decimals"`
 }
 
 type ruleValue struct {
@@ -45,9 +46,10 @@ func (c *Client) Market(ctx context.Context, epic string) (*MarketRules, error) 
 			MinStopOrProfitDistance ruleValue `json:"minStopOrProfitDistance"`
 		} `json:"dealingRules"`
 		Snapshot struct {
-			MarketStatus string  `json:"marketStatus"`
-			Bid          float64 `json:"bid"`
-			Offer        float64 `json:"offer"`
+			MarketStatus        string  `json:"marketStatus"`
+			Bid                 float64 `json:"bid"`
+			Offer               float64 `json:"offer"`
+			DecimalPlacesFactor int     `json:"decimalPlacesFactor"`
 		} `json:"snapshot"`
 	}
 	if err := c.get(ctx, "/api/v1/markets/"+url.PathEscape(epic), nil, &r); err != nil {
@@ -57,7 +59,7 @@ func (c *Client) Market(ctx context.Context, epic string) (*MarketRules, error) 
 		MarginFactor: r.Instrument.MarginFactor, MinDealSize: r.DealingRules.MinDealSize.Value,
 		MaxDealSize: r.DealingRules.MaxDealSize.Value, MinSizeIncrement: r.DealingRules.MinSizeIncrement.Value,
 		MinStopDistance: r.DealingRules.MinStopOrProfitDistance.Value, StopDistanceUnit: r.DealingRules.MinStopOrProfitDistance.Unit,
-		Bid: r.Snapshot.Bid, Offer: r.Snapshot.Offer, MarketStatus: r.Snapshot.MarketStatus}
+		Bid: r.Snapshot.Bid, Offer: r.Snapshot.Offer, MarketStatus: r.Snapshot.MarketStatus, Decimals: r.Snapshot.DecimalPlacesFactor}
 	if r.Instrument.MarginFactorUnit != "" && r.Instrument.MarginFactorUnit != "PERCENTAGE" {
 		m.MarginFactor = 0 // unknown unit: margin is not estimated
 	}

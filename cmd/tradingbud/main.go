@@ -28,10 +28,10 @@ import (
 
 	"github.com/EfraHdz-git/tradingbud/internal/auth"
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
+	"github.com/EfraHdz-git/tradingbud/internal/events"
 	"github.com/EfraHdz-git/tradingbud/internal/httpserver"
 	"github.com/EfraHdz-git/tradingbud/internal/logging"
 	"github.com/EfraHdz-git/tradingbud/internal/mcpserver"
-	"github.com/EfraHdz-git/tradingbud/internal/notify"
 	"github.com/EfraHdz-git/tradingbud/internal/sealer"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
@@ -90,8 +90,8 @@ func run() error {
 		return err
 	}
 	reg := brokers.New(st, seal, publicURL)
-	ntfyServer := getenv("NTFY_SERVER", "https://ntfy.sh")
-	tr := trading.New(st, reg, notify.NewNtfy(ntfyServer), publicURL, log)
+	hub := events.New(st, seal, log, false)
+	tr := trading.New(st, reg, hub, publicURL, log)
 	au.SetExecutor(tr.Execute)
 	mcpSrv := mcpserver.New(st, reg, tr, log)
 	monitorToken := os.Getenv("MONITOR_TOKEN")
@@ -103,8 +103,9 @@ func run() error {
 	})
 	au.Routes(mux)
 	reg.Routes(mux, au.SessionUser, au.SameOrigin)
-	tr.Routes(mux, au.SessionUser, au.SameOrigin, ntfyServer, monitorToken)
-	mux.Handle("/mcp", au.RequireBearer(mcpSrv.Handler()))
+	hub.Routes(mux, au.SessionUser, au.SameOrigin)
+	tr.Routes(mux, monitorToken)
+	mux.Handle("/mcp", au.RequireBearer(hub.Wrap(mcpSrv.Handler())))
 
 	srv := &http.Server{Addr: fmt.Sprintf("%s:%s", host, port), Handler: mux,
 		ReadHeaderTimeout: 10 * time.Second}

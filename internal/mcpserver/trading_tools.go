@@ -37,6 +37,16 @@ type stopIn struct {
 	StopLevel float64 `json:"stop_level" jsonschema:"stop-loss price"`
 }
 
+type takeProfitIn struct {
+	DealID string   `json:"deal_id" jsonschema:"the position's deal_id from list_positions"`
+	Level  *float64 `json:"level,omitempty" jsonschema:"take-profit price"`
+	Pct    *float64 `json:"pct,omitempty" jsonschema:"or: price move in the position's favour, as % of its entry price"`
+}
+
+type autoTPIn struct {
+	Pct float64 `json:"pct" jsonschema:"price move in the position's favour, as % of entry, at which to take profit (0 turns it off)"`
+}
+
 type approvalIn struct {
 	ApprovalID string `json:"approval_id"`
 }
@@ -55,8 +65,9 @@ type limitsIn struct {
 }
 
 type limitsOut struct {
-	Limits trading.Limits    `json:"limits"`
-	Halt   trading.HaltState `json:"halt"`
+	Limits         trading.Limits         `json:"limits"`
+	Halt           trading.HaltState      `json:"halt"`
+	AutoTakeProfit trading.AutoTakeProfit `json:"auto_take_profit"`
 }
 
 type alertIn struct {
@@ -122,6 +133,34 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 			return toolErr(err), p, nil
 		})
 
+	mcp.AddTool(srv, &mcp.Tool{Name: "set_take_profit", Annotations: risky,
+		Description: "Prepare setting or moving the take-profit of one open position (a level, or a % price move from entry); " +
+			"the stop is kept, and the automatic take-profit rule then leaves this position alone." + approvalNote},
+		func(ctx context.Context, req *mcp.CallToolRequest, in takeProfitIn) (*mcp.CallToolResult, *trading.Pending, error) {
+			level, err := t.TakeProfitLevel(ctx, userID(req), in.DealID, in.Level, in.Pct)
+			if err != nil {
+				return toolErr(err), nil, nil
+			}
+			p, err := t.RequestTakeProfit(ctx, userID(req), in.DealID, &level)
+			return toolErr(err), p, nil
+		})
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "remove_take_profit", Annotations: risky,
+		Description: "Prepare removing the take-profit of one open position (the automatic rule then leaves it alone)." + approvalNote},
+		func(ctx context.Context, req *mcp.CallToolRequest, in dealIn) (*mcp.CallToolResult, *trading.Pending, error) {
+			p, err := t.RequestTakeProfit(ctx, userID(req), in.DealID, nil)
+			return toolErr(err), p, nil
+		})
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "set_auto_take_profit", Annotations: risky,
+		Description: "Prepare the standing automatic take-profit rule: every open position without a take-profit (opened anywhere) " +
+			"gets one at Capital.com at this % price move from entry; positions already past it are closed at market. " +
+			"TradingBud then reports each action and each closed position as an update." + approvalNote},
+		func(ctx context.Context, req *mcp.CallToolRequest, in autoTPIn) (*mcp.CallToolResult, *trading.Pending, error) {
+			p, err := t.RequestAutoTakeProfit(ctx, userID(req), in.Pct)
+			return toolErr(err), p, nil
+		})
+
 	mcp.AddTool(srv, &mcp.Tool{Name: "get_approval", Annotations: readOnly,
 		Description: "Status of an approval request: pending, executed (with the fill), failed (with the reason), denied or expired."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in approvalIn) (*mcp.CallToolResult, *store.Approval, error) {
@@ -148,14 +187,19 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "get_limits", Annotations: readOnly,
-		Description: "The user's trading limits (max open positions, trades per day, daily loss limit, margin per trade) and whether trading is halted."},
+		Description: "The user's trading limits (max open positions, trades per day, daily loss limit, margin per trade), " +
+			"the automatic take-profit rule, and whether trading is halted."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ emptyIn) (*mcp.CallToolResult, *limitsOut, error) {
 			l, err := t.Limits(ctx, userID(req))
 			if err != nil {
 				return toolErr(err), nil, nil
 			}
 			h, err := t.Halt(ctx, userID(req))
-			return toolErr(err), &limitsOut{Limits: l, Halt: h}, nil
+			if err != nil {
+				return toolErr(err), nil, nil
+			}
+			a, err := t.AutoTP(ctx, userID(req))
+			return toolErr(err), &limitsOut{Limits: l, Halt: h, AutoTakeProfit: a}, nil
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "set_limits", Annotations: change,
@@ -186,8 +230,9 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 		kinds = append(kinds, k+": "+v)
 	}
 	mcp.AddTool(srv, &mcp.Tool{Name: "set_alert", Annotations: change,
-		Description: "Push a notification to the user's phone once when a condition is met (checked every minute; one-shot). " +
-			"No approval needed. Kinds: " + strings.Join(sortStrings(kinds), "; ") + ". Notifications need the ntfy app set up on the /notify page."},
+		Description: "Notify the user once when a condition is met (checked every minute; one-shot), as a TradingBud update " +
+			"to their assistant (ChatGPT event subscription or Claude routine). Informational only: it never trades. " +
+			"No approval needed. Kinds: " + strings.Join(sortStrings(kinds), "; ") + "."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in alertIn) (*mcp.CallToolResult, *store.Alert, error) {
 			epic := ""
 			if in.Epic != "" {

@@ -11,7 +11,7 @@ import (
 
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
-	"github.com/EfraHdz-git/tradingbud/internal/notify"
+	"github.com/EfraHdz-git/tradingbud/internal/events"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
 
@@ -72,11 +72,11 @@ type src struct{ b *fakeBroker }
 
 func (s src) For(context.Context, string) (brokers.Client, error) { return s.b, nil }
 
-type sent struct{ msgs []notify.Message }
+type sent struct{ msgs []events.Update }
 
-func (s *sent) Send(_ context.Context, _ string, m notify.Message) error {
-	s.msgs = append(s.msgs, m)
-	return nil
+func (s *sent) Publish(_ context.Context, _ string, u events.Update) int {
+	s.msgs = append(s.msgs, u)
+	return 1
 }
 
 func setup(t *testing.T) (*Service, *fakeBroker, *sent, string) {
@@ -97,7 +97,6 @@ func setup(t *testing.T) (*Service, *fakeBroker, *sent, string) {
 		Size: 150, Level: 3.1505, Bid: 3.10, Offer: 3.105, Currency: "USD", ProfitLevel: ptr(2.9)}}}
 	n := &sent{}
 	s := New(st, src{fb}, n, "https://tb.example", slog.New(slog.NewTextHandler(io.Discard, nil)))
-	_ = st.PutSetting(ctx, u.ID, "ntfy_topic", "tb-test")
 	return s, fb, n, u.ID
 }
 
@@ -122,8 +121,8 @@ func TestPlaceTradeNeedsApprovalThenFills(t *testing.T) {
 	if len(fb.opened) != 0 {
 		t.Fatal("order sent before approval")
 	}
-	if !p.Pushed || len(n.msgs) != 1 || n.msgs[0].ClickURL != "https://tb.example/approve/"+p.ApprovalID {
-		t.Fatalf("push: %+v %+v", p, n.msgs)
+	if p.ApprovalURL != "https://tb.example/approve/"+p.ApprovalID || len(n.msgs) != 0 {
+		t.Fatalf("pending: %+v %+v", p, n.msgs)
 	}
 	joined := strings.Join(p.Summary, "|")
 	// 100 * 3.155 * 10% = 31.55 USD * 20 = 631 MXN margin; risk (3.155-3.0)*100*20 = 310 MXN.
@@ -253,14 +252,85 @@ func TestMonitorFiresOnceAndCancelsClosedPositions(t *testing.T) {
 		t.Fatal("profit alert without a position accepted")
 	}
 	rep, err := s.Monitor(ctx)
-	if err != nil || rep.Fired != 1 || rep.Checked != 3 || len(n.msgs) != 1 || !strings.Contains(n.msgs[0].Body, "take profit?") {
+	if err != nil || rep.Fired != 1 || rep.Checked != 3 || len(n.msgs) != 1 || !strings.Contains(n.msgs[0].Text, "take profit?") {
 		t.Fatalf("%+v %v %+v", rep, err, n.msgs)
 	}
 	if rep, _ := s.Monitor(ctx); rep.Fired != 0 || rep.Checked != 2 {
 		t.Fatalf("second pass %+v", rep)
 	}
 	fb.positions = nil
-	if rep, _ := s.Monitor(ctx); rep.Cancelled != 1 {
+	fb.txs = []capital.Transaction{{Type: "TRADE", DealID: "D1", Amount: 123.4}}
+	rep, _ = s.Monitor(ctx)
+	if rep.Cancelled != 1 || rep.Closed != 1 {
 		t.Fatalf("closed position: %+v", rep)
+	}
+	last := n.msgs[len(n.msgs)-1]
+	if last.Kind != "position_closed" || last.PnL == nil || *last.PnL != 123.4 || !strings.Contains(last.Text, "take-profit at 2.9") {
+		t.Fatalf("close update %+v", last)
+	}
+}
+
+func TestAutoTakeProfitPlacesClosesAndRespectsUser(t *testing.T) {
+	s, fb, n, uid := setup(t)
+	ctx := context.Background()
+	fb.positions = []capital.Position{
+		// Long from 3.00, bid 3.03 (+1%): gets a take-profit at 3.06 (+2%).
+		{DealID: "L1", Epic: "NATURALGAS", Direction: "BUY", Size: 100, Level: 3.0, Bid: 3.03, Offer: 3.035, StopLevel: ptr(2.8)},
+		// Short from 3.30, offer 3.20 (+3.03%): already past 2%, closed at market.
+		{DealID: "S1", Epic: "NATURALGAS", Direction: "SELL", Size: 100, Level: 3.3, Bid: 3.195, Offer: 3.2, UPL: 200},
+		// Has its own take-profit: left alone.
+		{DealID: "D1", Epic: "NATURALGAS", Direction: "SELL", Size: 150, Level: 3.1505, Bid: 3.10, Offer: 3.105, ProfitLevel: ptr(2.9)},
+		// The user removed its take-profit through TradingBud: left alone.
+		{DealID: "M1", Epic: "NATURALGAS", Direction: "BUY", Size: 100, Level: 3.0, Bid: 3.01, Offer: 3.015},
+	}
+	_ = s.markManualTP(ctx, uid, "M1", true)
+	if _, err := s.Monitor(ctx); err != nil { // rule off: nothing happens
+		t.Fatal(err)
+	}
+	if len(fb.updates) != 0 || len(fb.closed) != 0 {
+		t.Fatal("acted while the rule is off")
+	}
+	p, err := s.RequestAutoTakeProfit(ctx, uid, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := approve(t, s, uid, p.ApprovalID); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := s.Monitor(ctx)
+	if err != nil || rep.TakeProfits != 1 || rep.AutoClosed != 1 {
+		t.Fatalf("%+v %v", rep, err)
+	}
+	if len(fb.updates) != 1 || *fb.updates[0][1] != 3.06 || *fb.updates[0][0] != 2.8 {
+		t.Fatalf("take-profit %+v", fb.updates)
+	}
+	if len(fb.closed) != 1 || fb.closed[0] != "S1" {
+		t.Fatalf("closed %v", fb.closed)
+	}
+	kinds := []string{}
+	for _, m := range n.msgs {
+		kinds = append(kinds, m.Kind)
+	}
+	if strings.Join(kinds, ",") != "take_profit_set,auto_close" {
+		t.Fatalf("updates %v", kinds)
+	}
+	// Next pass: S1 is gone but was already reported; nothing is placed twice.
+	fb.positions = []capital.Position{fb.positions[0], fb.positions[2], fb.positions[3]}
+	before := len(n.msgs)
+	rep, _ = s.Monitor(ctx)
+	if rep.TakeProfits != 0 || rep.AutoClosed != 0 || len(fb.updates) != 1 || len(n.msgs) != before {
+		t.Fatalf("second pass %+v updates=%d msgs=%v", rep, len(fb.updates), n.msgs[before:])
+	}
+}
+
+func TestTakeProfitByPercent(t *testing.T) {
+	s, _, _, uid := setup(t)
+	ctx := context.Background()
+	lvl, err := s.TakeProfitLevel(ctx, uid, "D1", nil, ptr(2))
+	if err != nil || lvl != 3.08749 { // 3.1505 * 0.98, 5 decimals
+		t.Fatalf("%v %v", lvl, err)
+	}
+	if _, err := s.RequestTakeProfit(ctx, uid, "D1", ptr(3.2)); err == nil {
+		t.Fatal("take-profit above the price on a short accepted")
 	}
 }
