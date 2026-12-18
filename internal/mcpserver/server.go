@@ -209,7 +209,7 @@ func (s *Server) build() *mcp.Server {
 	s.addStatusTools(srv)
 	if s.store != nil {
 		s.addAccessTools(srv)
-		srv.AddReceivingMiddleware(s.pendingGate)
+		srv.AddReceivingMiddleware(s.pendingGate, s.toolLog)
 	}
 
 	return srv

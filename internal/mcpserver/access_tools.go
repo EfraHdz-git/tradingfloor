@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -105,4 +106,34 @@ func (s *Server) addAccessTools(srv *mcp.Server) {
 			}
 			return nil, &okOut{OK: true, Message: "Request rejected; the pending account is disabled."}, nil
 		})
+}
+
+// toolLog writes one line per tool call: name, duration and outcome (never
+// the arguments), so slow or failing tools show up in the logs.
+func (s *Server) toolLog(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if method != "tools/call" || s.log == nil {
+			return next(ctx, method, req)
+		}
+		name := ""
+		if p, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok {
+			name = p.Name
+		}
+		start := time.Now()
+		res, err := next(ctx, method, req)
+		attrs := []any{"tool", name, "duration_ms", time.Since(start).Milliseconds()}
+		if err != nil {
+			attrs = append(attrs, "error", err.Error())
+		} else if r, ok := res.(*mcp.CallToolResult); ok && r.IsError && len(r.Content) > 0 {
+			if t, ok := r.Content[0].(*mcp.TextContent); ok {
+				msg := t.Text
+				if len(msg) > 300 {
+					msg = msg[:300]
+				}
+				attrs = append(attrs, "tool_error", msg)
+			}
+		}
+		s.log.Info("tool call", attrs...)
+		return res, err
+	}
 }

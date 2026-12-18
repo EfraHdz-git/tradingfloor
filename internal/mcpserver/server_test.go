@@ -58,7 +58,10 @@ func (f *fakeBroker) Transactions(context.Context, time.Time, time.Time) ([]capi
 	}, nil
 }
 
-func (f *fakeBroker) Market(context.Context, string) (*capital.MarketRules, error) { return nil, nil }
+func (f *fakeBroker) Market(_ context.Context, epic string) (*capital.MarketRules, error) {
+	return &capital.MarketRules{Epic: epic, Name: "Crude oil", Currency: "USD", MarginFactor: 10, MinDealSize: 1,
+		MaxDealSize: 1000, MinSizeIncrement: 1, Bid: 80.9, Offer: 80.91, MarketStatus: "TRADEABLE", TrailingAllowed: true}, nil
+}
 func (f *fakeBroker) Open(context.Context, capital.OrderRequest) (*capital.Confirmation, error) {
 	return nil, nil
 }
