@@ -725,3 +725,21 @@ exits and selection as round 6 (`scripts/strategy_scan.py`), so results compare 
   t at least 2.5, 60+ trades, 4 of 5 years positive; confirmation 2023-25: above
   +0.05R, 2 of 3 years positive; finalists scored once on 2026). About 600
   configurations, so a few lucky discovery passes are expected.
+
+## Results, round 16 (trendlines, S/R bounces, break of structure), 2026-12-18: nothing passed
+
+616 configurations; `ml/data/walkforward/round16_results.csv` has every row
+(`scripts/structure_scan.py`).
+
+- **No discovery passes.** The best t-stat was 1.91 (US500 H4 `SR3` 1:3, +0.27R on
+  173 trades in 2018-22), which reversed to -0.09R in 2023-25 and -0.45R in 2026.
+  With no edge, chance alone would give several configurations above t 2.
+- **Support/resistance bounces are a clear no:** hundreds of trades per market,
+  -0.11R to -0.26R per trade on average after costs, in both periods.
+- **Break of structure with the trend is a clear no.** The one hypothesis from round 6,
+  NATURALGAS daily `BOS_TREND` 1:2 (+0.27R in 2018-22, +0.25R in 2023-25), lost
+  -0.59R per trade on 13 trades in 2026: it does not survive unseen data.
+- **Trendline breaks are inconclusive, not negative.** The rule (three aligned swings
+  within 0.2 ATR) fired rarely: a median of 8 trades in 2018-25 per market on daily
+  bars and 39 on H4, too few to judge. A broader trendline definition would have to be
+  a new, pre-registered round.
