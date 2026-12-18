@@ -82,7 +82,7 @@ func TestOutputsMatchDeclaredSchemas(t *testing.T) {
 		"get_quote": {"epic": "gas"}, "get_candles": {"epic": "gas", "count": 5}, "get_account": {},
 		"list_positions": {}, "get_performance": {"days": 7}, "get_trade_history": {}, "get_updates": {},
 		"get_approval": {"approval_id": ap.ID}, "get_limits": {}, "list_alerts": {}, "access_status": {},
-		"get_indicators": {"epic": "gas"}, "scan_all_setups": {}, "list_markets": {}, "scan_setups": {"epic": "cable"},
+		"get_indicators": {"epic": "gas"}, "scan_all_setups": {}, "list_markets": {}, "system_status": {}, "scan_setups": {"epic": "cable"},
 	}
 	for name, args := range calls {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})

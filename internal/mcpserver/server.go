@@ -206,6 +206,7 @@ func (s *Server) build() *mcp.Server {
 		s.addWatchTools(srv)
 	}
 	s.addMarketTools(srv)
+	s.addStatusTools(srv)
 	if s.store != nil {
 		s.addAccessTools(srv)
 		srv.AddReceivingMiddleware(s.pendingGate)

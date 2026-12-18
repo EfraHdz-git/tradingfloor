@@ -14,6 +14,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/events"
+	"github.com/EfraHdz-git/tradingbud/internal/health"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
 
@@ -443,6 +444,7 @@ func (s *Service) Routes(mux *http.ServeMux, monitorToken string, extras ...Extr
 		defer s.monitorMu.Unlock()
 		ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
 		defer cancel()
+		started := time.Now()
 		rep, err := s.Monitor(ctx)
 		if err != nil {
 			s.log.Error("monitor", "err", err)
@@ -455,10 +457,12 @@ func (s *Service) Routes(mux *http.ServeMux, monitorToken string, extras ...Extr
 				rep.Errors++
 			}
 		}
-		if rep.Fired+rep.TakeProfits+rep.AutoClosed+rep.Closed+rep.Errors > 0 {
-			s.log.Info("monitor", "users", rep.Users, "fired", rep.Fired, "take_profits", rep.TakeProfits,
-				"auto_closed", rep.AutoClosed, "closed", rep.Closed, "updates", rep.Updates, "errors", rep.Errors)
-		}
+		took := time.Since(started)
+		health.Default.Monitor(took, rep.Errors)
+		// One line per pass: Cloud Monitoring counts these ("monitor pass") to alert when passes stop or fail.
+		s.log.Info("monitor pass", "duration_ms", took.Milliseconds(), "users", rep.Users, "positions", rep.Positions,
+			"fired", rep.Fired, "take_profits", rep.TakeProfits, "auto_closed", rep.AutoClosed, "closed", rep.Closed,
+			"updates", rep.Updates, "errors", rep.Errors)
 		writeJSON(w, http.StatusOK, rep)
 	})
 }

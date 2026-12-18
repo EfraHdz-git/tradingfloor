@@ -14,6 +14,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/EfraHdz-git/tradingbud/internal/health"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
 
@@ -131,7 +132,9 @@ func (a *Auth) approvalFinish(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		status = "failed"
 		result = mergeError(result, err)
+		a.log.Warn("approval failed", "approval", id, "action", claimed.Action, "err", err)
 	}
+	health.Default.Approval(err == nil)
 	_ = a.store.FinishApproval(ctx, id, status, result)
 	_ = a.store.Audit(ctx, cer.userID, "passkey", "approval."+status, map[string]any{"id": id, "action": claimed.Action, "result": result})
 	writeJSON(w, map[string]any{"status": status, "result": result})

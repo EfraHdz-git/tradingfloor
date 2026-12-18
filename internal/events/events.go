@@ -35,6 +35,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 
+	"github.com/EfraHdz-git/tradingbud/internal/health"
 	"github.com/EfraHdz-git/tradingbud/internal/sealer"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
@@ -340,21 +341,26 @@ func (h *Hub) deliver(ctx context.Context, sub *store.Subscription, body []byte,
 		switch {
 		case err == nil && status >= 200 && status < 300:
 			h.log.Info("event delivered", "subscription", sub.ID, "event", eventID)
+			health.Default.Event(true)
 			return true
 		case status == http.StatusGone:
 			_ = h.store.DeleteSubscription(ctx, sub.ID)
 			return false
 		case status >= 400 && status < 500 && status != http.StatusTooManyRequests:
 			h.log.Warn("event refused", "subscription", sub.ID, "status", status)
+			health.Default.Event(false)
 			return false
 		}
 		h.log.Warn("event delivery failed", "subscription", sub.ID, "attempt", attempt, "status", status, "err", err)
 		select {
 		case <-ctx.Done():
+			health.Default.Event(false)
 			return false
 		case <-time.After(time.Second):
 		}
 	}
+	h.log.Warn("event delivery gave up", "subscription", sub.ID, "event", eventID)
+	health.Default.Event(false)
 	return false
 }
 

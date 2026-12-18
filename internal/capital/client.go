@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -42,6 +43,21 @@ func New(baseURL string, creds Credentials) *Client {
 	return &Client{base: baseURL, creds: creds, http: &http.Client{Timeout: 30 * time.Second}}
 }
 
+// Observe, when set, is told about every call to Capital.com (path without
+// ids, HTTP status or 0 on a network error, duration). For metrics and logs.
+var Observe func(method, path string, status int, d time.Duration, err error)
+
+func observe(method, path string, status int, start time.Time, err error) {
+	if Observe == nil {
+		return
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) > 4 {
+		parts = parts[:4] // /api/v1/positions/{id} -> /api/v1/positions
+	}
+	Observe(method, strings.Join(parts, "/"), status, time.Since(start), err)
+}
+
 // ErrAuth means Capital.com rejected the credentials.
 var ErrAuth = errors.New("capital.com authentication failed")
 
@@ -50,10 +66,13 @@ func (c *Client) login(ctx context.Context) error {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/api/v1/session", bytes.NewReader(body))
 	req.Header.Set("X-CAP-API-KEY", c.creds.APIKey)
 	req.Header.Set("Content-Type", "application/json")
+	start := time.Now()
 	resp, err := c.http.Do(req)
 	if err != nil {
+		observe(http.MethodPost, "/api/v1/session", 0, start, err)
 		return err
 	}
+	observe(http.MethodPost, "/api/v1/session", resp.StatusCode, start, nil)
 	defer resp.Body.Close()
 	io.Copy(io.Discard, resp.Body)
 	cst, sec := resp.Header.Get("CST"), resp.Header.Get("X-SECURITY-TOKEN")
@@ -106,11 +125,14 @@ func (c *Client) do(ctx context.Context, method, path string, q url.Values, body
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
+		start := time.Now()
 		resp, err := c.http.Do(req)
 		c.lastCall = time.Now()
 		if err != nil {
+			observe(method, path, 0, start, err)
 			return err
 		}
+		observe(method, path, resp.StatusCode, start, nil)
 		data, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {

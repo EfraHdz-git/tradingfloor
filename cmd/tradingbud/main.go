@@ -30,7 +30,9 @@ import (
 
 	"github.com/EfraHdz-git/tradingbud/internal/auth"
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
+	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/events"
+	"github.com/EfraHdz-git/tradingbud/internal/health"
 	"github.com/EfraHdz-git/tradingbud/internal/httpserver"
 	"github.com/EfraHdz-git/tradingbud/internal/intel"
 	"github.com/EfraHdz-git/tradingbud/internal/logging"
@@ -93,6 +95,22 @@ func run() error {
 	au, err := auth.New(st, publicURL, log)
 	if err != nil {
 		return err
+	}
+	// Every Capital.com call is counted; failures and slow calls are logged
+	// ("capital call"), which Cloud Monitoring turns into an alert.
+	capital.Observe = func(method, path string, status int, d time.Duration, err error) {
+		failed := err != nil || status >= 500 || status == http.StatusTooManyRequests
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		} else if failed {
+			msg = fmt.Sprintf("HTTP %d", status)
+		}
+		health.Default.Capital(d, failed, method+" "+path+": "+msg)
+		if failed || d > 2*time.Second {
+			log.Warn("capital call", "method", method, "path", path, "status", status, "duration_ms", d.Milliseconds(),
+				"failed", failed, "err", msg)
+		}
 	}
 	reg := brokers.New(st, seal, publicURL)
 	hub := events.New(st, seal, log, false)
