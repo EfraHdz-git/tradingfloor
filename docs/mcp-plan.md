@@ -58,12 +58,12 @@ Reused from Owlid (Go, `VisualCodeProjects/owlid`):
 | | `get_indicators(epic, resolution)`, `scan_setups(epic)` | EMA 9/21/50, RSI, ATR, trend, swing highs/lows; daily EMA bounces on the last closed UTC day, with a 1 ATR stop / 3 ATR target plan for the tested NG EMA21 bounce |
 | Context | `get_gas_storage`, `get_weather_demand`, `get_economic_calendar`, `get_news` | news screened by Model Armor and marked untrusted |
 | Account | `get_account`, `list_positions`, `get_position` | live P&L, margin |
-| Trading | `preview_trade(epic, direction, size)` | size, margin, cost; no order |
-| | `place_trade(preview_id)` | returns a passkey approval link; executes once approved |
-| | `close_position(position_id, fraction)` | full or partial; passkey approval |
-| | `set_stop(position_id, level or max_loss)`, `remove_stop(position_id)` | optional broker-side stop, on request |
-| | `halt_trading` | kill switch; no approval needed (only reduces risk) |
-| Alerts | `set_alert(position_id, profit_pct or loss_pct or price)`, `list_alerts`, `cancel_alert` | push to the phone when one fires |
+| Trading | `place_trade(epic, direction, size, stop_level?, profit_level?)` | checks size, side, limits; shows margin and risk; returns a passkey approval link (also pushed); executes once approved |
+| | `close_position(deal_id)` | whole position; passkey approval |
+| | `set_stop(deal_id, stop_level)`, `remove_stop(deal_id)` | optional broker-side stop, on request; take-profit kept; result read back |
+| | `get_approval(approval_id)` | pending, executed (fill), failed (reason), denied, expired |
+| | `halt_trading`, `resume_trading`, `get_limits`, `set_limits` | kill switch without approval (closing and adding stops still work); resume and limit changes need the passkey |
+| Alerts | `set_alert(deal_id or epic, kind, threshold)`, `list_alerts`, `cancel_alert` | one-shot; profit_pct/loss_pct (price move vs entry), pnl_above/below, price_above/below; pushed via ntfy |
 | Performance | `get_performance(days)`, `get_trade_history(days, type)` | wins, losses, win rate, P&L, funding, by instrument; raw rows for charts |
 
 Annotations: `readOnlyHint` on read tools; `destructiveHint` on `place_trade`,
@@ -91,6 +91,11 @@ US$10–25 a month.
   us-central1 (`tradingbud-master-key`, `tradingbud-bootstrap-invite`).
 - Domain mapping `tradingbud.codetrend.com` (CNAME to ghs.googlehosted.com in Route 53)
   must be created by a verified domain owner (admin), not the service account.
+- Alerts: Cloud Scheduler job `tradingbud-monitor` (every minute, UTC) POSTs
+  `/internal/monitor` with a bearer token (secret `tradingbud-monitor-token`, env `MONITOR_TOKEN`).
+- Push: ntfy (`NTFY_SERVER`, default https://ntfy.sh); each user's private topic is on `/notify`.
+- Approvals: `/approve/{id}`; the passkey challenge is 16 random bytes + SHA-256(approval id, payload
+  digest), the approval is claimed once, then executed; limits and the kill switch are checked again then.
 - Cloud Run reserves `/healthz`; use `/health` (liveness) and `/readyz` (database).
 - Broker credentials are per user, entered on `/connect`, sealed with AES-256-GCM in
   the database; the chat never sees them.
@@ -99,7 +104,8 @@ US$10–25 a month.
 1. **Read-only:** market, account and performance tools; OAuth + passkey
    sign-in; deployed to Cloud Run; connected to Claude and ChatGPT. Done; runs on the
    live account (read-only).
-2. **Trading and alerts:** preview, place, close and stops with passkey approval;
-   limits; the alert monitor and ntfy push.
+2. **Trading and alerts:** place, close and stops with passkey approval; limits and
+   kill switch; the alert monitor and ntfy push. Done 2026-12-17; first live test on
+   the open NATURALGAS short.
 3. **Context:** gas storage, weather, calendar, news (with Model Armor).
 4. **Live account** at minimum size once the demo runs cleanly.
