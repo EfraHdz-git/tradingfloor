@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -243,15 +244,31 @@ func (s *Service) checkRisk(ctx context.Context, userID string, b brokers.Client
 		if err != nil {
 			return fmt.Errorf("can't check today's losses: %w", err)
 		}
-		var today float64
+		var today, trades, funding float64
+		n := 0
+		byInst := map[string]float64{}
 		for _, t := range txs {
-			if k := strings.ToUpper(t.Type); k == "TRADE" || k == "SWAP" {
+			switch strings.ToUpper(t.Type) {
+			case "TRADE":
 				today += t.Amount
+				trades += t.Amount
+				n++
+				byInst[t.Instrument] += t.Amount
+			case "SWAP":
+				today += t.Amount
+				funding += t.Amount
 			}
 		}
 		if limit := acct.Balance * l.DailyLossLimitPct / 100; today <= -limit {
-			return fmt.Errorf("limit: today's loss %.2f %s (since midnight %s) reached the daily limit of %.2f (%.1f%% of balance)",
-				-today, acct.Currency, tz, limit, l.DailyLossLimitPct)
+			var parts []string
+			for k, v := range byInst {
+				parts = append(parts, fmt.Sprintf("%s %.2f", k, v))
+			}
+			sort.Strings(parts)
+			return fmt.Errorf("limit: today's loss %.2f %s (since midnight %s) reached the daily limit of %.2f (%.1f%% of balance). "+
+				"It is the whole Capital.com account: %d closed trade(s) %.2f [%s] and overnight funding %.2f, including trades "+
+				"placed outside TradingBud (the Capital.com app or other automated systems). get_trade_history with days=1 lists them",
+				-today, acct.Currency, tz, limit, l.DailyLossLimitPct, n, trades, strings.Join(parts, ", "), funding)
 		}
 	}
 	return nil
