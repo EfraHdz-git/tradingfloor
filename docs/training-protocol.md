@@ -776,3 +776,11 @@ know the outcome, with no money at risk.
   prompt on the same trades. A fail is reported as plainly as a pass.
 - **Cost guard:** measured per decision from the API's token counts; stopped if it
   would exceed MX$600 a month.
+
+### Round 17 log
+- 2026-12-18: built and deployed (`internal/shadow`); Cloud Scheduler jobs
+  `tradingbud-shadow-0845`, `-1100`, `-1330` (weekdays, America/Mexico_City, no retries).
+  A manual run at 23:46 UTC found every market closed for the weekend: nothing recorded,
+  no model cost. The first scheduled run is Monday 2026-12-21 08:45 Mexico City time.
+- Results: `shadow_scorecard` tool (owner); every decision with its reasoning is in the
+  `shadow_trades` table.
