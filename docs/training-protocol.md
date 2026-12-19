@@ -810,3 +810,30 @@ Same question as round 17, answered faster on history the model cannot know.
 - **Pass rule:** the round 17 rule on all decisions: mean at least +0.10R per trade
   after costs, positive in at least 3 of 5 markets, and at least 90% bootstrap
   probability of beating the random control. Also reported per year (2025, 2026).
+
+## Results, round 18 (AI trader backtest, Feb 2025 to Dec 2026), 2026-12-19: fails
+
+2,187 decisions (5 markets, weekdays 11:00 Mexico City), all valid. Run online at full
+price because Vertex AI batch does not support Gemini 3.5 Flash in us-central1 and the
+org policy blocks the global location: model cost US$61.20 (pilot US$1.40 + US$59.80),
+from the Google Cloud credit. Script `ml/scripts/llm_backtest.py`; data in
+`ml/data/llm_backtest/`.
+
+| | Trades | Mean R | Win | Total |
+|---|---|---|---|---|
+| **Gemini** | 1,663 (76% of decisions) | **-0.079** | 43.6% | -130.8R |
+| Random-direction twin | 1,663 | -0.056 | | |
+
+- **Gemini is worse than a coin flip with the same stops and targets** (-0.023R per trade;
+  probability it is better: 0.20). The pass rule needed +0.10R and 0.90.
+- Negative in every market (EURUSD -0.05, GOLD -0.07, US100 -0.03, NATURALGAS -0.12,
+  OIL_CRUDE -0.12) and in both years (2025 -0.074, 2026 -0.084).
+- It traded 76% of the time despite being told most moments have no edge; 59% of trades
+  ended at the time limit, 31% at the stop, 10% at the target (median hold 2 hours).
+- Its confidence carried no information (0.6-0.7 on 94% of trades); buys and sells both lost.
+- Limits: chart and storage only (no news, calendar or weather forecasts), one decision
+  time a day. Round 17 (live, with news) remains the test of the full-context version.
+
+**Reading:** an LLM reading charts like a discretionary trader, with quick targets, loses
+to the spread and does no better than random direction. This matches rounds 1-16: short
+holds on Capital.com CFDs are dominated by costs, and the model adds no directional edge.
