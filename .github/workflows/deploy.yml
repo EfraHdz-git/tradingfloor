@@ -1,7 +1,7 @@
-# Push to main -> version (release-please) -> build -> Artifact Registry -> Cloud Run.
+# Push to main -> tests -> version (release-please) -> build -> Artifact Registry
+# -> Cloud Run -> smoke test -> automatic rollback to the previous revision if it fails.
 # Authenticates with Workload Identity Federation: no service-account keys in GitHub.
-# Inactive until the repository variables below are set (Settings > Variables):
-#   GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_DEPLOY_SA
+# Repository variables: GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_DEPLOY_SA.
 name: deploy
 
 on:
@@ -14,13 +14,39 @@ permissions:
   pull-requests: write
   id-token: write
 
-concurrency: deploy-main
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
 
 jobs:
+  test-go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: gofmt -l . | tee /dev/stderr | (! read)
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  test-ml:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .[dev]
+      - run: ruff check .
+      - run: pytest -q
+
   release:
     runs-on: ubuntu-latest
     outputs:
-      release_created: ${{ steps.rp.outputs.release_created }}
       tag: ${{ steps.rp.outputs.tag_name }}
     steps:
       - id: rp
@@ -30,19 +56,22 @@ jobs:
           manifest-file: .release-please-manifest.json
 
   deploy:
-    needs: release
+    needs: [test-go, test-ml, release]
     if: ${{ vars.GCP_PROJECT_ID != '' }}
     runs-on: ubuntu-latest
+    environment: production
     env:
+      REGION: ${{ vars.GCP_REGION }}
       REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/tradingbud
+      SITE: https://tradingbud.codetrend.com
     steps:
       - uses: actions/checkout@v4
 
       - name: Version
         id: v
         run: |
-          if [ -n "${{ needs.release.outputs.tag }}" ]; then echo "version=${{ needs.release.outputs.tag }}" >> "$GITHUB_OUTPUT";
-          else echo "version=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"; fi
+          if [ -n "${{ needs.release.outputs.tag }}" ]; then v="${{ needs.release.outputs.tag }}"; else v="sha-${GITHUB_SHA::7}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
 
       - uses: google-github-actions/auth@v2
         with:
@@ -53,13 +82,40 @@ jobs:
 
       - name: Build and push
         run: |
-          gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
-          docker build --build-arg VERSION=${{ steps.v.outputs.version }} \
-            -t "$REGISTRY/tradingbud:${{ steps.v.outputs.version }}" .
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker build --build-arg VERSION=${{ steps.v.outputs.version }} -t "$REGISTRY/tradingbud:${{ steps.v.outputs.version }}" .
           docker push "$REGISTRY/tradingbud:${{ steps.v.outputs.version }}"
 
-      # Cloud Run keeps the previous revision; a failed health probe never takes traffic.
+      - name: Remember the live revision
+        id: prev
+        run: |
+          prev=$(gcloud run services describe tradingbud --region "$REGION" --format='value(status.traffic[0].revisionName)')
+          echo "revision=$prev" >> "$GITHUB_OUTPUT"
+          echo "Live before deploy: $prev"
+
+      # The image only changes: env vars, secrets, scaling and the service account are kept.
       - name: Deploy
         run: |
-          gcloud run deploy tradingbud --region "${{ vars.GCP_REGION }}" \
-            --image "$REGISTRY/tradingbud:${{ steps.v.outputs.version }}" --quiet
+          gcloud run deploy tradingbud --region "$REGION" --image "$REGISTRY/tradingbud:${{ steps.v.outputs.version }}" --quiet
+          gcloud run services update-traffic tradingbud --region "$REGION" --to-latest --quiet
+
+      - name: Smoke test
+        id: smoke
+        run: |
+          want="${{ steps.v.outputs.version }}"
+          for i in $(seq 1 20); do
+            health=$(curl -fsS "$SITE/health" || true)
+            ready=$(curl -fsS "$SITE/readyz" || true)
+            mcp=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$SITE/mcp" || true)
+            if echo "$health" | grep -q "\"version\":\"$want\"" && echo "$ready" | grep -q '"db":"ok"' && [ "$mcp" = "401" ]; then
+              echo "Live: $want, database ok, /mcp protected"; exit 0
+            fi
+            echo "attempt $i: health=$health ready=$ready mcp=$mcp"; sleep 6
+          done
+          echo "Smoke test failed"; exit 1
+
+      - name: Roll back
+        if: ${{ failure() && steps.prev.outputs.revision != '' }}
+        run: |
+          gcloud run services update-traffic tradingbud --region "$REGION" --to-revisions "${{ steps.prev.outputs.revision }}=100" --quiet
+          echo "Rolled back to ${{ steps.prev.outputs.revision }}"

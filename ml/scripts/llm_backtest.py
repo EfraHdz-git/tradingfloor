@@ -14,7 +14,6 @@ Files: data/llm_backtest/ (git-ignored data folder).
 from __future__ import annotations
 
 import json
-import math
 import os
 import random
 import subprocess
@@ -28,9 +27,10 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import strategy_scan as base  # noqa: E402  (SPREAD, FUNDING)
-from tradingbud_ml import dataset_tf  # noqa: E402
-from tradingbud_ml.fundamentals import storage_features  # noqa: E402
+import strategy_scan as base
+
+from tradingbud_ml import dataset_tf
+from tradingbud_ml.fundamentals import storage_features
 
 ML = Path(__file__).resolve().parents[1]
 OUT = ML / "data/llm_backtest"
@@ -149,8 +149,8 @@ def prompt_for(epic: str, t: pd.Timestamp, hourly: dict, m15: dict, stor: pd.Dat
     d = dataset_tf.resample(past.assign(epic=epic, resolution="HOUR"), "D")
     h4 = dataset_tf.resample(past.assign(epic=epic, resolution="HOUR"), "H4")
     mx = t - pd.Timedelta(hours=6)
-    parts = [f"Market: {epic} ({NAMES[epic]}).\nTime: {t.strftime('%Y-%m-%d %H:%M')} UTC "
-             f"({mx.strftime('%H:%M')} Mexico City, {t.day_name()}).",
+    parts = [(f"Market: {epic} ({NAMES[epic]}).\nTime: {t.strftime('%Y-%m-%d %H:%M')} UTC "
+              f"({mx.strftime('%H:%M')} Mexico City, {t.day_name()})."),
              f"Now: bid {num(px - sp / 2)}, offer {num(px + sp / 2)}, spread {num(sp)}."]
     parts.append(block("Daily", d, 30, "%m-%d %H:%M"))
     parts.append(block("4-hour", h4, 30, "%m-%d %H:%M"))
@@ -180,8 +180,7 @@ def build():
     df = pd.DataFrame(rows)
     df.to_parquet(OUT / "prompts.parquet", index=False)
     with open(OUT / "requests.jsonl", "w", encoding="utf-8") as f:
-        for r in df.itertuples():
-            f.write(json.dumps({"key": r.key, "request": request_body(r.prompt)}) + "\n")
+        f.writelines(json.dumps({"key": r.key, "request": request_body(r.prompt)}) + "\n" for r in df.itertuples())
     chars = df.prompt.str.len()
     print(f"{len(df)} decisions; prompt length median {int(chars.median())} chars (~{int(chars.median() / 3.5)} tokens)")
     print(df.groupby("epic").size().to_string())
@@ -388,7 +387,7 @@ def score():
     prompts = pd.read_parquet(OUT / "prompts.parquet").set_index("key")
     parts = [pd.read_parquet(OUT / f) for f in ("pilot.parquet", "online.parquet", "batch.parquet") if (OUT / f).exists()]
     ans = pd.concat(parts).drop_duplicates("key")
-    hourly, m15, _ = load()
+    _, m15, _ = load()
     rnd = random.Random(18)
     rows = []
     for a in ans.itertuples():

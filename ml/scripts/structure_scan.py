@@ -15,7 +15,6 @@ import warnings
 
 import numpy as np
 import pandas as pd
-
 import strategy_scan as base
 
 BOS_KEEP = {"BOS_TREND", "BOS_RETEST", "BOS_SWING"}
@@ -84,8 +83,8 @@ def signals(ind: dict, n: int) -> list[tuple[int, str, int, float | None]]:
             slope = (v3 - v1) / (p3 - p1)
             if abs(v1 + slope * (p2 - p1) - v2) > 0.2 * ai:
                 continue
-            line = lambda k: v1 + slope * (k - p1)  # noqa: E731
-            if d * (cl[i] - line(i)) > 0.25 * ai:
+            line_now = v1 + slope * (i - p1)
+            if d * (cl[i] - line_now) > 0.25 * ai:
                 used_lines.add((d, p1, p3))
                 emit(i, "TL_BREAK", d, last_opposite_swing(opp, i), cl[i])
                 broken.append((i, d, slope, v1 - slope * p1, p1, p3))
@@ -116,7 +115,7 @@ def signals(ind: dict, n: int) -> list[tuple[int, str, int, float | None]]:
                 if touches < 2:
                     continue
                 level = float(np.mean([w for _, w in cluster]))
-                key = (d, int(round(level / (0.25 * ai))))
+                key = (d, round(level / (0.25 * ai)))
                 if i - last_level_signal.get(key, -99) < 5:
                     continue
                 rng = hi[i] - lo[i]
