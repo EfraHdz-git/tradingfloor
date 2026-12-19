@@ -100,6 +100,15 @@ US$10–25 a month.
 - The monitor also detects positions that closed (take-profit, stop, manual) and reports the realized P&L.
 - Approvals: `/approve/{id}`; the passkey challenge is 16 random bytes + SHA-256(approval id, payload
   digest), the approval is claimed once, then executed; limits and the kill switch are checked again then.
+- **CI/CD (2026-12-19):** GitHub Actions. Pull requests and other branches: `ci.yml` (gofmt, vet,
+  `go test -race`, image build, ruff, pytest). Push to `main` (except docs-only changes) or a manual
+  run: `deploy.yml` runs the same tests, release-please versioning, builds the image into Artifact
+  Registry `us-central1-docker.pkg.dev/codetrend-personal-tradelab/tradingbud`, deploys it to Cloud
+  Run (image only; env vars, secrets and scaling are kept), smoke-tests `/health` (the new version),
+  `/readyz` and `/mcp` (401), and moves traffic back to the previous revision if the smoke test
+  fails. Google access through Workload Identity Federation (pool `github`, provider `tradingbud`,
+  restricted to `EfraHdz-git/tradingbud` on `refs/heads/main`) as `tradingbud-deployer` (Cloud Run
+  developer, act-as `tradingbud-run`, Artifact Registry writer on the repo): no keys in GitHub.
 - **Monitoring (2026-12-18):** structured logs from the app (`monitor pass` with `duration_ms` and
   `errors` every minute; `capital call` for failed or slow (>2 s) Capital.com calls; `event refused` /
   `event delivery gave up`; `approval failed`). Log-based metrics `tb_monitor_passes`, `tb_monitor_errors`,
