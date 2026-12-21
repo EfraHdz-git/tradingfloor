@@ -437,3 +437,30 @@ func TestChatGPTSetupCompetesThenWaitsForEntry(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskDeliveryOnlyReviewsDueCandidates(t *testing.T) {
+	ctx := context.Background()
+	x, eb := newExec(t)
+	b := &seasonBroker{execBroker: *eb}
+	e := &Engine{Store: x.Store, Brokers: oneBroker{b}, AI: ai.NewGateway(), Exec: x}
+	base := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+	e.Now = func() time.Time { return base }
+	next := base.Add(20 * time.Minute)
+	code, _ := x.Store.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := x.Store.RedeemInvite(ctx, code, "", "Owner")
+	c := &store.Candidate{UserID: user.ID, Source: "round", Epic: "GOLD", Direction: "BUY", EntryMin: 2649, EntryMax: 2651,
+		Stop: 2640, Target: 2670, MaxReviews: 8, ExpiresAt: base.Add(4 * time.Hour), NextAt: &next}
+	c.Log(base, CandUnderReview, "WAIT")
+	if err := x.Store.CreateCandidate(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := e.ReviewCandidate(ctx, c.ID); err != nil || rep.Checked != 0 {
+		t.Fatalf("an early delivery must do nothing: %+v %v", rep, err)
+	}
+	var scheduled []string
+	e.Later = func(ctx context.Context, at time.Time, path string) error { scheduled = append(scheduled, path); return nil }
+	e.scheduleReview(ctx, c.ID, next)
+	if len(scheduled) != 1 || scheduled[0] != "/internal/candidates/review?id="+c.ID {
+		t.Fatalf("scheduled %v", scheduled)
+	}
+}

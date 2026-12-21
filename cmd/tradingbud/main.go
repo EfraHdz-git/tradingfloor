@@ -49,6 +49,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/shadow"
 	"github.com/EfraHdz-git/tradingbud/internal/site"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/tasks"
 	"github.com/EfraHdz-git/tradingbud/internal/tracing"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
 	"github.com/EfraHdz-git/tradingbud/internal/watch"
@@ -345,6 +346,23 @@ func run() error {
 		w.Header().Set("Cache-Control", "public, max-age=300")
 		_ = json.NewEncoder(w).Encode(b)
 	})
+	// Delayed candidate reviews scheduled with Cloud Tasks.
+	if os.Getenv("K_SERVICE") != "" && monitorToken != "" {
+		if sch, err := tasks.New(ctx, "projects/"+getenv("GCP_PROJECT", "codetrend-personal-tradelab")+
+			"/locations/us-central1/queues/"+getenv("TASKS_QUEUE", "tradingbud-reviews"), publicURL, monitorToken); err != nil {
+			log.Warn("cloud tasks disabled", "err", err)
+		} else {
+			autopilot.Later = sch.At
+		}
+	}
+	mux.HandleFunc("POST /internal/candidates/review", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
+		rep, err := autopilot.ReviewCandidate(r.Context(), r.URL.Query().Get("id"))
+		if err != nil {
+			log.Warn("candidate review task", "candidate", r.URL.Query().Get("id"), "err", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(rep) // 200 either way: a failed review is retried by the next sweep, not by Tasks
+	}))
 	// Candidates waiting for entry or re-confirmation (every minute).
 	var candMu sync.Mutex
 	mux.HandleFunc("POST /internal/candidates", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {

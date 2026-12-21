@@ -84,6 +84,7 @@ func (e *Engine) liveOrCandidate(ctx context.Context, uid string, b brokers.Clie
 	if waitMin > 0 {
 		next := now.Add(time.Duration(waitMin) * time.Minute)
 		c.NextAt = &next
+		defer e.scheduleReview(ctx, c.ID, next)
 		c.Log(now, CandUnderReview, fmt.Sprintf("confirmation said WAIT; re-check in %.0f min", waitMin))
 	} else {
 		next := now.Add(time.Minute)
@@ -220,7 +221,11 @@ func (e *Engine) processCandidate(ctx context.Context, c *store.Candidate, now t
 		next := now.Add(time.Duration(min(max(d.RetryAfter, 5), 120)) * time.Minute)
 		c.NextAt = &next
 		c.Log(now, CandUnderReview, "WAIT: "+clipText(d.Reason, 300))
-		return e.Store.UpdateCandidate(ctx, c)
+		if err := e.Store.UpdateCandidate(ctx, c); err != nil {
+			return err
+		}
+		e.scheduleReview(ctx, c.ID, next)
+		return nil
 	}
 	// CONFIRM: possibly with refined levels, which must still make sense.
 	idea := idea{Action: c.Direction, EntryMin: c.EntryMin, EntryMax: c.EntryMax, Stop: c.Stop, Target: c.Target}
@@ -366,4 +371,32 @@ func (e *Engine) chatgptProposal(ctx context.Context, uid string, l Lineup, r *s
 		p.Thesis = c.Rationale + " | Confirmation: " + cf.Reason
 	}
 	return p
+}
+
+// scheduleReview asks Cloud Tasks to review the candidate at next.
+func (e *Engine) scheduleReview(ctx context.Context, id string, next time.Time) {
+	if e.Later == nil {
+		return
+	}
+	if err := e.Later(ctx, next, "/internal/candidates/review?id="+id); err != nil && e.Log != nil {
+		e.Log.Warn("schedule candidate review", "candidate", id, "err", err)
+	}
+}
+
+// ReviewCandidate processes one candidate now if it is due (a Cloud Tasks
+// delivery); an early or repeated delivery does nothing.
+func (e *Engine) ReviewCandidate(ctx context.Context, id string) (CandidateReport, error) {
+	var rep CandidateReport
+	c, err := e.Store.Candidate(ctx, id)
+	if err != nil {
+		return rep, err
+	}
+	now := e.now().UTC()
+	if (c.Status != CandWaitingPrice && c.Status != CandUnderReview) || (c.NextAt != nil && c.NextAt.After(now.Add(30*time.Second)) &&
+		now.Before(c.ExpiresAt)) {
+		return rep, nil
+	}
+	rep.Checked = 1
+	err = e.processCandidate(ctx, c, now, &rep)
+	return rep, err
 }

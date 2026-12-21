@@ -69,8 +69,11 @@ type Engine struct {
 	AI      *ai.Gateway
 	Exec    *Executor
 	Approve Approver // passkey approvals for limit overrides
-	Log     *slog.Logger
-	Now     func() time.Time
+	// Later, when set, schedules a candidate's delayed review (Cloud Tasks);
+	// the per-minute sweep still catches anything it misses.
+	Later func(ctx context.Context, at time.Time, path string) error
+	Log   *slog.Logger
+	Now   func() time.Time
 
 	mu sync.Mutex
 }
