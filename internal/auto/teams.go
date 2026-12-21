@@ -161,6 +161,7 @@ Decide now: HOLD (leave it), MOVE_STOP (move the stop loss in the trade's favour
 - A stop may only move in the trade's favour (up for a long, down for a short) and must stay on the losing side of the current price with room for normal noise.
 - Do not micromanage: moving a stop too close turns good trades into small losses. Act only on what the snapshot shows (structure, momentum, levels, news).
 - The target stays where it is.
+- On a weekend review, closing is not the default: keep the position if the outlook, funding and gap risk justify it.
 - For HOLD and CLOSE set new_stop to 0. reason: at most 300 characters.`
 
 const scoutSystem = `You scan a compact summary of several markets once an hour. List only the markets where something worth a trader's closer look is happening now (a break, a test of a level, an unusual move, a high-impact release soon). An empty list is fine. Reason: at most 120 characters each.`

@@ -136,7 +136,11 @@ func (e *Engine) Track(ctx context.Context) error {
 			continue
 		}
 		for _, p := range list {
-			done := stepPaper(p, cs, (q.Offer-q.Bid)/2, q, now)
+			qq := q
+			if !TradingHours(now) {
+				qq = nil // no time-limit exits while the market is shut
+			}
+			done := stepPaper(p, cs, (q.Offer-q.Bid)/2, qq, now)
 			if err := e.Store.SaveProposal(ctx, p); err != nil {
 				return err
 			}
@@ -169,7 +173,7 @@ func (e *Engine) trackLive(ctx context.Context, uid string, b brokers.Client, r 
 	}
 	if pos != nil {
 		w := e.winner(ctx, r)
-		if w != nil && w.HoldUntil != nil && !now.Before(*w.HoldUntil) {
+		if w != nil && w.HoldUntil != nil && !now.Before(*w.HoldUntil) && TradingHours(now) {
 			if _, err := e.Exec.Close(ctx, b, uid, "close:"+r.ID+":time:"+now.Format("200601021504"), r.Epic, r.LiveDealID); err != nil && e.Log != nil {
 				e.Log.Warn("autopilot time-limit close", "round", r.ID, "err", err)
 			}

@@ -72,6 +72,26 @@ func reviewDue(p *store.Proposal, prog float64, now time.Time) bool {
 	return p.Reviews < managerMaxReviews && now.Sub(last) >= managerEvery
 }
 
+// weekendDue: every open position gets one review in the hour before the Friday close.
+func weekendDue(p *store.Proposal, now time.Time) bool {
+	if !inWeekendReview(now) {
+		return false
+	}
+	start := FridayClose(now).Add(-weekendReviewWindow)
+	return p.LastReviewAt == nil || p.LastReviewAt.Before(start)
+}
+
+func fundingLine(f *float64) string {
+	if f == nil {
+		return "Overnight funding for this side: not published.\n"
+	}
+	what := "you pay"
+	if *f > 0 {
+		what = "you are paid"
+	}
+	return fmt.Sprintf("Overnight funding for this side: %+.4f%% of the position value per night (%s).\n", *f, what)
+}
+
 // checkStop applies the risk rule for a stop move.
 func checkStop(p *store.Proposal, m *capital.MarketRules, newStop, exitPx float64) error {
 	sign := 1.0
@@ -123,7 +143,8 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 			exitPx = m.Offer
 		}
 		prog := progress(p, exitPx)
-		if !reviewDue(p, prog, now) {
+		weekend := weekendDue(p, now)
+		if !weekend && !reviewDue(p, prog, now) {
 			continue
 		}
 		n++
@@ -133,7 +154,7 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 				live = r
 			}
 		}
-		res, d, err := e.askManager(ctx, uid, t.Manager, b, m, p, exitPx, prog, live != nil)
+		res, d, err := e.askManager(ctx, uid, t.Manager, b, m, p, exitPx, prog, live != nil, weekend)
 		cost += res.CostUSD
 		p.Reviews++
 		p.LastReviewAt = &now
@@ -146,6 +167,16 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 		if note := e.applyManager(ctx, uid, b, m, p, live, d, exitPx, now); note != "" {
 			notes = append(notes, note)
 		}
+		// Kept over the weekend: the time limit doesn't run while the market is shut.
+		if open := FridayClose(now).Add(WeekendGap); weekend && p.PaperStatus == "open" && p.HoldUntil != nil &&
+			p.HoldUntil.Before(open) {
+			// The hold time left at the close (at least an hour) resumes at the Sunday open.
+			left := max(p.HoldUntil.Sub(FridayClose(now)), time.Hour)
+			h := open.Add(left)
+			p.HoldUntil = &h
+			notes = append(notes, fmt.Sprintf("%s %s %s: kept over the weekend (%s).", p.Team, p.Action, p.Epic,
+				clipText(anonymize(d.Reason), 200)))
+		}
 		if err := e.Store.SaveProposal(ctx, p); err != nil {
 			errs = append(errs, err.Error())
 		}
@@ -157,7 +188,7 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 }
 
 func (e *Engine) askManager(ctx context.Context, uid string, r ai.Route, b brokers.Client, m *capital.MarketRules,
-	p *store.Proposal, exitPx, prog float64, live bool) (*ai.Result, managerDecision, error) {
+	p *store.Proposal, exitPx, prog float64, live, weekend bool) (*ai.Result, managerDecision, error) {
 	var d managerDecision
 	held := e.now().Sub(p.CreatedAt).Round(time.Minute)
 	left := "no time limit"
@@ -176,6 +207,18 @@ func (e *Engine) askManager(ctx context.Context, uid string, r ai.Route, b broke
 	pos := fmt.Sprintf("\n\nYour %s: %s %s from %s. Stop %s (initially %s), target %s. Exit price now %s: %.0f%% of the way to "+
 		"the target, %+.2fR. Held %s, %s.\nWhy it was opened: %s\n", kind, p.Action, p.Epic, num(p.Entry), num(p.Stop),
 		num(initialStop(p)), num(p.Target), num(exitPx), prog*100, rNow, held, left, p.Thesis)
+	funding := m.FundingLongPct
+	if p.Action == "SELL" {
+		funding = m.FundingShortPct
+	}
+	pos += fundingLine(funding)
+	if weekend {
+		pos += fmt.Sprintf("\nWEEKEND REVIEW: the market closes in %s (Friday 19:00 UTC) and reopens Sunday 23:00 UTC. "+
+			"Decide whether this position is worth holding over the weekend: weigh the outlook, the funding above (charged for "+
+			"the weekend too; it can be a cost or a credit) and the risk of a gap through the stop at the open, against "+
+			"closing now. HOLD keeps it over the weekend; its time limit then doesn't run while the market is shut.\n",
+			FridayClose(e.now()).Sub(e.now()).Round(time.Minute))
+	}
 	snap := shadow.MarketSnapshot(ctx, b, e.Intel, m, e.now())
 	res, err := e.AI.Call(ctx, r, ai.Request{System: managerSystem, Prompt: snap + pos, Schema: managerSchema, MaxTokens: 4000,
 		Timeout: 90 * time.Second})

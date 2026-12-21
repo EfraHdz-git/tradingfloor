@@ -27,6 +27,10 @@ type MarketRules struct {
 	Decimals         int     `json:"price_decimals"`
 	TrailingAllowed  bool    `json:"trailing_stops_allowed"`
 	Type             string  `json:"type"` // COMMODITIES, CURRENCIES, INDICES, SHARES, CRYPTOCURRENCIES
+	// Overnight funding in % of the position value per charge (negative = you
+	// pay, positive = you're paid); nil when Capital.com doesn't publish it.
+	FundingLongPct  *float64 `json:"overnight_funding_long_pct,omitempty"`
+	FundingShortPct *float64 `json:"overnight_funding_short_pct,omitempty"`
 }
 
 // Preferences are the account's trading mode and leverage per asset class.
@@ -79,6 +83,10 @@ func (c *Client) Market(ctx context.Context, epic string) (*MarketRules, error) 
 			Epic, Name, Currency, Type string
 			MarginFactor               float64 `json:"marginFactor"`
 			MarginFactorUnit           string  `json:"marginFactorUnit"`
+			OvernightFee               *struct {
+				LongRate  *float64 `json:"longRate"`
+				ShortRate *float64 `json:"shortRate"`
+			} `json:"overnightFee"`
 		} `json:"instrument"`
 		DealingRules struct {
 			MinDealSize             ruleValue `json:"minDealSize"`
@@ -103,6 +111,9 @@ func (c *Client) Market(ctx context.Context, epic string) (*MarketRules, error) 
 		MinStopDistance: r.DealingRules.MinStopOrProfitDistance.Value, StopDistanceUnit: r.DealingRules.MinStopOrProfitDistance.Unit,
 		Bid: r.Snapshot.Bid, Offer: r.Snapshot.Offer, MarketStatus: r.Snapshot.MarketStatus, Decimals: r.Snapshot.DecimalPlacesFactor,
 		TrailingAllowed: r.DealingRules.TrailingStopsPreference != "NOT_AVAILABLE", Type: r.Instrument.Type}
+	if f := r.Instrument.OvernightFee; f != nil {
+		m.FundingLongPct, m.FundingShortPct = f.LongRate, f.ShortRate
+	}
 	if r.Instrument.MarginFactorUnit != "" && r.Instrument.MarginFactorUnit != "PERCENTAGE" {
 		m.MarginFactor = 0 // unknown unit: margin is not estimated
 	}

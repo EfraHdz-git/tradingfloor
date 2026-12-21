@@ -177,15 +177,26 @@ func minutesOfDay(s string) (int, error) {
 	return t.Hour()*60 + t.Minute(), nil
 }
 
-// WeekendClose is the last moment before the broker's Friday close (19:00
-// UTC, when weekend margin goes up) at or after t: positions opened during the
-// week are closed by then so nothing is held over the weekend.
-func WeekendClose(t time.Time) time.Time {
+// FridayClose is the broker's weekly close (Friday 19:00 UTC) at or after t.
+func FridayClose(t time.Time) time.Time {
 	t = t.UTC()
 	days := (int(time.Friday) - int(t.Weekday()) + 7) % 7
-	fri := time.Date(t.Year(), t.Month(), t.Day(), 18, 50, 0, 0, time.UTC).AddDate(0, 0, days)
-	if fri.Before(t) {
+	fri := time.Date(t.Year(), t.Month(), t.Day(), 19, 0, 0, 0, time.UTC).AddDate(0, 0, days)
+	if !fri.After(t) {
 		fri = fri.AddDate(0, 0, 7)
 	}
 	return fri
+}
+
+// WeekendGap is how long the market is shut from the Friday close to the
+// Sunday 23:00 UTC open.
+const WeekendGap = 52 * time.Hour
+
+// weekendReviewWindow is the hour before the Friday close when managers
+// decide whether each position is worth holding over the weekend.
+const weekendReviewWindow = time.Hour
+
+// inWeekendReview reports whether t is in the last hour before the Friday close.
+func inWeekendReview(t time.Time) bool {
+	return t.UTC().Weekday() == time.Friday && FridayClose(t).Sub(t) <= weekendReviewWindow && TradingHours(t)
 }

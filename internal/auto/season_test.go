@@ -299,3 +299,41 @@ func TestManagerMovesWinnerLiveAndPaperTogether(t *testing.T) {
 		t.Fatalf("reviewed again: %d", n)
 	}
 }
+
+func TestFridayReviewLetsTheManagerKeepAPositionOverTheWeekend(t *testing.T) {
+	ctx := context.Background()
+	x, eb := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	b := &seasonBroker{execBroker: *eb}
+	g := &scripted{name: "google"}
+	e := &Engine{Store: st, Brokers: oneBroker{b}, AI: ai.NewGateway(g, &scripted{name: "openai"}, &scripted{name: "anthropic"}), Exec: x}
+	season := Season{Number: 1, StartedAt: time.Now().Add(-time.Hour), Seed: "openai"}
+	if _, err := e.RunRound(ctx, user.ID, b, testPolicy(), State{Mode: ModeLive}, DefaultLineup(), season,
+		Hit{Epic: "GOLD", Reason: "test", Trigger: "screener"}); err != nil {
+		t.Fatal(err)
+	}
+	fri := time.Date(2026, 12, 25, 18, 10, 0, 0, time.UTC)
+	e.Now = func() time.Time { return fri }
+	n, _, errs := e.Manage(ctx, user.ID, b, DefaultLineup())
+	if len(errs) > 0 || n != 2 {
+		t.Fatalf("both open positions get a weekend review: n=%d %v", n, errs)
+	}
+	weekendPrompt := false
+	for _, pr := range g.prompts {
+		weekendPrompt = weekendPrompt || strings.Contains(pr, "WEEKEND REVIEW")
+	}
+	if !weekendPrompt {
+		t.Fatal("the manager was not told it is the weekend review")
+	}
+	ps, _ := st.Proposals(ctx, store.ProposalFilter{PaperStatus: "open"})
+	for _, p := range ps {
+		if p.HoldUntil == nil || !p.HoldUntil.After(fri.Add(WeekendGap)) {
+			t.Fatalf("kept positions' time limit must move past the weekend: %+v", p.HoldUntil)
+		}
+	}
+	if n, _, _ := e.Manage(ctx, user.ID, b, DefaultLineup()); n != 0 {
+		t.Fatal("one weekend review per position")
+	}
+}

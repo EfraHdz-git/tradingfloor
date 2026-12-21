@@ -243,15 +243,24 @@ func TestOwnerSizesApplyAtTenPercent(t *testing.T) {
 	}
 }
 
-func TestWeekendClose(t *testing.T) {
+func TestFridayCloseAndWeekendReview(t *testing.T) {
 	for in, want := range map[string]string{
-		"2026-12-21T15:00:00Z": "2026-12-25T18:50:00Z", // Monday
-		"2026-12-25T10:00:00Z": "2026-12-25T18:50:00Z", // Friday morning
-		"2026-12-27T23:30:00Z": "2027-01-01T18:50:00Z", // Sunday open
+		"2026-12-21T15:00:00Z": "2026-12-25T19:00:00Z", // Monday
+		"2026-12-25T10:00:00Z": "2026-12-25T19:00:00Z", // Friday morning
+		"2026-12-27T23:30:00Z": "2027-01-01T19:00:00Z", // Sunday open
 	} {
 		tm, _ := time.Parse(time.RFC3339, in)
-		if got := WeekendClose(tm).Format(time.RFC3339); got != want {
+		if got := FridayClose(tm).Format(time.RFC3339); got != want {
 			t.Errorf("%s: got %s want %s", in, got, want)
+		}
+	}
+	for in, want := range map[string]bool{
+		"2026-12-25T17:59:00Z": false, "2026-12-25T18:00:00Z": true, "2026-12-25T18:59:00Z": true,
+		"2026-12-25T19:00:00Z": false, "2026-12-24T18:30:00Z": false,
+	} {
+		tm, _ := time.Parse(time.RFC3339, in)
+		if got := inWeekendReview(tm); got != want {
+			t.Errorf("weekend review %s: got %v want %v", in, got, want)
 		}
 	}
 }
