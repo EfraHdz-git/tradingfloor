@@ -46,6 +46,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/shadow"
 	"github.com/EfraHdz-git/tradingbud/internal/site"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/tracing"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
 	"github.com/EfraHdz-git/tradingbud/internal/watch"
 )
@@ -116,6 +117,14 @@ func run() error {
 		if failed || d > 2*time.Second {
 			log.Warn("capital call", "method", method, "path", path, "status", status, "duration_ms", d.Milliseconds(),
 				"failed", failed, "err", msg)
+		}
+	}
+	// Distributed tracing to Cloud Trace (on Cloud Run).
+	if os.Getenv("K_SERVICE") != "" {
+		if shutdown, err := tracing.Setup(ctx, getenv("GCP_PROJECT", "codetrend-personal-tradelab")); err != nil {
+			log.Warn("tracing disabled", "err", err)
+		} else {
+			defer func() { _ = shutdown(context.Background()) }()
 		}
 	}
 	reg := brokers.New(st, seal, publicURL)

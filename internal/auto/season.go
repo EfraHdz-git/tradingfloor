@@ -21,6 +21,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/intel"
 	"github.com/EfraHdz-git/tradingbud/internal/shadow"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/tracing"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
 )
 
@@ -175,7 +176,17 @@ type TickReport struct {
 }
 
 // Tick is one scheduled pass (every 15 minutes): screen, scout, run rounds.
-func (e *Engine) Tick(ctx context.Context) (TickReport, error) {
+func (e *Engine) Tick(ctx context.Context) (rep TickReport, err error) {
+	ctx, span := tracing.Start(ctx, "autopilot.pass")
+	defer func() {
+		span.SetAttributes(tracing.S("mode", rep.Mode), tracing.S("skipped", rep.Skipped), tracing.I("rounds", len(rep.Rounds)),
+			tracing.F("cost_usd", rep.CostUSD))
+		tracing.End(span, err)
+	}()
+	return e.tick(ctx)
+}
+
+func (e *Engine) tick(ctx context.Context) (TickReport, error) {
 	var rep TickReport
 	if !e.mu.TryLock() {
 		rep.Skipped = "a previous pass is still running"
@@ -516,6 +527,8 @@ func levelsOK(i idea, bid, offer float64) error {
 // counterfactual (was the confirmation right?).
 func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t Team, snap string,
 	m *capital.MarketRules) (p, original *store.Proposal) {
+	ctx, span := tracing.Start(ctx, "team", tracing.S("team", t.Name), tracing.S("round_id", r.ID))
+	defer func() { span.SetAttributes(tracing.S("action", p.Action)); span.End() }()
 	p = &store.Proposal{RoundID: r.ID, UserID: uid, Season: r.Season, Team: t.Name, Epic: r.Epic, Action: "NONE",
 		Valid: true, PaperStatus: "none", Kind: store.KindTeam}
 	detail := map[string]any{}
@@ -676,6 +689,19 @@ func blindText(ps []*store.Proposal, scores map[string]float64) string {
 
 // RunRound runs one round on one market.
 func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol Policy, st State, l Lineup, s Season,
+	h Hit) (r *store.Round, err error) {
+	ctx, span := tracing.Start(ctx, "round", tracing.S("epic", h.Epic), tracing.S("trigger", h.Trigger))
+	defer func() {
+		if r != nil {
+			span.SetAttributes(tracing.S("round_id", r.ID), tracing.S("winner", r.WinnerTeam), tracing.S("live", r.LiveStatus),
+				tracing.F("cost_usd", r.CostUSD))
+		}
+		tracing.End(span, err)
+	}()
+	return e.runRound(ctx, uid, b, pol, st, l, s, h)
+}
+
+func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol Policy, st State, l Lineup, s Season,
 	h Hit) (*store.Round, error) {
 	m, err := b.Market(ctx, h.Epic)
 	if err != nil {
@@ -684,7 +710,7 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 	now := e.now()
 	snap := shadow.MarketSnapshot(ctx, b, e.Intel, m, now) + "\nWhy this market now: " + h.Reason + "\n"
 	r := &store.Round{UserID: uid, Season: s.Number, Epic: h.Epic, Trigger: h.Trigger, Status: "running", Snapshot: snap,
-		Labels: map[string]string{}}
+		Labels: map[string]string{}, TraceID: tracing.TraceID(ctx)}
 	var teams []Team
 	for _, t := range l.Teams {
 		if e.AI.Has(t.Discovery.Provider) && e.AI.Has(t.Confirmation.Provider) {

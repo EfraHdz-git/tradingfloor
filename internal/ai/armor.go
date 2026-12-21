@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/EfraHdz-git/tradingbud/internal/tracing"
 	"io"
 	"net/http"
 	"sort"
@@ -163,8 +164,10 @@ func (g *Gateway) screen(ctx context.Context, r Route, req Request, direction, t
 	ev := SecurityEvent{Agent: req.Agent, Trace: req.Trace, Route: r, Direction: direction, Template: g.Guard.Version(),
 		Mode: g.GuardMode, Chars: len(text), EstCostUSD: float64(len(text)) / 4 * ArmorPricePerMTok / 1e6, At: time.Now().UTC()}
 	t0 := time.Now()
+	ctx, span := tracing.Start(ctx, "armor.screen", tracing.S("direction", direction), tracing.S("template", ev.Template))
 	var res ScreenResult
 	var err error
+	defer func() { span.SetAttributes(tracing.S("verdict", ev.Verdict)); tracing.End(span, nil) }()
 	if direction == "input" {
 		res, err = g.Guard.Prompt(ctx, text)
 	} else {

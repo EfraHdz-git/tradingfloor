@@ -12,6 +12,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/shadow"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/tracing"
 )
 
 // The candidate pipeline (spec §7). A round's live winner that can't enter
@@ -125,7 +126,10 @@ func (e *Engine) ProcessCandidates(ctx context.Context) CandidateReport {
 	return rep
 }
 
-func (e *Engine) processCandidate(ctx context.Context, c *store.Candidate, now time.Time, rep *CandidateReport) error {
+func (e *Engine) processCandidate(ctx context.Context, c *store.Candidate, now time.Time, rep *CandidateReport) (err error) {
+	ctx, span := tracing.Start(ctx, "candidate", tracing.S("candidate_id", c.ID), tracing.S("round_id", c.RoundID),
+		tracing.S("status", c.Status))
+	defer func() { tracing.End(span, err) }()
 	r, err := e.Store.Round(ctx, c.RoundID)
 	if err != nil {
 		return err

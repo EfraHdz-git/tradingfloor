@@ -31,6 +31,7 @@ type Round struct {
 	CostUSD      float64           `json:"cost_usd"`
 	CreatedAt    time.Time         `json:"created_at"`
 	UpdatedAt    time.Time         `json:"updated_at"`
+	TraceID      string            `json:"trace_id,omitempty"` // Cloud Trace
 }
 
 // Proposal is one team's answer in a round; when it trades, it is also the
@@ -119,20 +120,21 @@ func (s *Store) SaveRound(ctx context.Context, r *Round) error {
 	labels, _ := json.Marshal(r.Labels)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO rounds (id, user_id, season, epic, trigger, status, snapshot, labels, committee,
 		winner_team, live_status, live_note, live_deal_id, live_size, live_risk, live_entry, live_pnl, live_r, live_closed_at,
-		cost_usd, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		cost_usd, created_at, updated_at, trace_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET status = excluded.status, labels = excluded.labels, committee = excluded.committee,
 		winner_team = excluded.winner_team, live_status = excluded.live_status, live_note = excluded.live_note,
 		live_deal_id = excluded.live_deal_id, live_size = excluded.live_size, live_risk = excluded.live_risk,
 		live_entry = excluded.live_entry, live_pnl = excluded.live_pnl, live_r = excluded.live_r,
-		live_closed_at = excluded.live_closed_at, cost_usd = excluded.cost_usd, updated_at = excluded.updated_at`,
+		live_closed_at = excluded.live_closed_at, cost_usd = excluded.cost_usd, updated_at = excluded.updated_at,
+		trace_id = excluded.trace_id`,
 		r.ID, r.UserID, r.Season, r.Epic, r.Trigger, r.Status, r.Snapshot, string(labels), jsonOr(r.Committee, "{}"),
 		r.WinnerTeam, r.LiveStatus, r.LiveNote, r.LiveDealID, r.LiveSize, r.LiveRisk, r.LiveEntry, r.LivePnL, r.LiveR,
-		unix(r.LiveClosedAt), r.CostUSD, r.CreatedAt.Unix(), now.Unix())
+		unix(r.LiveClosedAt), r.CostUSD, r.CreatedAt.Unix(), now.Unix(), r.TraceID)
 	return err
 }
 
 const roundCols = `id, user_id, season, epic, trigger, status, snapshot, labels, committee, winner_team, live_status, live_note,
-	live_deal_id, live_size, live_risk, live_entry, live_pnl, live_r, live_closed_at, cost_usd, created_at, updated_at`
+	live_deal_id, live_size, live_risk, live_entry, live_pnl, live_r, live_closed_at, cost_usd, created_at, updated_at, trace_id`
 
 func scanRound(rs interface{ Scan(...any) error }) (*Round, error) {
 	var r Round
@@ -142,7 +144,7 @@ func scanRound(rs interface{ Scan(...any) error }) (*Round, error) {
 	var c, u int64
 	if err := rs.Scan(&r.ID, &r.UserID, &r.Season, &r.Epic, &r.Trigger, &r.Status, &r.Snapshot, &labels, &committee,
 		&r.WinnerTeam, &r.LiveStatus, &r.LiveNote, &r.LiveDealID, &r.LiveSize, &r.LiveRisk, &r.LiveEntry, &pnl, &rr, &closed,
-		&r.CostUSD, &c, &u); err != nil {
+		&r.CostUSD, &c, &u, &r.TraceID); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(labels), &r.Labels)

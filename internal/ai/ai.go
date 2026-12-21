@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/EfraHdz-git/tradingbud/internal/tracing"
 	"strings"
 	"sync"
 	"time"
@@ -250,7 +251,21 @@ func (g *Gateway) Call(ctx context.Context, r Route, req Request) (*Result, erro
 	return fr, ferr
 }
 
-func (g *Gateway) callOnce(ctx context.Context, r Route, req Request) (*Result, error) {
+func (g *Gateway) callOnce(ctx context.Context, r Route, req Request) (res *Result, err error) {
+	ctx, span := tracing.Start(ctx, "ai.call", tracing.S("provider", r.Provider), tracing.S("model", r.Model),
+		tracing.S("effort", r.Effort), tracing.S("agent", req.Agent), tracing.S("round_id", req.Trace))
+	defer func() {
+		if res != nil {
+			span.SetAttributes(tracing.I("in_tokens", res.Usage.In), tracing.I("out_tokens", res.Usage.Out),
+				tracing.I("reasoning_tokens", res.Usage.Reasoning), tracing.F("cost_usd", res.CostUSD),
+				tracing.I("retries", res.Retries), tracing.S("security", res.Security))
+		}
+		tracing.End(span, err)
+	}()
+	return g.callOnceInner(ctx, r, req)
+}
+
+func (g *Gateway) callOnceInner(ctx context.Context, r Route, req Request) (*Result, error) {
 	g.mu.RLock()
 	p, ok := g.providers[r.Provider]
 	g.mu.RUnlock()

@@ -10,6 +10,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/tracing"
 )
 
 // Executor is the only autopilot code that writes to the broker. Every
@@ -39,7 +40,19 @@ type OpenOrder struct {
 func timeMs(t time.Time) int64 { return time.Since(t).Milliseconds() }
 
 // Open places a market order with its stop and target attached.
-func (x *Executor) Open(ctx context.Context, b brokers.Client, o OpenOrder) (*store.Execution, error) {
+func (x *Executor) Open(ctx context.Context, b brokers.Client, o OpenOrder) (e *store.Execution, err error) {
+	ctx, span := tracing.Start(ctx, "execution.open", tracing.S("key", o.Key), tracing.S("epic", o.Epic),
+		tracing.S("direction", o.Direction), tracing.F("size", o.Size))
+	defer func() {
+		if e != nil {
+			span.SetAttributes(tracing.S("status", e.Status), tracing.F("slippage", e.Slippage), tracing.I("broker_ms", int(e.BrokerMs)))
+		}
+		tracing.End(span, err)
+	}()
+	return x.open(ctx, b, o)
+}
+
+func (x *Executor) open(ctx context.Context, b brokers.Client, o OpenOrder) (*store.Execution, error) {
 	if o.Stop <= 0 || o.Target <= 0 {
 		return nil, errors.New("execution: every autopilot trade needs a stop loss and a target")
 	}
@@ -108,7 +121,9 @@ func (x *Executor) Open(ctx context.Context, b brokers.Client, o OpenOrder) (*st
 }
 
 // Close closes a position by deal id.
-func (x *Executor) Close(ctx context.Context, b brokers.Client, userID, key, epic, dealID string) (*store.Execution, error) {
+func (x *Executor) Close(ctx context.Context, b brokers.Client, userID, key, epic, dealID string) (_ *store.Execution, err error) {
+	ctx, span := tracing.Start(ctx, "execution.close", tracing.S("key", key), tracing.S("epic", epic))
+	defer func() { tracing.End(span, err) }()
 	e := &store.Execution{Key: key, UserID: userID, Action: "CLOSE_POSITION", Epic: epic, Request: map[string]string{"deal_id": dealID}}
 	if err := x.Store.StartExecution(ctx, e); err != nil {
 		return nil, err
@@ -129,7 +144,9 @@ func (x *Executor) Close(ctx context.Context, b brokers.Client, userID, key, epi
 }
 
 // Protect moves a position's stop and/or target.
-func (x *Executor) Protect(ctx context.Context, b brokers.Client, userID, key, epic, dealID string, stop, target *float64) (*store.Execution, error) {
+func (x *Executor) Protect(ctx context.Context, b brokers.Client, userID, key, epic, dealID string, stop, target *float64) (_ *store.Execution, err error) {
+	ctx, span := tracing.Start(ctx, "execution.protect", tracing.S("key", key), tracing.S("epic", epic))
+	defer func() { tracing.End(span, err) }()
 	if stop == nil && target == nil {
 		return nil, errors.New("execution: nothing to change")
 	}
@@ -139,7 +156,7 @@ func (x *Executor) Protect(ctx context.Context, b brokers.Client, userID, key, e
 		return nil, err
 	}
 	t0 := time.Now()
-	_, err := b.UpdateLevels(ctx, dealID, stop, target)
+	_, err = b.UpdateLevels(ctx, dealID, stop, target)
 	e.BrokerMs = timeMs(t0)
 	if errors.Is(err, capital.ErrUnconfirmed) {
 		return x.finish(ctx, e, ExecUnknown, dealID, 0, 0, "update sent but not confirmed; the next pass re-reads the levels")

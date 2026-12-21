@@ -13,6 +13,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/shadow"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/tracing"
 )
 
 // Position management. Code decides only *when* to ask: when a position
@@ -114,6 +115,8 @@ func checkStop(p *store.Proposal, m *capital.MarketRules, newStop, exitPx float6
 
 // Manage asks each due position's manager and applies its decision.
 func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lineup) (int, float64, []string) {
+	ctx, span := tracing.Start(ctx, "manager.pass")
+	defer span.End()
 	open, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, PaperStatus: "open", Kind: store.KindTeam})
 	if err != nil {
 		return 0, 0, []string{err.Error()}

@@ -513,4 +513,8 @@ ALTER TABLE agent_decisions ADD COLUMN retries INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE agent_decisions ADD COLUMN fallback_used INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE agent_decisions ADD COLUMN primary_model TEXT NOT NULL DEFAULT '';
 `,
+	// 18: the Cloud Trace id of each round (links the database to traces).
+	`
+ALTER TABLE rounds ADD COLUMN trace_id TEXT NOT NULL DEFAULT '';
+`,
 }

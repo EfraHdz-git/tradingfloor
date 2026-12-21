@@ -9,6 +9,7 @@ import (
 
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
+	"github.com/EfraHdz-git/tradingbud/internal/tracing"
 )
 
 // Proposal is what the Risk Engine is asked to authorize.
@@ -88,6 +89,18 @@ func positionRisk(ctx context.Context, b brokers.Client, p capital.Position, acc
 // tightens the stop: it shrinks the size, and refuses when even the
 // broker's minimum size would risk too much.
 func Evaluate(ctx context.Context, b brokers.Client, pol Policy, pr Proposal, todayPnL float64, tradesToday int,
+	now time.Time) (v *Verdict, err error) {
+	ctx, span := tracing.Start(ctx, "risk.evaluate", tracing.S("epic", pr.Epic), tracing.S("direction", pr.Direction))
+	defer func() {
+		if v != nil {
+			span.SetAttributes(tracing.B("allowed", v.Allowed), tracing.F("size", v.Size), tracing.F("risk_pct", v.RiskPct))
+		}
+		tracing.End(span, err)
+	}()
+	return evaluate(ctx, b, pol, pr, todayPnL, tradesToday, now)
+}
+
+func evaluate(ctx context.Context, b brokers.Client, pol Policy, pr Proposal, todayPnL float64, tradesToday int,
 	now time.Time) (*Verdict, error) {
 	v := &Verdict{At: now.UTC()}
 	m, err := b.Market(ctx, pr.Epic)
