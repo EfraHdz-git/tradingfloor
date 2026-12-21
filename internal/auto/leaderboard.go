@@ -58,6 +58,77 @@ type Leaderboard struct {
 	Committee    CommitteeStats `json:"committee"`
 	Rounds       int            `json:"rounds"`
 	CostUSD      float64        `json:"cost_usd"`
+	// Baselines are non-AI contenders on the same rounds (screener rule, coin flip).
+	Baselines []BaselineStats `json:"baselines"`
+	// Roles break results down by agent role and model: the best discovery
+	// model may not be the best confirmation or manager model.
+	Roles []RoleStats `json:"roles"`
+}
+
+// BaselineStats are a baseline's paper results.
+type BaselineStats struct {
+	Name         string  `json:"name"`
+	Trades       int     `json:"trades"`
+	Closed       int     `json:"closed"`
+	TotalR       float64 `json:"total_r"`
+	AvgR         float64 `json:"avg_r"`
+	WinRatePct   float64 `json:"win_rate_pct"`
+	ProfitFactor float64 `json:"profit_factor"`
+	MaxDrawdownR float64 `json:"max_drawdown_r"`
+}
+
+// rStats summarizes a sequence of R results.
+func rStats(rs []float64) (total, avg, winPct, pf, dd float64) {
+	var wins int
+	var gross, loss, peak, cum float64
+	for _, r := range rs {
+		total += r
+		if r > 0 {
+			wins++
+			gross += r
+		} else {
+			loss -= r
+		}
+		cum += r
+		peak = math.Max(peak, cum)
+		dd = math.Max(dd, peak-cum)
+	}
+	if len(rs) > 0 {
+		avg, winPct = total/float64(len(rs)), 100*float64(wins)/float64(len(rs))
+	}
+	if loss > 0 {
+		pf = gross / loss
+	}
+	return round(total, 3), round(avg, 3), round(winPct, 1), round(pf, 2), round(dd, 3)
+}
+
+func baselineStats(base []*store.Proposal) []BaselineStats {
+	by := map[string]*BaselineStats{}
+	rs := map[string][]float64{}
+	var names []string
+	for _, p := range base {
+		b := by[p.Team]
+		if b == nil {
+			b = &BaselineStats{Name: p.Team}
+			by[p.Team] = b
+			names = append(names, p.Team)
+		}
+		if p.PaperStatus != "missed" && p.PaperStatus != "none" {
+			b.Trades++
+		}
+		if p.PaperStatus == "closed" && p.R != nil {
+			b.Closed++
+			rs[p.Team] = append(rs[p.Team], *p.R)
+		}
+	}
+	sort.Strings(names)
+	out := make([]BaselineStats, 0, len(names))
+	for _, n := range names {
+		b := *by[n]
+		b.TotalR, b.AvgR, b.WinRatePct, b.ProfitFactor, b.MaxDrawdownR = rStats(rs[n])
+		out = append(out, b)
+	}
+	return out
 }
 
 func pct(xs []int64, q float64) int64 {
@@ -83,9 +154,18 @@ func rOf(p *store.Proposal) (float64, bool) {
 
 // Board computes the season's leaderboard.
 func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard, error) {
-	props, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, Season: s.Number})
+	all, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, Season: s.Number})
 	if err != nil {
 		return nil, err
+	}
+	var props, base []*store.Proposal
+	for _, p := range all {
+		switch p.Kind {
+		case store.KindTeam, "":
+			props = append(props, p)
+		case store.KindRule, store.KindRandom:
+			base = append(base, p)
+		}
 	}
 	rounds, err := e.Store.Rounds(ctx, uid, s.StartedAt.Add(-1), "", 100000)
 	if err != nil {
@@ -205,6 +285,8 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 		champ = s.Seed
 	}
 	lb.Champion = champ
+	lb.Baselines = baselineStats(base)
+	lb.Roles = e.roleStats(ctx, uid, s, all)
 
 	// Judge the judge, on settled rounds only.
 	c := &lb.Committee

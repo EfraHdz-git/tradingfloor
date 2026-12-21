@@ -71,7 +71,21 @@ type Proposal struct {
 	Milestone      int             `json:"milestone"`              // highest progress level reviewed (1=50%, 2=70%, 3=90%)
 	Reviews        int             `json:"manager_reviews"`
 	LastReviewAt   *time.Time      `json:"last_review_at,omitempty"`
+	// Kind: team (a team's final idea), discovery (its discovery agent's
+	// original idea when confirmation rejected or changed it), rule and random
+	// (baselines), unmanaged (a team trade's twin the manager never touches).
+	Kind      string    `json:"kind"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// Proposal kinds.
+const (
+	KindTeam      = "team"
+	KindDiscovery = "discovery"
+	KindRule      = "rule"
+	KindRandom    = "random"
+	KindUnmanaged = "unmanaged"
+)
 
 func jsonOr(b json.RawMessage, def string) string {
 	if len(b) == 0 {
@@ -180,11 +194,15 @@ func (s *Store) SaveProposal(ctx context.Context, p *Proposal) error {
 	if p.ID == "" {
 		p.ID, p.CreatedAt = NewID("prp"), now
 	}
+	if p.Kind == "" {
+		p.Kind = KindTeam
+	}
+	p.UpdatedAt = now
 	_, err := s.db.ExecContext(ctx, `INSERT INTO proposals (id, round_id, user_id, season, team, label, epic, action, entry,
 		entry_min, entry_max, stop, target, max_hold_min, confidence, thesis, detail, judge_score, committee_score, winner, valid,
 		cost_usd, latency_ms, paper_status, hold_until, checked_until, exit, exit_reason, r, closed_at, created_at,
-		init_stop, milestone, reviews, last_review_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		init_stop, milestone, reviews, last_review_at, kind, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET label = excluded.label, action = excluded.action, entry = excluded.entry,
 		entry_min = excluded.entry_min, entry_max = excluded.entry_max, stop = excluded.stop, target = excluded.target,
 		max_hold_min = excluded.max_hold_min, confidence = excluded.confidence, thesis = excluded.thesis, detail = excluded.detail,
@@ -193,21 +211,23 @@ func (s *Store) SaveProposal(ctx context.Context, p *Proposal) error {
 		paper_status = excluded.paper_status, hold_until = excluded.hold_until, checked_until = excluded.checked_until,
 		exit = excluded.exit, exit_reason = excluded.exit_reason, r = excluded.r, closed_at = excluded.closed_at,
 		init_stop = excluded.init_stop, milestone = excluded.milestone, reviews = excluded.reviews,
-		last_review_at = excluded.last_review_at`,
+		last_review_at = excluded.last_review_at, updated_at = excluded.updated_at`,
 		p.ID, p.RoundID, p.UserID, p.Season, p.Team, p.Label, p.Epic, p.Action, p.Entry, p.EntryMin, p.EntryMax, p.Stop,
 		p.Target, p.MaxHoldMin, p.Confidence, p.Thesis, jsonOr(p.Detail, "{}"), p.JudgeScore, p.CommitteeScore, p.Winner,
 		p.Valid, p.CostUSD, p.LatencyMs, p.PaperStatus, unix(p.HoldUntil), unix(p.CheckedUntil), p.Exit, p.ExitReason, p.R,
-		unix(p.ClosedAt), p.CreatedAt.Unix(), p.InitStop, p.Milestone, p.Reviews, unix(p.LastReviewAt))
+		unix(p.ClosedAt), p.CreatedAt.Unix(), p.InitStop, p.Milestone, p.Reviews, unix(p.LastReviewAt), p.Kind, now.Unix())
 	return err
 }
 
 const proposalCols = `id, round_id, user_id, season, team, label, epic, action, entry, entry_min, entry_max, stop, target,
 	max_hold_min, confidence, thesis, detail, judge_score, committee_score, winner, valid, cost_usd, latency_ms, paper_status,
-	hold_until, checked_until, exit, exit_reason, r, closed_at, created_at, init_stop, milestone, reviews, last_review_at`
+	hold_until, checked_until, exit, exit_reason, r, closed_at, created_at, init_stop, milestone, reviews, last_review_at, kind,
+	updated_at`
 
 // ProposalFilter selects proposals; empty fields match everything.
 type ProposalFilter struct {
 	UserID, RoundID, PaperStatus string
+	Kind                         string // empty: every kind
 	Season                       int
 	Since                        time.Time
 	Limit                        int
@@ -221,7 +241,8 @@ func (s *Store) Proposals(ctx context.Context, f ProposalFilter) ([]*Proposal, e
 		v   any
 		on  bool
 	}{{"user_id", f.UserID, f.UserID != ""}, {"round_id", f.RoundID, f.RoundID != ""},
-		{"paper_status", f.PaperStatus, f.PaperStatus != ""}, {"season", f.Season, f.Season > 0}} {
+		{"paper_status", f.PaperStatus, f.PaperStatus != ""}, {"season", f.Season, f.Season > 0},
+		{"kind", f.Kind, f.Kind != ""}} {
 		if c.on {
 			q += ` AND ` + c.col + ` = ?`
 			args = append(args, c.v)
@@ -241,17 +262,17 @@ func (s *Store) Proposals(ctx context.Context, f ProposalFilter) ([]*Proposal, e
 		var detail string
 		var js, cs, exit, r sql.NullFloat64
 		var hold, checked, closed, reviewed sql.NullInt64
-		var created int64
+		var created, updated int64
 		if err := rows.Scan(&p.ID, &p.RoundID, &p.UserID, &p.Season, &p.Team, &p.Label, &p.Epic, &p.Action, &p.Entry, &p.EntryMin,
 			&p.EntryMax, &p.Stop, &p.Target, &p.MaxHoldMin, &p.Confidence, &p.Thesis, &detail, &js, &cs, &p.Winner, &p.Valid,
 			&p.CostUSD, &p.LatencyMs, &p.PaperStatus, &hold, &checked, &exit, &p.ExitReason, &r, &closed, &created,
-			&p.InitStop, &p.Milestone, &p.Reviews, &reviewed); err != nil {
+			&p.InitStop, &p.Milestone, &p.Reviews, &reviewed, &p.Kind, &updated); err != nil {
 			return nil, err
 		}
 		p.Detail = json.RawMessage(detail)
 		p.JudgeScore, p.CommitteeScore, p.Exit, p.R = floatPtr(js), floatPtr(cs), floatPtr(exit), floatPtr(r)
 		p.HoldUntil, p.CheckedUntil, p.ClosedAt = timePtr(hold), timePtr(checked), timePtr(closed)
-		p.CreatedAt, p.LastReviewAt = time.Unix(created, 0).UTC(), timePtr(reviewed)
+		p.CreatedAt, p.LastReviewAt, p.UpdatedAt = time.Unix(created, 0).UTC(), timePtr(reviewed), time.Unix(updated, 0).UTC()
 		out = append(out, &p)
 	}
 	return out, rows.Err()
@@ -263,4 +284,27 @@ func (s *Store) ProviderCost(ctx context.Context, provider string, since time.Ti
 	err := s.db.QueryRowContext(ctx, `SELECT SUM(cost_usd) FROM agent_decisions WHERE provider = ? AND created_at >= ?`,
 		provider, since.Unix()).Scan(&c)
 	return c.Float64, err
+}
+
+// RiskCheck is one Risk Engine verdict, kept for audit and evaluation.
+type RiskCheck struct {
+	ID, UserID, RoundID, ProposalID, Epic, Direction string
+	Allowed                                          bool
+	Verdict                                          any
+	Overrides                                        []string
+	LatencyUs                                        int64
+	CreatedAt                                        time.Time
+}
+
+func (s *Store) SaveRiskCheck(ctx context.Context, c *RiskCheck) error {
+	if c.ID == "" {
+		c.ID = NewID("rsk")
+	}
+	c.CreatedAt = s.now().UTC()
+	v, _ := json.Marshal(c.Verdict)
+	o, _ := json.Marshal(c.Overrides)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO risk_checks (id, user_id, round_id, proposal_id, epic, direction, allowed, verdict,
+		overrides, latency_us, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.UserID, c.RoundID, c.ProposalID, c.Epic,
+		c.Direction, c.Allowed, string(v), string(o), c.LatencyUs, c.CreatedAt.Unix())
+	return err
 }

@@ -405,4 +405,35 @@ ALTER TABLE proposals ADD COLUMN milestone INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE proposals ADD COLUMN reviews INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE proposals ADD COLUMN last_review_at INTEGER;
 `,
+	// 12: evaluation data. Full inference records, proposal kinds (team ideas,
+	// counterfactuals, baselines, unmanaged twins), change times for export,
+	// and every Risk Engine verdict.
+	`
+ALTER TABLE agent_decisions ADD COLUMN team TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_decisions ADD COLUMN role TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_decisions ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_decisions ADD COLUMN cached_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_decisions ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_decisions ADD COLUMN schema_status TEXT NOT NULL DEFAULT '';
+ALTER TABLE proposals ADD COLUMN kind TEXT NOT NULL DEFAULT 'team';
+ALTER TABLE proposals ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX proposals_updated ON proposals(updated_at);
+CREATE INDEX rounds_updated ON rounds(updated_at);
+CREATE INDEX executions_updated ON executions(updated_at);
+
+CREATE TABLE risk_checks (
+    id           TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL,
+    round_id     TEXT NOT NULL DEFAULT '',
+    proposal_id  TEXT NOT NULL DEFAULT '',
+    epic         TEXT NOT NULL,
+    direction    TEXT NOT NULL,
+    allowed      INTEGER NOT NULL,
+    verdict      TEXT NOT NULL,                     -- JSON Verdict
+    overrides    TEXT NOT NULL DEFAULT '[]',
+    latency_us   INTEGER NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL
+);
+CREATE INDEX risk_checks_time ON risk_checks(created_at);
+`,
 }

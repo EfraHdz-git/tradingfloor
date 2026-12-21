@@ -158,6 +158,12 @@ type AgentDecision struct {
 	Status        string    `json:"status"`
 	Error         string    `json:"error,omitempty"`
 	CreatedAt     time.Time `json:"created_at"`
+	Team          string    `json:"team,omitempty"`
+	Role          string    `json:"role,omitempty"`
+	Effort        string    `json:"effort,omitempty"`
+	CachedTokens  int       `json:"cached_tokens"`
+	ReasonTokens  int       `json:"reasoning_tokens"`
+	SchemaStatus  string    `json:"schema_status,omitempty"` // PASS, FAIL or empty when not reached
 }
 
 func (s *Store) SaveDecision(ctx context.Context, d *AgentDecision) error {
@@ -167,18 +173,21 @@ func (s *Store) SaveDecision(ctx context.Context, d *AgentDecision) error {
 	d.CreatedAt = s.now().UTC()
 	out, _ := json.Marshal(d.Output)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_decisions (id, user_id, candidate_id, agent, epic, provider, model,
-		prompt_version, verdict, output, in_tokens, out_tokens, cost_usd, latency_ms, status, error, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		prompt_version, verdict, output, in_tokens, out_tokens, cost_usd, latency_ms, status, error, created_at, team, role, effort,
+		cached_tokens, reasoning_tokens, schema_status)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.ID, d.UserID, nullable(d.CandidateID), d.Agent, d.Epic, d.Provider, d.Model, d.PromptVersion, d.Verdict, string(out),
-		d.InTokens, d.OutTokens, d.CostUSD, d.LatencyMs, d.Status, d.Error, d.CreatedAt.Unix())
+		d.InTokens, d.OutTokens, d.CostUSD, d.LatencyMs, d.Status, d.Error, d.CreatedAt.Unix(), d.Team, d.Role, d.Effort,
+		d.CachedTokens, d.ReasonTokens, d.SchemaStatus)
 	return err
 }
 
 // Decisions lists model calls since t, newest first.
 func (s *Store) Decisions(ctx context.Context, userID string, since time.Time, limit int) ([]AgentDecision, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, COALESCE(candidate_id, ''), agent, epic, provider, model, prompt_version,
-		verdict, output, in_tokens, out_tokens, cost_usd, latency_ms, status, error, created_at FROM agent_decisions
-		WHERE user_id = ? AND created_at >= ? ORDER BY created_at DESC LIMIT ?`, userID, since.Unix(), limit)
+		verdict, output, in_tokens, out_tokens, cost_usd, latency_ms, status, error, created_at, team, role, effort,
+		cached_tokens, reasoning_tokens, schema_status FROM agent_decisions
+		WHERE (? = '' OR user_id = ?) AND created_at >= ? ORDER BY created_at DESC LIMIT ?`, userID, userID, since.Unix(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +198,8 @@ func (s *Store) Decisions(ctx context.Context, userID string, since time.Time, l
 		var o string
 		var created int64
 		if err := rows.Scan(&d.ID, &d.CandidateID, &d.Agent, &d.Epic, &d.Provider, &d.Model, &d.PromptVersion, &d.Verdict, &o,
-			&d.InTokens, &d.OutTokens, &d.CostUSD, &d.LatencyMs, &d.Status, &d.Error, &created); err != nil {
+			&d.InTokens, &d.OutTokens, &d.CostUSD, &d.LatencyMs, &d.Status, &d.Error, &created, &d.Team, &d.Role, &d.Effort,
+			&d.CachedTokens, &d.ReasonTokens, &d.SchemaStatus); err != nil {
 			return nil, err
 		}
 		var m map[string]any

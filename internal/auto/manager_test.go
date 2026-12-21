@@ -43,3 +43,13 @@ func TestManagerPacingAndStopRule(t *testing.T) {
 		t.Fatalf("R %v want 2", p.R)
 	}
 }
+
+func TestGroundingFlagsInventedPrices(t *testing.T) {
+	snap := "Now: bid 2649.7, offer 2650. Hourly last swing high 2661.4, last swing low 2631.2. RSI14 61."
+	d := discovery{Thesis: "Rejection at 2661 after testing 2661.4; RSI 61", Invalidation: "close below 2631.2",
+		Evidence: []string{"broke 2655.9 resistance"}}
+	g := grounding(d, snap, 2650)
+	if g.PriceClaims != 4 || g.Unverified != 1 || g.Values[0] != 2655.9 {
+		t.Fatalf("%+v", g)
+	}
+}

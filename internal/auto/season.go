@@ -388,9 +388,17 @@ func (e *Engine) record(ctx context.Context, uid, roundID, agent, epic string, r
 	}
 	d := &store.AgentDecision{UserID: uid, CandidateID: roundID, Agent: agent, Epic: epic, Provider: res.Route.Provider,
 		Model: res.Route.Model, PromptVersion: PromptVersion, InTokens: res.Usage.In, OutTokens: res.Usage.Out,
-		CostUSD: res.CostUSD, LatencyMs: res.Latency.Milliseconds(), Status: "ok"}
+		CostUSD: res.CostUSD, LatencyMs: res.Latency.Milliseconds(), Status: "ok", Effort: res.Route.Effort,
+		CachedTokens: res.Usage.CachedIn, ReasonTokens: res.Usage.Reasoning}
+	d.Team, d.Role = agent, agent
+	if i := strings.Index(agent, ":"); i >= 0 {
+		d.Team, d.Role = agent[:i], agent[i+1:]
+	} else {
+		d.Team = ""
+	}
 	if len(res.JSON) > 0 {
 		d.Output = res.JSON
+		d.SchemaStatus = "PASS"
 	}
 	switch {
 	case errors.Is(err, ai.ErrBudget):
@@ -398,7 +406,7 @@ func (e *Engine) record(ctx context.Context, uid, roundID, agent, epic string, r
 	case err != nil:
 		d.Status, d.Error = "error", clipText(err.Error(), 500)
 		if strings.Contains(err.Error(), "invalid JSON") {
-			d.Status = "invalid"
+			d.Status, d.SchemaStatus = "invalid", "FAIL"
 		}
 	}
 	if serr := e.Store.SaveDecision(ctx, d); serr != nil && e.Log != nil {
@@ -468,11 +476,22 @@ func levelsOK(i idea, bid, offer float64) error {
 }
 
 // teamProposal runs one team's discovery and confirmation on the snapshot.
-func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t Team, snap string, m *capital.MarketRules) *store.Proposal {
-	p := &store.Proposal{RoundID: r.ID, UserID: uid, Season: r.Season, Team: t.Name, Epic: r.Epic, Action: "NONE",
-		Valid: true, PaperStatus: "none"}
+// It also returns the discovery agent's original idea when confirmation
+// rejected or changed it, so that idea can be paper-traded as a
+// counterfactual (was the confirmation right?).
+func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t Team, snap string,
+	m *capital.MarketRules) (p, original *store.Proposal) {
+	p = &store.Proposal{RoundID: r.ID, UserID: uid, Season: r.Season, Team: t.Name, Epic: r.Epic, Action: "NONE",
+		Valid: true, PaperStatus: "none", Kind: store.KindTeam}
 	detail := map[string]any{}
 	defer func() { p.Detail, _ = json.Marshal(detail) }()
+	originalOf := func(d discovery, why string) *store.Proposal {
+		o := &store.Proposal{RoundID: r.ID, UserID: uid, Season: r.Season, Team: t.Name, Epic: r.Epic, Action: d.Action,
+			EntryMin: d.EntryMin, EntryMax: d.EntryMax, Stop: d.Stop, Target: d.Target, MaxHoldMin: min(max(d.MaxHold, 15), 1440),
+			Confidence: d.Confidence, Thesis: d.Thesis, Valid: true, PaperStatus: "none", Kind: store.KindDiscovery}
+		o.Detail, _ = json.Marshal(map[string]any{"why": why})
+		return o
+	}
 
 	res, err := e.AI.Call(ctx, t.Discovery, ai.Request{System: discoverySystem, Prompt: snap, Schema: discoverySchema,
 		MaxTokens: 8000})
@@ -485,16 +504,17 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 	}
 	if err != nil {
 		p.Valid, p.Thesis = false, "discovery failed: "+clipText(err.Error(), 300)
-		return p
+		return p, nil
 	}
 	detail["discovery"] = d
+	detail["grounding"] = grounding(d, snap, (m.Bid+m.Offer)/2)
 	p.Confidence, p.Thesis = d.Confidence, d.Thesis
 	if d.Action == "NONE" {
-		return p
+		return p, nil
 	}
 	if err := levelsOK(d.idea, m.Bid, m.Offer); err != nil {
 		p.Thesis = "discovery proposal discarded (" + err.Error() + "): " + d.Thesis
-		return p
+		return p, nil
 	}
 	prop, _ := json.Marshal(d)
 	res, err = e.AI.Call(ctx, t.Confirmation, ai.Request{System: confirmationSystem,
@@ -508,15 +528,16 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 	}
 	if err != nil {
 		p.Valid, p.Thesis = false, "confirmation failed: "+clipText(err.Error(), 300)
-		return p
+		return p, nil
 	}
 	detail["confirmation"] = c
 	final := d.idea
 	switch c.Verdict {
 	case "REJECT":
 		p.Thesis = "rejected by confirmation: " + c.Reason
-		return p
+		return p, originalOf(d, "rejected")
 	case "ADJUST":
+		original = originalOf(d, "adjusted")
 		final.EntryMin, final.EntryMax, final.Stop, final.Target = c.EntryMin, c.EntryMax, c.Stop, c.Target
 		if c.MaxHold > 0 {
 			final.MaxHold = c.MaxHold
@@ -525,7 +546,7 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 	}
 	if err := levelsOK(final, m.Bid, m.Offer); err != nil {
 		p.Thesis = "adjusted proposal discarded (" + err.Error() + "): " + d.Thesis
-		return p
+		return p, originalOf(d, "adjusted into invalid levels")
 	}
 	final.MaxHold = min(max(final.MaxHold, 15), 1440)
 	p.Action, p.EntryMin, p.EntryMax, p.Stop, p.Target = final.Action, final.EntryMin, final.EntryMax, final.Stop, final.Target
@@ -533,7 +554,64 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 	if c.Reason != "" {
 		p.Thesis = d.Thesis + " | Confirmation: " + c.Reason
 	}
-	return p
+	return p, original
+}
+
+// openPaper opens a paper trade at the live bid/offer, or marks it missed
+// when the price is outside its entry range.
+func openPaper(p *store.Proposal, q *capital.Quote, qerr error, now time.Time) {
+	if qerr != nil || q == nil {
+		p.PaperStatus, p.ExitReason = "missed", "no quote"
+		return
+	}
+	px := q.Offer
+	if p.Action == "SELL" {
+		px = q.Bid
+	}
+	if px < p.EntryMin || px > p.EntryMax {
+		p.PaperStatus, p.ExitReason = "missed", fmt.Sprintf("price %s left the entry range", num(px))
+		return
+	}
+	hold := now.UTC().Add(time.Duration(p.MaxHoldMin) * time.Minute)
+	opened := now.UTC()
+	p.Entry, p.PaperStatus, p.HoldUntil, p.CheckedUntil, p.InitStop = px, "open", &hold, &opened, p.Stop
+}
+
+// Baseline names on the leaderboard.
+const (
+	BaselineRule   = "baseline-rule"
+	BaselineRandom = "baseline-random"
+)
+
+// baselines are the non-AI contenders of a round: the screener rule's own
+// direction and a coin flip, both with a 1 ATR(1h) stop, a 1.5 ATR target and
+// a 4-hour hold. They show what the AI adds over no AI at all.
+func (e *Engine) baselines(ctx context.Context, b brokers.Client, r *store.Round, uid string, h Hit,
+	m *capital.MarketRules) []*store.Proposal {
+	v, err := view(ctx, b, r.Epic)
+	if err != nil || v.ATRH <= 0 {
+		return nil
+	}
+	mk := func(team, kind, dir, why string) *store.Proposal {
+		sign, px := 1.0, m.Offer
+		if dir == "SELL" {
+			sign, px = -1, m.Bid
+		}
+		p := &store.Proposal{RoundID: r.ID, UserID: uid, Season: r.Season, Team: team, Epic: r.Epic, Action: dir,
+			EntryMin: px - v.ATR15, EntryMax: px + v.ATR15, Stop: px - sign*v.ATRH, Target: px + sign*1.5*v.ATRH, MaxHoldMin: 240,
+			Thesis: why, Valid: true, PaperStatus: "none", Kind: kind}
+		return p
+	}
+	var out []*store.Proposal
+	if h.Direction != "" {
+		out = append(out, mk(BaselineRule, store.KindRule, h.Direction, "screener rule: "+h.Reason))
+	}
+	dir := "BUY"
+	if randInt(2) == 1 {
+		dir = "SELL"
+	}
+	out = append(out, mk(BaselineRandom, store.KindRandom, dir, "random direction"))
+	return out
 }
 
 // blindText is how proposals are shown to judges and the committee.
@@ -592,12 +670,13 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 
 	// Teams think independently, in parallel, on the same snapshot.
 	props := make([]*store.Proposal, len(teams))
+	originals := make([]*store.Proposal, len(teams))
 	var wg sync.WaitGroup
 	for i, t := range teams {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			props[i] = e.teamProposal(ctx, uid, r, t, snap, m)
+			props[i], originals[i] = e.teamProposal(ctx, uid, r, t, snap, m)
 			props[i].Label = label[t.Name]
 		}()
 	}
@@ -728,24 +807,27 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 		r.WinnerTeam = winner.Team
 	}
 
-	// Paper trades for every trading proposal, at the live bid/offer.
+	// Paper trades for every trading proposal (the winner's too), every
+	// counterfactual discovery idea and both baselines, at the live bid/offer.
+	// Each team trade also gets an unmanaged twin to measure the manager.
 	q, qerr := b.Quote(ctx, r.Epic)
+	var extra []*store.Proposal
+	for _, o := range originals {
+		if o != nil {
+			extra = append(extra, o)
+		}
+	}
+	extra = append(extra, e.baselines(ctx, b, r, uid, h, m)...)
+	for _, p := range append(append([]*store.Proposal{}, trading...), extra...) {
+		openPaper(p, q, qerr, now)
+	}
 	for _, p := range trading {
-		if qerr != nil {
-			p.PaperStatus, p.ExitReason = "missed", "no quote"
-			continue
+		if p.PaperStatus == "open" {
+			twin := *p
+			twin.ID, twin.Kind, twin.Label, twin.Winner, twin.Detail = "", store.KindUnmanaged, "", false, nil
+			twin.JudgeScore, twin.CommitteeScore, twin.CostUSD, twin.LatencyMs = nil, nil, 0, 0
+			extra = append(extra, &twin)
 		}
-		px := q.Offer
-		if p.Action == "SELL" {
-			px = q.Bid
-		}
-		if px < p.EntryMin || px > p.EntryMax {
-			p.PaperStatus, p.ExitReason = "missed", fmt.Sprintf("price %s left the entry range", num(px))
-			continue
-		}
-		hold := now.UTC().Add(time.Duration(p.MaxHoldMin) * time.Minute)
-		opened := now.UTC()
-		p.Entry, p.PaperStatus, p.HoldUntil, p.CheckedUntil, p.InitStop = px, "open", &hold, &opened, p.Stop
 	}
 	detail, _ := json.Marshal(map[string]any{"judges": judgeDetail})
 	for _, p := range props {
@@ -758,6 +840,11 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 			d["round_judges"] = json.RawMessage(detail)
 			p.Detail, _ = json.Marshal(d)
 		}
+		if err := e.Store.SaveProposal(ctx, p); err != nil {
+			return r, err
+		}
+	}
+	for _, p := range extra {
 		if err := e.Store.SaveProposal(ctx, p); err != nil {
 			return r, err
 		}
@@ -829,8 +916,13 @@ func (e *Engine) liveOpen(ctx context.Context, uid string, b brokers.Client, pol
 		return nil, err
 	}
 	entry := (w.EntryMin + w.EntryMax) / 2
+	t0 := time.Now()
 	v, err := Evaluate(ctx, b, pol, Proposal{Epic: w.Epic, Direction: w.Action, Entry: entry, Stop: w.Stop, Target: w.Target,
 		Overrides: overrides}, pnl, trades, e.now())
+	if v != nil {
+		_ = e.Store.SaveRiskCheck(ctx, &store.RiskCheck{UserID: uid, RoundID: r.ID, ProposalID: w.ID, Epic: w.Epic,
+			Direction: w.Action, Allowed: v.Allowed, Verdict: v, Overrides: overrides, LatencyUs: time.Since(t0).Microseconds()})
+	}
 	if err != nil {
 		r.LiveStatus, r.LiveNote = "failed", "risk check: "+err.Error()
 		return nil, err

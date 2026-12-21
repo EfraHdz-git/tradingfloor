@@ -114,7 +114,7 @@ func checkStop(p *store.Proposal, m *capital.MarketRules, newStop, exitPx float6
 
 // Manage asks each due position's manager and applies its decision.
 func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lineup) (int, float64, []string) {
-	open, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, PaperStatus: "open"})
+	open, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, PaperStatus: "open", Kind: store.KindTeam})
 	if err != nil {
 		return 0, 0, []string{err.Error()}
 	}

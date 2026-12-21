@@ -75,12 +75,16 @@ func (o *OpenAI) Generate(ctx context.Context, model, effort string, req Request
 			InputDetails struct {
 				Cached int `json:"cached_tokens"`
 			} `json:"input_tokens_details"`
+			OutputDetails struct {
+				Reasoning int `json:"reasoning_tokens"`
+			} `json:"output_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return nil, Usage{}, err
 	}
-	u := Usage{In: r.Usage.Input, CachedIn: r.Usage.InputDetails.Cached, Out: r.Usage.Output}
+	u := Usage{In: r.Usage.Input, CachedIn: r.Usage.InputDetails.Cached, Out: r.Usage.Output,
+		Reasoning: r.Usage.OutputDetails.Reasoning}
 	if r.Status != "" && r.Status != "completed" {
 		reason := r.Status
 		if r.IncompleteDetails != nil {

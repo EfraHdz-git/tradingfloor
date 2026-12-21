@@ -118,7 +118,7 @@ func (g *Gemini) Generate(ctx context.Context, model, effort string, req Request
 		return nil, Usage{}, err
 	}
 	m := r.UsageMetadata
-	u := Usage{In: m.Prompt, CachedIn: m.Cached, Out: m.Output + m.Thoughts}
+	u := Usage{In: m.Prompt, CachedIn: m.Cached, Out: m.Output + m.Thoughts, Reasoning: m.Thoughts}
 	if len(r.Candidates) == 0 {
 		return nil, u, fmt.Errorf("gemini: no answer")
 	}

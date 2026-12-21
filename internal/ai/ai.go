@@ -44,6 +44,7 @@ type Request struct {
 // Usage counts tokens; Out includes reasoning tokens (billed as output).
 type Usage struct {
 	In, CachedIn, Out int
+	Reasoning         int // part of Out spent on reasoning, when the provider reports it
 }
 
 // Result is a provider's answer plus what it cost.

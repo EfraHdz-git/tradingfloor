@@ -160,7 +160,7 @@ func TestRoundEndToEnd(t *testing.T) {
 			t.Fatal("the gemini judge graded its own proposal")
 		}
 	}
-	props, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID})
+	props, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID, Kind: store.KindTeam})
 	open := 0
 	for _, p := range props {
 		if p.PaperStatus == "open" {
@@ -196,6 +196,21 @@ func TestRoundEndToEnd(t *testing.T) {
 	c := lb.Committee
 	if c.Rounds != 1 || !c.BeatsRandom || !c.BeatsChampion || c.ChampionR > -0.9 {
 		t.Fatalf("committee %+v", c)
+	}
+	var random, confirm, disc bool
+	for _, bl := range lb.Baselines {
+		random = random || (bl.Name == BaselineRandom && bl.Trades == 1)
+	}
+	for _, rs := range lb.Roles {
+		confirm = confirm || (rs.Role == "confirmation" && rs.Confirms > 0)
+		disc = disc || (rs.Role == "discovery" && rs.Calls > 0 && rs.TradeRatePct > 0)
+	}
+	if !random || !confirm || !disc {
+		t.Fatalf("baselines %+v roles %+v", lb.Baselines, lb.Roles)
+	}
+	unmanaged, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID, Kind: store.KindUnmanaged})
+	if len(unmanaged) != 2 {
+		t.Fatalf("each opened team trade needs an unmanaged twin, got %d", len(unmanaged))
 	}
 	if lb.Champion != "openai" {
 		t.Fatalf("champion before 30 trades must be the seed, got %s", lb.Champion)
@@ -285,7 +300,7 @@ func TestManagerMovesWinnerLiveAndPaperTogether(t *testing.T) {
 	if n == 0 || len(b.updates) != 1 || b.updates[0] != 2650 {
 		t.Fatalf("reviewed %d, broker updates %v", n, b.updates)
 	}
-	ps, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID})
+	ps, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID, Kind: store.KindTeam})
 	for _, p := range ps {
 		if p.Team == "gemini" && (p.Stop != 2650 || p.InitStop != 2640 || p.Milestone != 1) {
 			t.Fatalf("gemini paper %+v", p)
@@ -327,7 +342,7 @@ func TestFridayReviewLetsTheManagerKeepAPositionOverTheWeekend(t *testing.T) {
 	if !weekendPrompt {
 		t.Fatal("the manager was not told it is the weekend review")
 	}
-	ps, _ := st.Proposals(ctx, store.ProposalFilter{PaperStatus: "open"})
+	ps, _ := st.Proposals(ctx, store.ProposalFilter{PaperStatus: "open", Kind: store.KindTeam})
 	for _, p := range ps {
 		if p.HoldUntil == nil || !p.HoldUntil.After(fri.Add(WeekendGap)) {
 			t.Fatalf("kept positions' time limit must move past the weekend: %+v", p.HoldUntil)

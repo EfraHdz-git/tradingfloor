@@ -17,7 +17,11 @@ type Hit struct {
 	Epic    string  `json:"epic"`
 	Reason  string  `json:"reason"`
 	Score   float64 `json:"score"`
-	Trigger string  `json:"trigger"` // screener or scout
+	Trigger string  `json:"trigger"` // screener, scout or chatgpt
+	// Direction is the screener rule's own call (the rule baseline): BUY on a
+	// break up or a bounce off a low, SELL on a break down or a rejection at a
+	// high, else the direction of the expanding bar. Empty for scout/chat.
+	Direction string `json:"direction,omitempty"`
 }
 
 // marketView is the screener's measurements of one market.
@@ -28,6 +32,7 @@ type marketView struct {
 	SwingHi, SwingLo float64
 	RSIH             float64
 	LastRange        float64 // last closed 15-minute bar
+	LastDir          float64 // +1 if that bar closed up, -1 if down
 	HourCloses       []float64
 	ChangePct        float64
 }
@@ -49,6 +54,10 @@ func view(ctx context.Context, b brokers.Client, epic string) (*marketView, erro
 	last := len(c15) - 2 // the newest bar is still forming
 	v.ATR15 = s15.ATR[last]
 	v.LastRange = c15[last].High - c15[last].Low
+	v.LastDir = 1
+	if c15[last].Close < c15[last].Open {
+		v.LastDir = -1
+	}
 	ch, err := b.Candles(ctx, epic, "HOUR", 60)
 	if err != nil || len(ch) < 30 {
 		return nil, fmt.Errorf("%s: hourly candles unavailable", epic)
@@ -83,10 +92,14 @@ func screen(v *marketView) (Hit, bool) {
 		return Hit{}, false
 	}
 	var reasons []string
-	score := 0.0
+	score, dir := 0.0, ""
 	if r := v.LastRange / v.ATR15; r >= 1.8 {
 		reasons = append(reasons, fmt.Sprintf("15-minute range %.1fx its average", r))
 		score = math.Max(score, r/1.8)
+		dir = "BUY"
+		if v.LastDir < 0 {
+			dir = "SELL"
+		}
 	}
 	for _, lv := range []struct {
 		name  string
@@ -101,15 +114,19 @@ func screen(v *marketView) (Hit, bool) {
 		case crossed && d <= 1:
 			reasons = append(reasons, fmt.Sprintf("broke the hourly %s %s", lv.name, num(lv.price)))
 			score = math.Max(score, 1.5)
+			dir = map[string]string{"swing high": "BUY", "swing low": "SELL"}[lv.name]
 		case !crossed && d <= 0.3:
 			reasons = append(reasons, fmt.Sprintf("testing the hourly %s %s", lv.name, num(lv.price)))
+			if 1+0.3-d > score {
+				dir = map[string]string{"swing high": "SELL", "swing low": "BUY"}[lv.name]
+			}
 			score = math.Max(score, 1+0.3-d)
 		}
 	}
 	if len(reasons) == 0 {
 		return Hit{}, false
 	}
-	return Hit{Epic: v.Epic, Reason: strings.Join(reasons, "; "), Score: score, Trigger: "screener"}, true
+	return Hit{Epic: v.Epic, Reason: strings.Join(reasons, "; "), Score: score, Trigger: "screener", Direction: dir}, true
 }
 
 // Screen looks at every market and returns the flagged ones, strongest first.

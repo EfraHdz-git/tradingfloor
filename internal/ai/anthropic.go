@@ -93,9 +93,10 @@ func (a *Anthropic) Generate(ctx context.Context, model, effort string, req Requ
 		return nil, Usage{}, err
 	}
 	u := Usage{
-		In:       int(msg.Usage.InputTokens + msg.Usage.CacheReadInputTokens + msg.Usage.CacheCreationInputTokens),
-		CachedIn: int(msg.Usage.CacheReadInputTokens),
-		Out:      int(msg.Usage.OutputTokens),
+		In:        int(msg.Usage.InputTokens + msg.Usage.CacheReadInputTokens + msg.Usage.CacheCreationInputTokens),
+		CachedIn:  int(msg.Usage.CacheReadInputTokens),
+		Out:       int(msg.Usage.OutputTokens),
+		Reasoning: int(msg.Usage.OutputTokensDetails.ThinkingTokens),
 	}
 	switch msg.StopReason {
 	case anthropic.BetaStopReasonRefusal:

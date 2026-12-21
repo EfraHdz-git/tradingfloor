@@ -79,6 +79,9 @@ func (e *Engine) Public(ctx context.Context) (*PublicBoard, error) {
 			Teams: map[string]string{}, LiveR: r.LiveR}
 		settled := true
 		for _, p := range r.Proposals {
+			if !shown(p) {
+				continue
+			}
 			pr.Teams[p.Team] = publicResult(p)
 			if p.PaperStatus == "open" {
 				settled = false
@@ -90,6 +93,12 @@ func (e *Engine) Public(ctx context.Context) (*PublicBoard, error) {
 	}
 	pubCache.val, pubCache.at = out, time.Now()
 	return out, nil
+}
+
+// shown: team ideas and baselines appear in round lists; counterfactuals and
+// unmanaged twins feed the evaluation only.
+func shown(p *store.Proposal) bool {
+	return p.Kind == store.KindTeam || p.Kind == store.KindRule || p.Kind == store.KindRandom || p.Kind == ""
 }
 
 func publicResult(p *store.Proposal) string {
@@ -179,10 +188,13 @@ func (e *Engine) Dashboard(ctx context.Context, uid string) (*Dashboard, error) 
 		}
 		teams := map[string]string{}
 		for _, p := range r.Proposals {
-			if p.Action != "NONE" {
+			if !shown(p) {
+				continue
+			}
+			if p.Kind == store.KindTeam && p.Action != "NONE" {
 				d.Week.TradeIdeas++
 			}
-			if p.R != nil {
+			if p.Kind == store.KindTeam && p.R != nil {
 				d.Week.PaperClosed++
 				d.Week.PaperR += *p.R
 			}
