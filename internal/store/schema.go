@@ -470,4 +470,31 @@ CREATE TABLE evaluations (
 );
 CREATE INDEX evaluations_round ON evaluations(round_id);
 `,
+	// 15: AI security. Every Model Armor verdict, and the screening latency,
+	// cost and verdict on each model call.
+	`
+CREATE TABLE security_events (
+    id           TEXT PRIMARY KEY,
+    trace_id     TEXT NOT NULL DEFAULT '',
+    agent        TEXT NOT NULL DEFAULT '',
+    provider     TEXT NOT NULL,
+    model        TEXT NOT NULL,
+    direction    TEXT NOT NULL,                     -- input, output
+    verdict      TEXT NOT NULL,                     -- PASS, MATCH, ERROR
+    filters      TEXT NOT NULL DEFAULT '[]',        -- JSON
+    template     TEXT NOT NULL DEFAULT '',
+    mode         TEXT NOT NULL DEFAULT '',
+    blocked      INTEGER NOT NULL DEFAULT 0,
+    latency_ms   INTEGER NOT NULL DEFAULT 0,
+    chars        INTEGER NOT NULL DEFAULT 0,
+    est_cost_usd REAL NOT NULL DEFAULT 0,
+    error        TEXT NOT NULL DEFAULT '',
+    created_at   INTEGER NOT NULL
+);
+CREATE INDEX security_events_time ON security_events(created_at);
+ALTER TABLE agent_decisions ADD COLUMN armor_in_ms INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_decisions ADD COLUMN armor_out_ms INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_decisions ADD COLUMN armor_cost_usd REAL NOT NULL DEFAULT 0;
+ALTER TABLE agent_decisions ADD COLUMN security_verdict TEXT NOT NULL DEFAULT '';
+`,
 }

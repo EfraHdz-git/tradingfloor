@@ -400,3 +400,82 @@ func (s *Store) EvaluationAverages(ctx context.Context, userID string, since tim
 	}
 	return sum, n, rows.Err()
 }
+
+// SecurityEvent is one Model Armor verdict on a model call.
+type SecurityEvent struct {
+	ID, TraceID, Agent, Provider, Model, Direction, Verdict, Template, Mode, Error string
+	Filters                                                                        []string
+	Blocked                                                                        bool
+	LatencyMs                                                                      int64
+	Chars                                                                          int
+	EstCostUSD                                                                     float64
+	CreatedAt                                                                      time.Time
+}
+
+func (s *Store) SaveSecurityEvent(ctx context.Context, e *SecurityEvent) error {
+	e.ID, e.CreatedAt = NewID("sec"), s.now().UTC()
+	f, _ := json.Marshal(e.Filters)
+	if e.Filters == nil {
+		f = []byte("[]")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO security_events (id, trace_id, agent, provider, model, direction, verdict, filters,
+		template, mode, blocked, latency_ms, chars, est_cost_usd, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.ID, e.TraceID, e.Agent, e.Provider, e.Model, e.Direction, e.Verdict, string(f), e.Template, e.Mode, e.Blocked, e.LatencyMs,
+		e.Chars, e.EstCostUSD, e.Error, e.CreatedAt.Unix())
+	return err
+}
+
+// SecurityEvents lists verdicts since t, newest first; onlyFlagged skips PASS.
+func (s *Store) SecurityEvents(ctx context.Context, since time.Time, onlyFlagged bool, limit int) ([]SecurityEvent, error) {
+	q := `SELECT id, trace_id, agent, provider, model, direction, verdict, filters, template, mode, blocked, latency_ms, chars,
+		est_cost_usd, error, created_at FROM security_events WHERE created_at >= ?`
+	if onlyFlagged {
+		q += ` AND verdict != 'PASS'`
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY created_at DESC LIMIT ?`, since.Unix(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SecurityEvent
+	for rows.Next() {
+		var e SecurityEvent
+		var f string
+		var c int64
+		if err := rows.Scan(&e.ID, &e.TraceID, &e.Agent, &e.Provider, &e.Model, &e.Direction, &e.Verdict, &f, &e.Template, &e.Mode,
+			&e.Blocked, &e.LatencyMs, &e.Chars, &e.EstCostUSD, &e.Error, &c); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(f), &e.Filters)
+		e.CreatedAt = time.Unix(c, 0).UTC()
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// SecurityStats counts verdicts since t.
+func (s *Store) SecurityStats(ctx context.Context, since time.Time) (map[string]int, float64, int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT verdict, COUNT(*), SUM(est_cost_usd), MAX(latency_ms) FROM security_events
+		WHERE created_at >= ? GROUP BY verdict`, since.Unix())
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	var cost float64
+	var maxLat int64
+	for rows.Next() {
+		var v string
+		var n int
+		var c float64
+		var l int64
+		if err := rows.Scan(&v, &n, &c, &l); err != nil {
+			return nil, 0, 0, err
+		}
+		out[v], cost = n, cost+c
+		if l > maxLat {
+			maxLat = l
+		}
+	}
+	return out, cost, maxLat, rows.Err()
+}

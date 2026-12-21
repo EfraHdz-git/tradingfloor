@@ -92,6 +92,18 @@ type reviewOut struct {
 	Review      map[string]any `json:"review"`
 }
 
+type securityIn struct {
+	Days int `json:"days,omitempty" jsonschema:"period in days (default 7)"`
+}
+
+type securityOut struct {
+	Days         int              `json:"days"`
+	Counts       map[string]int   `json:"verdicts"`
+	EstCostUSD   float64          `json:"estimated_cost_usd"`
+	MaxLatencyMs int64            `json:"max_screening_latency_ms"`
+	Flagged      []map[string]any `json:"flagged"`
+}
+
 type checksOut struct {
 	Providers []auto.ProviderCheck `json:"providers"`
 }
@@ -358,6 +370,31 @@ func (s *Server) addAutopilotTools(srv *mcp.Server) {
 			_ = json.Unmarshal(rv.Output, &o)
 			return nil, &reviewOut{ID: rv.ID, PeriodStart: rv.PeriodStart, PeriodEnd: rv.PeriodEnd, Model: rv.Model,
 				CostUSD: rv.CostUSD, Review: o}, nil
+		})
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "autopilot_security_events", Annotations: readOnly,
+		Description: "Owner only: Model Armor screening of every AI call (inputs and outputs, all providers): verdict counts " +
+			"(PASS, MATCH, ERROR), estimated screening cost and worst latency for the period, and the flagged calls with the " +
+			"filters that matched (prompt injection, jailbreak, malicious URLs, sensitive data, harmful content)."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in securityIn) (*mcp.CallToolResult, *securityOut, error) {
+			if _, err := s.owner(ctx, req); err != nil {
+				return toolErr(err), nil, nil
+			}
+			days := in.Days
+			if days <= 0 {
+				days = 7
+			}
+			since := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+			counts, cost, maxLat, err := s.store.SecurityStats(ctx, since)
+			if err != nil {
+				return toolErr(err), nil, nil
+			}
+			flagged, err := s.store.SecurityEvents(ctx, since, true, 50)
+			if err != nil {
+				return toolErr(err), nil, nil
+			}
+			return nil, &securityOut{Days: days, Counts: counts, EstCostUSD: cost, MaxLatencyMs: maxLat,
+				Flagged: asMaps(flagged)}, nil
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "autopilot_leaderboard", Annotations: readOnly,

@@ -85,7 +85,7 @@ func (e *Engine) Review(ctx context.Context, uid string, days int) (*store.Revie
 	prompt := fmt.Sprintf("Period: %s to %s (%d days).\n\nLeaderboard, baselines and per-role results (JSON):\n%s\n\n"+
 		"Closed team trades:\n%s\n\nWinning ideas that were not traded (rejected discovery ideas, rule baseline):\n%s\n",
 		start.Format("2006-01-02"), end.Format("2006-01-02"), days, board, strings.Join(closed, "\n"), strings.Join(missed, "\n"))
-	res, err := e.AI.Call(ctx, l.Reviewer, ai.Request{System: reviewSystem, Prompt: prompt, Schema: reviewSchema,
+	res, err := e.AI.Call(ctx, l.Reviewer, ai.Request{Agent: "reviewer", Trace: "", System: reviewSystem, Prompt: prompt, Schema: reviewSchema,
 		MaxTokens: 12000, Timeout: 5 * time.Minute})
 	e.record(ctx, uid, "", "reviewer", "", res, err)
 	if err != nil {

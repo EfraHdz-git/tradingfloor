@@ -368,7 +368,7 @@ func (e *Engine) scout(ctx context.Context, uid string, r ai.Route, views map[st
 			avail = append(avail, m)
 		}
 	}
-	res, err := e.AI.Call(ctx, r, ai.Request{System: scoutSystem, Prompt: scoutSummary(views, avail),
+	res, err := e.AI.Call(ctx, r, ai.Request{Agent: "scout", Trace: "", System: scoutSystem, Prompt: scoutSummary(views, avail),
 		Schema: scoutSchema(avail), MaxTokens: 2000, Timeout: 60 * time.Second})
 	e.record(ctx, uid, "", "scout", "", res, err)
 	if err != nil {
@@ -395,7 +395,8 @@ func (e *Engine) record(ctx context.Context, uid, roundID, agent, epic string, r
 	d := &store.AgentDecision{UserID: uid, CandidateID: roundID, Agent: agent, Epic: epic, Provider: res.Route.Provider,
 		Model: res.Route.Model, PromptVersion: PromptVersion, InTokens: res.Usage.In, OutTokens: res.Usage.Out,
 		CostUSD: res.CostUSD, LatencyMs: res.Latency.Milliseconds(), Status: "ok", Effort: res.Route.Effort,
-		CachedTokens: res.Usage.CachedIn, ReasonTokens: res.Usage.Reasoning}
+		CachedTokens: res.Usage.CachedIn, ReasonTokens: res.Usage.Reasoning, ArmorInMs: res.ArmorInMs, ArmorOutMs: res.ArmorOutMs,
+		ArmorCostUSD: res.ArmorCostUSD, Security: res.Security}
 	d.Team, d.Role = agent, agent
 	if i := strings.Index(agent, ":"); i >= 0 {
 		d.Team, d.Role = agent[:i], agent[i+1:]
@@ -409,6 +410,8 @@ func (e *Engine) record(ctx context.Context, uid, roundID, agent, epic string, r
 	switch {
 	case errors.Is(err, ai.ErrBudget):
 		d.Status, d.Error = "blocked", err.Error()
+	case errors.Is(err, ai.ErrSecurity):
+		d.Status, d.Error = "security_blocked", clipText(err.Error(), 500)
 	case err != nil:
 		d.Status, d.Error = "error", clipText(err.Error(), 500)
 		if strings.Contains(err.Error(), "invalid JSON") {
@@ -499,7 +502,7 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 		return o
 	}
 
-	res, err := e.AI.Call(ctx, t.Discovery, ai.Request{System: discoverySystem, Prompt: snap, Schema: discoverySchema,
+	res, err := e.AI.Call(ctx, t.Discovery, ai.Request{Agent: t.Name + ":discovery", Trace: r.ID, System: discoverySystem, Prompt: snap, Schema: discoverySchema,
 		MaxTokens: 8000})
 	e.record(ctx, uid, r.ID, t.Name+":discovery", r.Epic, res, err)
 	p.CostUSD += res.CostUSD
@@ -523,7 +526,7 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 		return p, nil
 	}
 	prop, _ := json.Marshal(d)
-	res, err = e.AI.Call(ctx, t.Confirmation, ai.Request{System: confirmationSystem,
+	res, err = e.AI.Call(ctx, t.Confirmation, ai.Request{Agent: t.Name + ":confirmation", Trace: r.ID, System: confirmationSystem,
 		Prompt: snap + "\n\nYour colleague's proposal (JSON):\n" + string(prop), Schema: confirmationSchema, MaxTokens: 8000})
 	e.record(ctx, uid, r.ID, t.Name+":confirmation", r.Epic, res, err)
 	p.CostUSD += res.CostUSD
@@ -712,7 +715,7 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 		if len(others) == 0 {
 			continue
 		}
-		res, err := e.AI.Call(ctx, t.Judge, ai.Request{System: judgeSystem, Prompt: snap + "\n\nProposals:\n" + blindText(others, nil),
+		res, err := e.AI.Call(ctx, t.Judge, ai.Request{Agent: t.Name + ":judge", Trace: r.ID, System: judgeSystem, Prompt: snap + "\n\nProposals:\n" + blindText(others, nil),
 			Schema: judgeSchema, MaxTokens: 3000, Timeout: 90 * time.Second})
 		e.record(ctx, uid, r.ID, t.Name+":judge", r.Epic, res, err)
 		r.CostUSD += res.CostUSD
@@ -767,7 +770,7 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 		for i, p := range trading {
 			labels[i] = p.Label
 		}
-		res, err := e.AI.Call(ctx, l.Committee, ai.Request{System: committeeSystem,
+		res, err := e.AI.Call(ctx, l.Committee, ai.Request{Agent: "committee", Trace: r.ID, System: committeeSystem,
 			Prompt: snap + "\n\nProposals:\n" + blindText(trading, avgScore), Schema: committeeSchema(labels), MaxTokens: 8000})
 		e.record(ctx, uid, r.ID, "committee", r.Epic, res, err)
 		r.CostUSD += res.CostUSD

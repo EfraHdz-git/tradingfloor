@@ -169,6 +169,30 @@ func run() error {
 	}
 	gateway := ai.NewGateway(providers...)
 	gateway.Spend = st.ProviderCost
+	// Model Armor screens every model call's untrusted input and its output
+	// (block mode by default; AI_ARMOR_MODE=inspect only records).
+	if os.Getenv("K_SERVICE") != "" {
+		gateway.Guard = ai.NewArmor(getenv("AI_ARMOR_TEMPLATE",
+			"projects/codetrend-personal-tradelab/locations/us-central1/templates/tradingbud-gateway-v1"))
+		gateway.GuardMode = getenv("AI_ARMOR_MODE", "block")
+		gateway.OnSecurity = func(ctx context.Context, ev ai.SecurityEvent) {
+			_ = st.SaveSecurityEvent(ctx, &store.SecurityEvent{TraceID: ev.Trace, Agent: ev.Agent, Provider: ev.Route.Provider,
+				Model: ev.Route.Model, Direction: ev.Direction, Verdict: ev.Verdict, Filters: ev.Filters, Template: ev.Template,
+				Mode: ev.Mode, Blocked: ev.Blocked, LatencyMs: ev.LatencyMs, Chars: ev.Chars, EstCostUSD: ev.EstCostUSD, Error: ev.Error})
+			if ev.Verdict != "PASS" {
+				log.Warn("ai security", "verdict", ev.Verdict, "direction", ev.Direction, "agent", ev.Agent, "filters", ev.Filters,
+					"blocked", ev.Blocked, "err", ev.Error)
+			}
+			if ev.Verdict == "MATCH" {
+				owners, _ := st.Owners(ctx)
+				for _, o := range owners {
+					hub.Publish(ctx, o, events.Update{Kind: "security_violation", Title: "Model Armor flagged an AI call",
+						Text: fmt.Sprintf("%s %s of %s (%s/%s) matched %s; blocked: %v. Existing broker stops are unaffected.",
+							ev.Agent, ev.Direction, ev.Trace, ev.Route.Provider, ev.Route.Model, strings.Join(ev.Filters, ", "), ev.Blocked)})
+				}
+			}
+		}
+	}
 	autopilot := &auto.Engine{Store: st, Brokers: reg, Intel: in, Pub: hub, AI: gateway, Exec: &auto.Executor{Store: st}, Log: log}
 	autopilot.Approve = tr
 	// Normal autopilot trades never ask; only a margin or daily-loss override needs the passkey.

@@ -39,6 +39,8 @@ type Request struct {
 	Schema    map[string]any
 	MaxTokens int           // output cap, thinking included; 0 = 8192
 	Timeout   time.Duration // 0 = 120 s
+	Agent     string        // who is calling (team:role), for the record
+	Trace     string        // correlation id (round id)
 }
 
 // Usage counts tokens; Out includes reasoning tokens (billed as output).
@@ -52,8 +54,12 @@ type Result struct {
 	JSON    json.RawMessage
 	Usage   Usage
 	CostUSD float64
-	Latency time.Duration
+	Latency time.Duration // model inference only
 	Route   Route
+	// Security screening of this call.
+	ArmorInMs, ArmorOutMs int64
+	ArmorCostUSD          float64
+	Security              string // PASS, MATCH, ERROR, or empty when not screened
 }
 
 // Provider is one model vendor.
@@ -102,6 +108,11 @@ type Gateway struct {
 	Budgets   map[string]float64 // USD per calendar month; 0 or missing = no cap
 	Spend     SpendFunc
 	Now       func() time.Time
+	// Guard screens inputs and outputs (Model Armor); GuardMode is block
+	// (default) or inspect (record only).
+	Guard      Screen
+	GuardMode  string
+	OnSecurity func(ctx context.Context, ev SecurityEvent)
 }
 
 func NewGateway(ps ...Provider) *Gateway {
@@ -168,6 +179,14 @@ func (g *Gateway) Call(ctx context.Context, r Route, req Request) (*Result, erro
 	}
 	cctx, cancel := context.WithTimeout(ctx, req.Timeout)
 	defer cancel()
+	// The untrusted part of the input is the prompt (snapshot, news, notes);
+	// system instructions are ours.
+	t0 := time.Now()
+	if err := g.screenInto(cctx, res, r, req, "input", req.Prompt); err != nil {
+		res.ArmorInMs = time.Since(t0).Milliseconds()
+		return res, err
+	}
+	res.ArmorInMs = time.Since(t0).Milliseconds()
 	start := time.Now()
 	raw, u, err := p.Generate(cctx, r.Model, r.Effort, req)
 	res.Latency = time.Since(start)
@@ -179,6 +198,26 @@ func (g *Gateway) Call(ctx context.Context, r Route, req Request) (*Result, erro
 	if !json.Valid(raw) {
 		return res, fmt.Errorf("ai: %s answered with invalid JSON", r)
 	}
+	t1 := time.Now()
+	err = g.screenInto(cctx, res, r, req, "output", string(raw))
+	res.ArmorOutMs = time.Since(t1).Milliseconds()
+	if err != nil {
+		return res, err
+	}
 	res.JSON = raw
 	return res, nil
+}
+
+// screenInto screens and folds the verdict and its cost into the result.
+func (g *Gateway) screenInto(ctx context.Context, res *Result, r Route, req Request, direction, text string) error {
+	if g.Guard == nil {
+		return nil
+	}
+	verdict, err := g.screen(ctx, r, req, direction, text)
+	res.ArmorCostUSD += float64(len(text)) / 4 * ArmorPricePerMTok / 1e6
+	rank := map[string]int{"": 0, "PASS": 1, "MATCH": 2, "ERROR": 3}
+	if rank[verdict] > rank[res.Security] {
+		res.Security = verdict
+	}
+	return err
 }

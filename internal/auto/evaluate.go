@@ -133,7 +133,7 @@ func (e *Engine) evaluateRound(ctx context.Context, uid string, l Lineup, r *sto
 				decision = fmt.Sprintf("%s, entry %s-%s, stop %s, target %s, max hold %d min. Reasoning: %s", p.Action,
 					num(p.EntryMin), num(p.EntryMax), num(p.Stop), num(p.Target), p.MaxHoldMin, anonymize(p.Thesis))
 			}
-			res, err := e.AI.Call(ctx, ev, ai.Request{System: evaluationSystem, Prompt: r.Snapshot + "\n\nDecision:\n" + decision,
+			res, err := e.AI.Call(ctx, ev, ai.Request{Agent: "evaluator", Trace: r.ID, System: evaluationSystem, Prompt: r.Snapshot + "\n\nDecision:\n" + decision,
 				Schema: evaluationSchema, MaxTokens: 2000, Timeout: 90 * time.Second})
 			e.record(ctx, uid, r.ID, "evaluator", r.Epic, res, err)
 			mu.Lock()
