@@ -458,7 +458,10 @@ func TestTaskDeliveryOnlyReviewsDueCandidates(t *testing.T) {
 		t.Fatalf("an early delivery must do nothing: %+v %v", rep, err)
 	}
 	var scheduled []string
-	e.Later = func(ctx context.Context, at time.Time, path string) error { scheduled = append(scheduled, path); return nil }
+	e.Later = func(ctx context.Context, at time.Time, path string) error {
+		scheduled = append(scheduled, path)
+		return nil
+	}
 	e.scheduleReview(ctx, c.ID, next)
 	if len(scheduled) != 1 || scheduled[0] != "/internal/candidates/review?id="+c.ID {
 		t.Fatalf("scheduled %v", scheduled)
