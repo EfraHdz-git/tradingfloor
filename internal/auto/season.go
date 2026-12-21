@@ -106,6 +106,9 @@ func loadLineup(ctx context.Context, st *store.Store, uid string) Lineup {
 	for _, t := range DefaultLineup().Teams {
 		def[t.Name] = t
 	}
+	if l.Reviewer.Model == "" {
+		l.Reviewer = DefaultLineup().Reviewer
+	}
 	for i := range l.Teams {
 		if l.Teams[i].Manager.Model == "" {
 			l.Teams[i].Manager = def[l.Teams[i].Name].Manager

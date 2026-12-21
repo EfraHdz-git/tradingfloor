@@ -99,6 +99,10 @@ func (s *scripted) Generate(ctx context.Context, model, effort string, req ai.Re
 		return json.RawMessage(`{"scores":[` + strings.Join(sc, ",") + `]}`), u, nil
 	case managerSystem:
 		return json.RawMessage(`{"action":"MOVE_STOP","new_stop":2650,"reason":"lock in breakeven above the broken swing"}`), u, nil
+	case reviewSystem:
+		return json.RawMessage(`{"summary":"gemini's breakout beat the short","findings":[],"recommendations":[{"action":"keep",
+			"team":"gemini","role":"discovery","detail":"","expected_effect":"","confidence":"low"}],"teams":[],
+			"sample_size_warning":"one round"}`), u, nil
 	case committeeSystem:
 		win := "NONE"
 		for _, m := range labelRe.FindAllStringSubmatch(req.Prompt, -1) {
@@ -217,6 +221,14 @@ func TestRoundEndToEnd(t *testing.T) {
 	}
 	if len(pub.ups) == 0 {
 		t.Fatal("no round announcement")
+	}
+	_ = st.PutSetting(ctx, user.ID, "autopilot_season", season)
+	rv, err := e.Review(ctx, user.ID, 7)
+	if err != nil || rv.Model != "claude-opus-5-5" || !strings.Contains(string(rv.Output), "breakout") {
+		t.Fatalf("review: %v %+v", err, rv)
+	}
+	if latest, err := st.LatestReview(ctx, user.ID); err != nil || latest.ID != rv.ID {
+		t.Fatalf("latest review: %v", err)
 	}
 }
 

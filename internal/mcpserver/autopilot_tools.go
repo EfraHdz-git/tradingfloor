@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/EfraHdz-git/tradingbud/internal/ai"
 	"github.com/EfraHdz-git/tradingbud/internal/auto"
+	"github.com/EfraHdz-git/tradingbud/internal/store"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
 )
 
@@ -74,6 +76,20 @@ type roundsOut struct {
 type lineupOut struct {
 	Message string      `json:"message"`
 	Lineup  auto.Lineup `json:"lineup"`
+}
+
+type reviewIn struct {
+	Run  bool `json:"run,omitempty" jsonschema:"true to run a new review now; false for the latest"`
+	Days int  `json:"days,omitempty" jsonschema:"period for a new review (default 7)"`
+}
+
+type reviewOut struct {
+	ID          string         `json:"id"`
+	PeriodStart time.Time      `json:"period_start"`
+	PeriodEnd   time.Time      `json:"period_end"`
+	Model       string         `json:"model"`
+	CostUSD     float64        `json:"cost_usd"`
+	Review      map[string]any `json:"review"`
 }
 
 type checksOut struct {
@@ -313,6 +329,35 @@ func (s *Server) addAutopilotTools(srv *mcp.Server) {
 				return toolErr(err), nil, nil
 			}
 			return nil, &checksOut{Providers: e.CheckProviders(ctx, uid)}, nil
+		})
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "autopilot_performance_review", Annotations: change,
+		Description: "Owner only: the Performance Review Agent's analysis of why each team and role is doing better or worse " +
+			"(baselines, counterfactuals, judge correlations, grounding, cost, latency) with recommended actions. run=false " +
+			"returns the latest weekly review; run=true runs a new one now over the last `days` days (one model call, about " +
+			"US$0.10-0.30). The owner decides what to apply."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in reviewIn) (*mcp.CallToolResult, *reviewOut, error) {
+			uid, err := s.owner(ctx, req)
+			if err != nil {
+				return toolErr(err), nil, nil
+			}
+			var rv *store.Review
+			if in.Run {
+				days := in.Days
+				if days <= 0 {
+					days = 7
+				}
+				rv, err = e.Review(ctx, uid, min(days, 90))
+			} else {
+				rv, err = s.store.LatestReview(ctx, uid)
+			}
+			if err != nil {
+				return toolErr(err), nil, nil
+			}
+			var o map[string]any
+			_ = json.Unmarshal(rv.Output, &o)
+			return nil, &reviewOut{ID: rv.ID, PeriodStart: rv.PeriodStart, PeriodEnd: rv.PeriodEnd, Model: rv.Model,
+				CostUSD: rv.CostUSD, Review: o}, nil
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "autopilot_leaderboard", Annotations: readOnly,

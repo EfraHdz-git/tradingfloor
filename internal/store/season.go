@@ -308,3 +308,44 @@ func (s *Store) SaveRiskCheck(ctx context.Context, c *RiskCheck) error {
 		c.Direction, c.Allowed, string(v), string(o), c.LatencyUs, c.CreatedAt.Unix())
 	return err
 }
+
+// Review is one Performance Review Agent report.
+type Review struct {
+	ID          string          `json:"id"`
+	UserID      string          `json:"-"`
+	Season      int             `json:"season"`
+	PeriodStart time.Time       `json:"period_start"`
+	PeriodEnd   time.Time       `json:"period_end"`
+	Provider    string          `json:"provider"`
+	Model       string          `json:"model"`
+	Output      json.RawMessage `json:"output"`
+	CostUSD     float64         `json:"cost_usd"`
+	CreatedAt   time.Time       `json:"created_at"`
+}
+
+func (s *Store) SaveReview(ctx context.Context, r *Review) error {
+	r.ID, r.CreatedAt = NewID("rev"), s.now().UTC()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO reviews (id, user_id, season, period_start, period_end, provider, model, output,
+		cost_usd, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.ID, r.UserID, r.Season, r.PeriodStart.Unix(),
+		r.PeriodEnd.Unix(), r.Provider, r.Model, string(r.Output), r.CostUSD, r.CreatedAt.Unix())
+	return err
+}
+
+// LatestReview is the newest review, or ErrNotFound.
+func (s *Store) LatestReview(ctx context.Context, userID string) (*Review, error) {
+	var r Review
+	var out string
+	var ps, pe, c int64
+	err := s.db.QueryRowContext(ctx, `SELECT id, season, period_start, period_end, provider, model, output, cost_usd, created_at
+		FROM reviews WHERE user_id = ? ORDER BY created_at DESC LIMIT 1`, userID).Scan(&r.ID, &r.Season, &ps, &pe, &r.Provider,
+		&r.Model, &out, &r.CostUSD, &c)
+	if err == sql.ErrNoRows {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.UserID, r.Output = userID, json.RawMessage(out)
+	r.PeriodStart, r.PeriodEnd, r.CreatedAt = time.Unix(ps, 0).UTC(), time.Unix(pe, 0).UTC(), time.Unix(c, 0).UTC()
+	return &r, nil
+}

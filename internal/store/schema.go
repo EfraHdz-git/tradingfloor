@@ -436,4 +436,19 @@ CREATE TABLE risk_checks (
 );
 CREATE INDEX risk_checks_time ON risk_checks(created_at);
 `,
+	// 13: performance reviews (weekly AI review of results and recommendations).
+	`
+CREATE TABLE reviews (
+    id           TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL,
+    season       INTEGER NOT NULL,
+    period_start INTEGER NOT NULL,
+    period_end   INTEGER NOT NULL,
+    provider     TEXT NOT NULL,
+    model        TEXT NOT NULL,
+    output       TEXT NOT NULL,                     -- JSON
+    cost_usd     REAL NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL
+);
+`,
 }

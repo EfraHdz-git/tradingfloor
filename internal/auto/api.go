@@ -193,11 +193,14 @@ func (e *Engine) SetRoute(ctx context.Context, uid, team, role string, r ai.Rout
 	default:
 		return l, errors.New("effort must be low, medium or high")
 	}
-	if team == "committee" || team == "scout" {
-		if team == "committee" {
+	if team == "committee" || team == "scout" || team == "reviewer" {
+		switch team {
+		case "committee":
 			l.Committee = r
-		} else {
+		case "scout":
 			l.Scout = r
+		default:
+			l.Reviewer = r
 		}
 		return l, e.Store.PutSetting(ctx, uid, "autopilot_lineup", l)
 	}

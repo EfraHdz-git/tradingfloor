@@ -124,6 +124,9 @@ func (e *Engine) Weekly(ctx context.Context, publicURL string) error {
 	if err != nil {
 		return nil // no season yet: nothing to report
 	}
+	if _, err := e.Review(ctx, uid, 7); err != nil && e.Log != nil {
+		e.Log.Warn("performance review", "err", err)
+	}
 	week, _ := e.Store.Rounds(ctx, uid, e.now().Add(-7*24*time.Hour), "", 10000)
 	var lines []string
 	lines = append(lines, fmt.Sprintf("Season %d, %d rounds so far (%d this week). Historical champion: %s (%s).",
