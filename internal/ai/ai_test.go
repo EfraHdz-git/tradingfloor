@@ -166,3 +166,31 @@ func TestAnthropic(t *testing.T) {
 		t.Fatalf("fallbacks %v beta %q", got["fallbacks"], beta)
 	}
 }
+
+func TestAnthropicFederated(t *testing.T) {
+	var exchanged, authz string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "oauth/token") {
+			b, _ := io.ReadAll(r.Body)
+			exchanged = string(b)
+			io.WriteString(w, `{"access_token":"anth-short","token_type":"Bearer","expires_in":3600}`)
+			return
+		}
+		authz = r.Header.Get("Authorization")
+		io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn",
+		 "content":[{"type":"text","text":"{\"action\":\"NONE\"}"}],"usage":{"input_tokens":10,"output_tokens":5}}`)
+	}))
+	defer srv.Close()
+	a := NewAnthropicFederated(FederationConfig{RuleID: "fdrl_x", OrganizationID: "org-uuid",
+		IDToken: func(context.Context) (string, error) { return "google.jwt.token", nil }},
+		option.WithBaseURL(srv.URL), option.WithMaxRetries(0))
+	raw, _, err := a.Generate(context.Background(), "claude-opus-5-5", "low", Request{Prompt: "p", Schema: schema, MaxTokens: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `{"action":"NONE"}` || !strings.Contains(exchanged, "google.jwt.token") || !strings.Contains(exchanged, "fdrl_x") ||
+		authz != "Bearer anth-short" {
+		t.Fatalf("raw %s exchange %q auth %q", raw, exchanged, authz)
+	}
+}

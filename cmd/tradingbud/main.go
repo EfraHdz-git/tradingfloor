@@ -155,7 +155,12 @@ func run() error {
 	// V2 autopilot: competing AI teams. A provider without a key (Secret
 	// Manager, mounted as an env var) simply has no team in the rounds.
 	providers := []ai.Provider{ai.NewGemini(getenv("GCP_PROJECT", "codetrend-personal-tradelab"))}
-	if k := strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")); k != "" {
+	// Claude: keyless workload identity federation when configured (the rule
+	// and organization ids are not secrets), else an API key.
+	if rule, org := os.Getenv("ANTHROPIC_FEDERATION_RULE_ID"), os.Getenv("ANTHROPIC_ORGANIZATION_ID"); rule != "" && org != "" {
+		providers = append(providers, ai.NewAnthropicFederated(ai.FederationConfig{RuleID: rule, OrganizationID: org,
+			ServiceAccountID: os.Getenv("ANTHROPIC_SERVICE_ACCOUNT_ID"), WorkspaceID: os.Getenv("ANTHROPIC_WORKSPACE_ID")}))
+	} else if k := strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")); k != "" {
 		providers = append(providers, ai.NewAnthropic(k))
 	}
 	if k := strings.TrimSpace(os.Getenv("OPENAI_API_KEY")); k != "" {
