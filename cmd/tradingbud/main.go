@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -90,7 +91,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.Open(ctx, getenv("TRADINGBUD_DB", "tradingbud.db"))
+	st, err := openStore(ctx, log)
 	if err != nil {
 		return fmt.Errorf("database: %w", err)
 	}
@@ -426,4 +427,47 @@ func getenv(k, def string) string {
 		return v
 	}
 	return def
+}
+
+// openStore opens Cloud SQL PostgreSQL when DB_INSTANCE is set (password from
+// Secret Manager in DB_PASSWORD), else SQLite at TRADINGBUD_DB. With
+// MIGRATE_FROM_SQLITE=1 an empty PostgreSQL database is first filled from
+// the SQLite file restored at startup (the one-time move); a database that
+// already has data is never copied over.
+func openStore(ctx context.Context, log *slog.Logger) (*store.Store, error) {
+	inst := os.Getenv("DB_INSTANCE")
+	sqlitePath := getenv("TRADINGBUD_DB", "tradingbud.db")
+	if inst == "" {
+		return store.Open(ctx, sqlitePath)
+	}
+	dsn := fmt.Sprintf("cloudsql:%s?user=%s&password=%s&dbname=%s", inst, getenv("DB_USER", "tradingbud"),
+		strings.TrimSpace(os.Getenv("DB_PASSWORD")), getenv("DB_NAME", "tradingbud"))
+	st, err := store.Open(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	if os.Getenv("MIGRATE_FROM_SQLITE") != "1" {
+		return st, nil
+	}
+	if _, err := os.Stat(sqlitePath); err != nil {
+		log.Info("database move: no SQLite file to copy", "path", sqlitePath)
+		return st, nil
+	}
+	src, err := store.Open(ctx, sqlitePath)
+	if err != nil {
+		st.Close()
+		return nil, fmt.Errorf("open SQLite for the move: %w", err)
+	}
+	defer src.Close()
+	counts, err := st.CopyFrom(ctx, src)
+	switch {
+	case err != nil && strings.Contains(err.Error(), "already has users"):
+		log.Info("database move: PostgreSQL already has data, nothing copied")
+	case err != nil:
+		st.Close()
+		return nil, fmt.Errorf("database move failed (nothing changed in PostgreSQL): %w", err)
+	default:
+		log.Info("database move: copied SQLite into PostgreSQL", "rows", counts)
+	}
+	return st, nil
 }

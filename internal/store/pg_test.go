@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // openTest is SQLite in memory, or a fresh PostgreSQL schema when
@@ -63,5 +64,57 @@ func TestRebind(t *testing.T) {
 	if !strings.Contains(ddl, "BIGSERIAL PRIMARY KEY") || !strings.Contains(ddl, "n BIGINT") || !strings.Contains(ddl, "DOUBLE PRECISION") ||
 		strings.Contains(ddl, "note") {
 		t.Fatal(ddl)
+	}
+}
+
+func TestCopyFromSQLiteToPostgres(t *testing.T) {
+	if os.Getenv("TEST_POSTGRES_DSN") == "" {
+		t.Skip("TEST_POSTGRES_DSN not set")
+	}
+	ctx := context.Background()
+	src, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	code, _ := src.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	u, err := src.RedeemInvite(ctx, code, "", "Owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, _ := src.NewSession(ctx, u.ID, time.Hour)
+	for i := 0; i < 3; i++ {
+		_ = src.Audit(ctx, u.ID, "user", "test", map[string]int{"i": i})
+	}
+	_ = src.PutSetting(ctx, u.ID, "autopilot_state", map[string]string{"mode": "PAUSED"})
+	r := &Round{UserID: u.ID, Season: 1, Epic: "GOLD", Trigger: "screener", Status: "decided", Labels: map[string]string{"A": "gemini"}}
+	_ = src.SaveRound(ctx, r)
+	_ = src.SaveProposal(ctx, &Proposal{RoundID: r.ID, UserID: u.ID, Season: 1, Team: "gemini", Epic: "GOLD", Action: "BUY",
+		Valid: true, Winner: true, PaperStatus: "open"})
+
+	dst := openTest(t)
+	counts, err := dst.CopyFrom(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts["users"] != 1 || counts["audit_log"] < 3 || counts["rounds"] != 1 || counts["proposals"] != 1 {
+		t.Fatalf("counts %v", counts)
+	}
+	if got, err := dst.SessionUser(ctx, tok); err != nil || got.ID != u.ID {
+		t.Fatalf("session after copy: %v", err)
+	}
+	if _, err := dst.VerifyAudit(ctx); err != nil {
+		t.Fatalf("audit chain after copy: %v", err)
+	}
+	// New audit rows continue the sequence.
+	if err := dst.Audit(ctx, u.ID, "user", "after", nil); err != nil {
+		t.Fatal(err)
+	}
+	ps, _ := dst.Proposals(ctx, ProposalFilter{RoundID: r.ID})
+	if len(ps) != 1 || !ps[0].Winner || !ps[0].Valid {
+		t.Fatalf("proposal after copy %+v", ps)
+	}
+	if _, err := dst.CopyFrom(ctx, src); err == nil {
+		t.Fatal("copying over existing data must be refused")
 	}
 }
