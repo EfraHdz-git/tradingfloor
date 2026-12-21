@@ -129,7 +129,7 @@ func TestApprovalChallengeBoundToPayload(t *testing.T) {
 	}
 	// Payload changed after the challenge was issued: refused.
 	_, b2 := f.postJSON(t, "/api/approvals/"+a2.ID+"/begin", map[string]any{}, nil, f.base)
-	f.store.DB().Exec(`UPDATE approvals SET payload = '{"deal_id":"C"}', payload_digest = ? WHERE id = ?`,
+	f.store.ExecSQL(context.Background(), `UPDATE approvals SET payload = '{"deal_id":"C"}', payload_digest = ? WHERE id = ?`,
 		store.Digest("close_position", []byte(`{"deal_id":"C"}`)), a2.ID)
 	if resp, _ := f.postRaw(t, "/api/approvals/"+a2.ID+"/finish?ceremony="+b2["ceremony"].(string), key.assert(t, f, b2)); resp.StatusCode != http.StatusConflict {
 		t.Fatalf("tampered payload: %d", resp.StatusCode)

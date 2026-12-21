@@ -106,6 +106,7 @@ var (
 	reAutoinc = regexp.MustCompile(`(?i)INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT`)
 	reInteger = regexp.MustCompile(`(?i)\bINTEGER\b`)
 	reReal    = regexp.MustCompile(`(?i)\bREAL\b`)
+	reBlob    = regexp.MustCompile(`(?i)\bBLOB\b`)
 	reComment = regexp.MustCompile(`--[^\n]*`)
 )
 
@@ -115,5 +116,24 @@ func pgDDL(m string) string {
 	m = reAutoinc.ReplaceAllString(m, "BIGSERIAL PRIMARY KEY")
 	m = reInteger.ReplaceAllString(m, "BIGINT")
 	m = reReal.ReplaceAllString(m, "DOUBLE PRECISION")
+	m = reBlob.ReplaceAllString(m, "BYTEA")
 	return m
+}
+
+func (d *db) Exec(q string, a ...any) (sql.Result, error) {
+	return d.ExecContext(context.Background(), q, a...)
+}
+
+func (d *db) Query(q string, a ...any) (*sql.Rows, error) {
+	return d.QueryContext(context.Background(), q, a...)
+}
+
+func (d *db) QueryRow(q string, a ...any) *sql.Row {
+	return d.QueryRowContext(context.Background(), q, a...)
+}
+
+// ExecSQL runs a statement written with ? placeholders on either database
+// (maintenance and tests).
+func (s *Store) ExecSQL(ctx context.Context, q string, a ...any) (sql.Result, error) {
+	return s.db.ExecContext(ctx, q, a...)
 }
