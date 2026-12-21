@@ -39,7 +39,9 @@ func (b *riskBroker) Quote(ctx context.Context, epic string) (*capital.Quote, er
 func (b *riskBroker) Accounts(ctx context.Context) ([]capital.Account, error) {
 	return []capital.Account{b.acct}, nil
 }
-func (b *riskBroker) Positions(ctx context.Context) ([]capital.Position, error) { return b.positions, nil }
+func (b *riskBroker) Positions(ctx context.Context) ([]capital.Position, error) {
+	return b.positions, nil
+}
 func (b *riskBroker) Preferences(ctx context.Context) (*capital.Preferences, error) {
 	return b.prefs, nil
 }
