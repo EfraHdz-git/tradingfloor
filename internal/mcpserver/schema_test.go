@@ -97,6 +97,11 @@ func TestOutputsMatchDeclaredSchemas(t *testing.T) {
 		"autopilot_status": {}, "autopilot_rounds": {}, "autopilot_leaderboard": {},
 		"autopilot_set_sizes": {"sizes": map[string]any{"GOLD": 0.1}}, "autopilot_set_mode": {"mode": "PAPER"},
 		"autopilot_request_round": {"epic": "GOLD"}, "autopilot_check_providers": {}, "autopilot_dashboard": {}, "autopilot_security_events": {},
+		"propose_trade": {"epic": "GOLD", "direction": "BUY", "entry_min": 2649, "entry_max": 2651, "stop_loss": 2640,
+			"take_profit": 2670, "rationale": "test"},
+		"list_candidates": {}, "request_market_scan": {}, "request_position_review": {"round_id": "rnd_x"},
+		"get_decision_history": {}, "get_execution_history": {}, "get_agent_performance": {}, "get_model_evaluations": {},
+		"get_ai_costs": {}, "get_latency_metrics": {}, "get_orchestration_status": {}, "get_risk_exceptions": {},
 	}
 	for name, args := range calls {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})

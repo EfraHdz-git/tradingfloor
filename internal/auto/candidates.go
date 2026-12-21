@@ -1,0 +1,364 @@
+package auto
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/EfraHdz-git/tradingbud/internal/ai"
+	"github.com/EfraHdz-git/tradingbud/internal/brokers"
+	"github.com/EfraHdz-git/tradingbud/internal/shadow"
+	"github.com/EfraHdz-git/tradingbud/internal/store"
+)
+
+// The candidate pipeline (spec §7). A round's live winner that can't enter
+// yet (price outside its entry range, or its confirmation said WAIT) becomes
+// a candidate. The orchestrator owns expiry, reviews and state changes:
+//
+//	waiting_for_price -> under_review -> (CONFIRM) Risk Engine -> Execution -> open
+//	                                  -> (WAIT) under_review again after the delay
+//	                                  -> (INVALIDATE) invalidated
+//	any waiting state past expires_at or max_reviews -> expired
+//
+// ChatGPT's own setups enter as candidates too ("queued"), compete in the
+// next round as the "chatgpt" contender, and then follow the same path.
+
+const (
+	CandQueued       = "queued"
+	CandInRound      = "in_round"
+	CandNotChosen    = "not_chosen"
+	CandWaitingPrice = "waiting_for_price"
+	CandUnderReview  = "under_review"
+	CandOpen         = "open"
+	CandAwaiting     = "awaiting_approval"
+	CandRefused      = "refused"
+	CandFailed       = "failed"
+	CandInvalidated  = "invalidated"
+	CandExpired      = "expired"
+	CandCancelled    = "cancelled"
+	ChatGPTTeam      = "chatgpt"
+	candidateTTL     = 4 * time.Hour
+	candidateReviews = 8
+)
+
+// inRange reports whether the side's price is inside [min, max].
+func inRange(direction string, bid, offer, lo, hi float64) (float64, bool) {
+	px := offer
+	if direction == "SELL" {
+		px = bid
+	}
+	return px, px >= lo && px <= hi
+}
+
+// liveOrCandidate executes a round winner now if it can enter, else makes it
+// a candidate (it is called by goLive's caller instead of goLive directly).
+func (e *Engine) liveOrCandidate(ctx context.Context, uid string, b brokers.Client, pol Policy, r *store.Round, w *store.Proposal) {
+	var detail map[string]any
+	_ = json.Unmarshal(w.Detail, &detail)
+	waitMin, _ := detail["wait_minutes"].(float64)
+	ok := false
+	if q, err := b.Quote(ctx, w.Epic); err == nil {
+		_, ok = inRange(w.Action, q.Bid, q.Offer, w.EntryMin, w.EntryMax)
+	}
+	if ok && waitMin == 0 {
+		e.goLive(ctx, uid, b, pol, r, w)
+		return
+	}
+	now := e.now().UTC()
+	c := &store.Candidate{UserID: uid, Source: "round", Epic: w.Epic, Direction: w.Action, EntryMin: w.EntryMin,
+		EntryMax: w.EntryMax, Stop: w.Stop, Target: w.Target, Rationale: w.Thesis, MaxReviews: candidateReviews,
+		ExpiresAt: now.Add(candidateTTL), RoundID: r.ID, ProposalID: w.ID, Team: w.Team, MaxHoldMin: w.MaxHoldMin}
+	existing := false
+	if id, _ := detail["candidate_id"].(string); id != "" {
+		// ChatGPT's own submission continues as the same candidate.
+		if old, err := e.Store.Candidate(ctx, id); err == nil {
+			old.EntryMin, old.EntryMax, old.Stop, old.Target = w.EntryMin, w.EntryMax, w.Stop, w.Target
+			old.RoundID, old.ProposalID = r.ID, w.ID
+			c, existing = old, true
+		}
+	}
+	if waitMin > 0 {
+		next := now.Add(time.Duration(waitMin) * time.Minute)
+		c.NextAt = &next
+		c.Log(now, CandUnderReview, fmt.Sprintf("confirmation said WAIT; re-check in %.0f min", waitMin))
+	} else {
+		next := now.Add(time.Minute)
+		c.NextAt = &next
+		c.Log(now, CandWaitingPrice, "price is outside the entry range")
+	}
+	save := e.Store.CreateCandidate
+	if existing {
+		save = e.Store.UpdateCandidate
+	}
+	if err := save(ctx, c); err != nil {
+		r.LiveStatus, r.LiveNote = "failed", "candidate: "+err.Error()
+		return
+	}
+	r.LiveStatus, r.LiveNote = "candidate", c.Status+" ("+c.ID+")"
+}
+
+// CandidateReport says what one pass over due candidates did.
+type CandidateReport struct {
+	Checked, Reviewed, Executed, Expired, Invalidated int
+	CostUSD                                           float64
+	Errors                                            []string
+}
+
+// ProcessCandidates checks every due candidate (every minute).
+func (e *Engine) ProcessCandidates(ctx context.Context) CandidateReport {
+	var rep CandidateReport
+	now := e.now().UTC()
+	due, err := e.Store.DueCandidates(ctx, now, 50)
+	if err != nil {
+		rep.Errors = append(rep.Errors, err.Error())
+		return rep
+	}
+	for _, c := range due {
+		rep.Checked++
+		if err := e.processCandidate(ctx, c, now, &rep); err != nil {
+			rep.Errors = append(rep.Errors, c.ID+": "+err.Error())
+		}
+	}
+	return rep
+}
+
+func (e *Engine) processCandidate(ctx context.Context, c *store.Candidate, now time.Time, rep *CandidateReport) error {
+	r, err := e.Store.Round(ctx, c.RoundID)
+	if err != nil {
+		return err
+	}
+	finish := func(status, note string) error {
+		c.Log(now, status, note)
+		c.NextAt = nil
+		if err := e.Store.UpdateCandidate(ctx, c); err != nil {
+			return err
+		}
+		r.LiveStatus, r.LiveNote = status, note
+		return e.Store.SaveRound(ctx, r)
+	}
+	if !now.Before(c.ExpiresAt) || c.Reviews >= c.MaxReviews {
+		rep.Expired++
+		e.publish(ctx, c.UserID, "candidate_expired", "Autopilot candidate expired",
+			fmt.Sprintf("%s's %s %s expired without entering (%d reviews).", c.Team, c.Direction, c.Epic, c.Reviews), c.Epic)
+		return finish(CandExpired, "expired before entry")
+	}
+	st, err := loadState(ctx, e.Store, c.UserID)
+	if err != nil {
+		return err
+	}
+	if st.Mode != ModeLive {
+		return finish(CandCancelled, "autopilot is no longer LIVE")
+	}
+	b, err := e.Brokers.For(ctx, c.UserID)
+	if err != nil {
+		return err
+	}
+	m, err := b.Market(ctx, c.Epic)
+	if err != nil {
+		return err
+	}
+	_, ok := inRange(c.Direction, m.Bid, m.Offer, c.EntryMin, c.EntryMax)
+	if !ok || !TradingHours(now) {
+		next := now.Add(time.Minute)
+		c.NextAt = &next
+		if c.Status != CandWaitingPrice {
+			c.Log(now, CandWaitingPrice, "price left the entry range")
+		}
+		return e.Store.UpdateCandidate(ctx, c)
+	}
+	if c.Status == CandWaitingPrice {
+		c.Log(now, CandUnderReview, "price entered the entry range")
+	}
+	// Fresh confirmation by the role that owns it.
+	l := loadLineup(ctx, e.Store, c.UserID)
+	route := l.ChatGPT
+	for _, t := range l.Teams {
+		if t.Name == c.Team {
+			route = t.Confirmation
+		}
+	}
+	cand, _ := json.Marshal(map[string]any{"direction": c.Direction, "entry_min": c.EntryMin, "entry_max": c.EntryMax,
+		"stop": c.Stop, "target": c.Target, "rationale": anonymize(c.Rationale), "reviews_so_far": c.Reviews})
+	snap := shadow.MarketSnapshot(ctx, b, e.Intel, m, now)
+	res, err := e.AI.Call(ctx, route, ai.Request{Agent: c.Team + ":candidate_review", Trace: c.RoundID, System: candidateSystem,
+		Prompt: snap + "\n\nCandidate (JSON):\n" + string(cand), Schema: candidateSchema, MaxTokens: 6000})
+	e.record(ctx, c.UserID, c.RoundID, c.Team+":candidate_review", c.Epic, res, err)
+	rep.CostUSD += res.CostUSD
+	c.Reviews++
+	rep.Reviewed++
+	if err != nil {
+		next := now.Add(5 * time.Minute)
+		c.NextAt = &next
+		c.Log(now, CandUnderReview, "review failed: "+clipText(err.Error(), 200))
+		return e.Store.UpdateCandidate(ctx, c)
+	}
+	var d struct {
+		Decision   string  `json:"decision"`
+		RetryAfter int     `json:"retry_after_minutes"`
+		EntryMin   float64 `json:"entry_min"`
+		EntryMax   float64 `json:"entry_max"`
+		Stop       float64 `json:"stop"`
+		Target     float64 `json:"target"`
+		Reason     string  `json:"reason"`
+	}
+	if err := json.Unmarshal(res.JSON, &d); err != nil {
+		return err
+	}
+	switch d.Decision {
+	case "INVALIDATE":
+		rep.Invalidated++
+		return finish(CandInvalidated, "invalidated: "+clipText(d.Reason, 300))
+	case "WAIT":
+		next := now.Add(time.Duration(min(max(d.RetryAfter, 5), 120)) * time.Minute)
+		c.NextAt = &next
+		c.Log(now, CandUnderReview, "WAIT: "+clipText(d.Reason, 300))
+		return e.Store.UpdateCandidate(ctx, c)
+	}
+	// CONFIRM: possibly with refined levels, which must still make sense.
+	idea := idea{Action: c.Direction, EntryMin: c.EntryMin, EntryMax: c.EntryMax, Stop: c.Stop, Target: c.Target}
+	if d.EntryMin > 0 && d.Stop > 0 && d.Target > 0 {
+		idea.EntryMin, idea.EntryMax, idea.Stop, idea.Target = d.EntryMin, d.EntryMax, d.Stop, d.Target
+	}
+	if err := levelsOK(idea, m.Bid, m.Offer); err != nil {
+		next := now.Add(5 * time.Minute)
+		c.NextAt = &next
+		c.Log(now, CandUnderReview, "confirmed levels unusable ("+err.Error()+")")
+		return e.Store.UpdateCandidate(ctx, c)
+	}
+	c.EntryMin, c.EntryMax, c.Stop, c.Target = idea.EntryMin, idea.EntryMax, idea.Stop, idea.Target
+	w := e.winner(ctx, r)
+	if w == nil {
+		return finish(CandFailed, "round has no winner")
+	}
+	live := *w
+	live.EntryMin, live.EntryMax, live.Stop, live.Target = c.EntryMin, c.EntryMax, c.Stop, c.Target
+	pol, err := loadPolicy(ctx, e.Store, c.UserID)
+	if err != nil {
+		return err
+	}
+	e.goLive(ctx, c.UserID, b, pol, r, &live)
+	if err := e.Store.SaveRound(ctx, r); err != nil {
+		return err
+	}
+	status := map[string]string{"open": CandOpen, "awaiting_approval": CandAwaiting, "refused": CandRefused}[r.LiveStatus]
+	if status == "" {
+		status = CandFailed
+	}
+	if status == CandOpen {
+		rep.Executed++
+		c.DealID = r.LiveDealID
+	}
+	c.Log(now, status, "confirmed: "+clipText(d.Reason, 200)+"; "+r.LiveNote)
+	c.NextAt = nil
+	return e.Store.UpdateCandidate(ctx, c)
+}
+
+// ProposalInput is a setup ChatGPT submits (propose_trade).
+type ProposalInput struct {
+	Epic, Direction, Strategy, Rationale string
+	EntryMin, EntryMax, Stop, Target     float64
+	MaxHoldMinutes, ExpiresInMinutes     int
+}
+
+// ProposeTrade queues ChatGPT's setup for the next round as the chatgpt
+// contender. It never executes directly.
+func (e *Engine) ProposeTrade(ctx context.Context, uid string, in ProposalInput) (*store.Candidate, error) {
+	in.Epic, in.Direction = strings.ToUpper(strings.TrimSpace(in.Epic)), strings.ToUpper(strings.TrimSpace(in.Direction))
+	pol, err := loadPolicy(ctx, e.Store, uid)
+	if err != nil {
+		return nil, err
+	}
+	known := false
+	for _, m := range pol.Markets {
+		known = known || m == in.Epic
+	}
+	if !known {
+		return nil, fmt.Errorf("%s is not one of the autopilot's markets (%s)", in.Epic, strings.Join(pol.Markets, ", "))
+	}
+	if in.Direction != "BUY" && in.Direction != "SELL" {
+		return nil, errors.New("direction must be BUY or SELL")
+	}
+	if in.EntryMax < in.EntryMin || in.EntryMin <= 0 {
+		return nil, errors.New("entry_min must be positive and at most entry_max")
+	}
+	sign := 1.0
+	if in.Direction == "SELL" {
+		sign = -1
+	}
+	mid := (in.EntryMin + in.EntryMax) / 2
+	if (mid-in.Stop)*sign <= 0 || (in.Target-mid)*sign <= 0 {
+		return nil, errors.New("the stop and target must be on opposite sides of the entry")
+	}
+	ttl := time.Duration(in.ExpiresInMinutes) * time.Minute
+	if ttl <= 0 || ttl > 24*time.Hour {
+		ttl = candidateTTL
+	}
+	now := e.now().UTC()
+	c := &store.Candidate{UserID: uid, Source: "chatgpt", Epic: in.Epic, Direction: in.Direction, Strategy: in.Strategy,
+		EntryMin: in.EntryMin, EntryMax: in.EntryMax, Stop: in.Stop, Target: in.Target, Rationale: clipText(in.Rationale, 1500),
+		MaxReviews: candidateReviews, ExpiresAt: now.Add(ttl), Team: ChatGPTTeam, MaxHoldMin: min(max(in.MaxHoldMinutes, 15), 1440)}
+	if in.MaxHoldMinutes == 0 {
+		c.MaxHoldMin = 240
+	}
+	c.Log(now, CandQueued, "submitted by ChatGPT; competes in the next round")
+	if err := e.Store.CreateCandidate(ctx, c); err != nil {
+		return nil, err
+	}
+	var q []Hit
+	_, _ = e.Store.Setting(ctx, uid, "autopilot_queue", &q)
+	q = append(q, Hit{Epic: in.Epic, Reason: "ChatGPT submitted a setup", Trigger: "chatgpt", CandidateID: c.ID})
+	return c, e.Store.PutSetting(ctx, uid, "autopilot_queue", q)
+}
+
+// chatgptProposal turns a queued ChatGPT candidate into the round's chatgpt
+// contender, after the same confirmation step every team's idea gets.
+func (e *Engine) chatgptProposal(ctx context.Context, uid string, l Lineup, r *store.Round, c *store.Candidate, snap string,
+	bid, offer float64) *store.Proposal {
+	p := &store.Proposal{RoundID: r.ID, UserID: uid, Season: r.Season, Team: ChatGPTTeam, Epic: r.Epic, Action: "NONE",
+		Valid: true, PaperStatus: "none", Kind: store.KindTeam, Confidence: 0.5, Thesis: c.Rationale}
+	d := discovery{idea: idea{Action: c.Direction, EntryMin: c.EntryMin, EntryMax: c.EntryMax, Stop: c.Stop, Target: c.Target,
+		MaxHold: c.MaxHoldMin, Confidence: 0.5, Thesis: c.Rationale}}
+	detail := map[string]any{"submitted": d, "candidate_id": c.ID}
+	defer func() { p.Detail, _ = json.Marshal(detail) }()
+	prop, _ := json.Marshal(d)
+	res, err := e.AI.Call(ctx, l.ChatGPT, ai.Request{Agent: ChatGPTTeam + ":confirmation", Trace: r.ID, System: confirmationSystem,
+		Prompt: snap + "\n\nYour colleague's proposal (JSON):\n" + string(prop), Schema: confirmationSchema, MaxTokens: 8000})
+	e.record(ctx, uid, r.ID, ChatGPTTeam+":confirmation", r.Epic, res, err)
+	p.CostUSD += res.CostUSD
+	p.LatencyMs += res.Latency.Milliseconds()
+	var cf confirmation
+	if err == nil {
+		err = json.Unmarshal(res.JSON, &cf)
+	}
+	if err != nil {
+		p.Valid, p.Thesis = false, "confirmation failed: "+clipText(err.Error(), 300)
+		return p
+	}
+	detail["confirmation"] = cf
+	final := d.idea
+	switch cf.Verdict {
+	case "REJECT":
+		p.Thesis = "ChatGPT's setup rejected by confirmation: " + cf.Reason
+		return p
+	case "ADJUST", "WAIT":
+		if cf.EntryMin > 0 && cf.Stop > 0 && cf.Target > 0 {
+			final.EntryMin, final.EntryMax, final.Stop, final.Target = cf.EntryMin, cf.EntryMax, cf.Stop, cf.Target
+		}
+		if cf.Verdict == "WAIT" {
+			detail["wait_minutes"] = min(max(cf.RetryAfter, 5), 120)
+		}
+	}
+	if err := levelsOK(final, bid, offer); err != nil {
+		p.Thesis = "ChatGPT's setup discarded (" + err.Error() + "): " + c.Rationale
+		return p
+	}
+	p.Action, p.EntryMin, p.EntryMax, p.Stop, p.Target = final.Action, final.EntryMin, final.EntryMax, final.Stop, final.Target
+	p.MaxHoldMin = min(max(final.MaxHold, 15), 1440)
+	if cf.Reason != "" {
+		p.Thesis = c.Rationale + " | Confirmation: " + cf.Reason
+	}
+	return p
+}

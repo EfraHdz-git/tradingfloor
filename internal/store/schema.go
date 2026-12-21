@@ -497,4 +497,14 @@ ALTER TABLE agent_decisions ADD COLUMN armor_out_ms INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE agent_decisions ADD COLUMN armor_cost_usd REAL NOT NULL DEFAULT 0;
 ALTER TABLE agent_decisions ADD COLUMN security_verdict TEXT NOT NULL DEFAULT '';
 `,
+	// 16: candidate pipeline. Candidates link to the round and proposal they
+	// came from; history keeps every state change and review.
+	`
+ALTER TABLE candidates ADD COLUMN round_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE candidates ADD COLUMN proposal_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE candidates ADD COLUMN team TEXT NOT NULL DEFAULT '';
+ALTER TABLE candidates ADD COLUMN max_hold_min INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE candidates ADD COLUMN history TEXT NOT NULL DEFAULT '[]';
+CREATE INDEX candidates_updated ON candidates(updated_at);
+`,
 }

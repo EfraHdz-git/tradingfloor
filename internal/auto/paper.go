@@ -109,6 +109,15 @@ func (e *Engine) Track(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	waiting, err := e.Store.Proposals(ctx, store.ProposalFilter{PaperStatus: "waiting"})
+	if err != nil {
+		return err
+	}
+	if len(waiting) > 0 {
+		if _, b, err := e.owner(ctx); err == nil {
+			e.enterWaiting(ctx, b, waiting)
+		}
+	}
 	live, err := e.Store.Rounds(ctx, "", time.Time{}, "open", 100)
 	if err != nil {
 		return err
@@ -156,6 +165,35 @@ func (e *Engine) Track(ctx context.Context) error {
 		e.trackLive(ctx, uid, b, r, now)
 	}
 	return nil
+}
+
+// enterWaiting opens waiting paper trades whose price reached the entry
+// range, and marks the ones past their deadline as missed.
+func (e *Engine) enterWaiting(ctx context.Context, b brokers.Client, waiting []*store.Proposal) {
+	now := e.now().UTC()
+	quotes := map[string]*capital.Quote{}
+	for _, p := range waiting {
+		if p.HoldUntil != nil && !now.Before(*p.HoldUntil) {
+			p.PaperStatus, p.ExitReason, p.HoldUntil = "missed", "entry range not reached in time", nil
+			_ = e.Store.SaveProposal(ctx, p)
+			continue
+		}
+		if !TradingHours(now) {
+			continue
+		}
+		q, ok := quotes[p.Epic]
+		if !ok {
+			q, _ = b.Quote(ctx, p.Epic)
+			quotes[p.Epic] = q
+		}
+		if q == nil {
+			continue
+		}
+		if _, in := inRange(p.Action, q.Bid, q.Offer, p.EntryMin, p.EntryMax); in {
+			openPaper(p, q, nil, now)
+			_ = e.Store.SaveProposal(ctx, p)
+		}
+	}
 }
 
 // trackLive closes a live autopilot position at its time limit and records

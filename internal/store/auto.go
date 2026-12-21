@@ -32,6 +32,28 @@ type Candidate struct {
 	CreatedAt  time.Time  `json:"created_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`
 	Version    int        `json:"-"`
+	RoundID    string     `json:"round_id,omitempty"`
+	ProposalID string     `json:"proposal_id,omitempty"`
+	Team       string     `json:"team,omitempty"`
+	MaxHoldMin int        `json:"max_hold_minutes,omitempty"`
+	History    []Event    `json:"history"`
+}
+
+// Event is one candidate state change or review.
+type Event struct {
+	At     time.Time `json:"at"`
+	Status string    `json:"status"`
+	Note   string    `json:"note,omitempty"`
+}
+
+// Log appends a state change.
+func (c *Candidate) Log(at time.Time, status, note string) {
+	c.Status = status
+	c.LastReason = note
+	c.History = append(c.History, Event{At: at.UTC(), Status: status, Note: note})
+	if len(c.History) > 50 {
+		c.History = c.History[len(c.History)-50:]
+	}
 }
 
 var ErrConflict = errors.New("changed by someone else; reload")
@@ -42,22 +64,30 @@ func (s *Store) CreateCandidate(ctx context.Context, c *Candidate) error {
 		c.ID = NewID("tc")
 	}
 	c.CreatedAt, c.UpdatedAt, c.Version = now.UTC(), now.UTC(), 1
+	if len(c.History) == 0 {
+		c.History = []Event{{At: now.UTC(), Status: c.Status, Note: c.LastReason}}
+	}
+	h, _ := json.Marshal(c.History)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO candidates (id, user_id, source, epic, direction, strategy, entry_min, entry_max,
-		stop, target, rationale, status, reviews, max_reviews, next_at, expires_at, last_reason, created_at, updated_at, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+		stop, target, rationale, status, reviews, max_reviews, next_at, expires_at, last_reason, created_at, updated_at, version,
+		round_id, proposal_id, team, max_hold_min, history)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
 		c.ID, c.UserID, c.Source, c.Epic, c.Direction, c.Strategy, c.EntryMin, c.EntryMax, c.Stop, c.Target, c.Rationale,
-		c.Status, c.Reviews, c.MaxReviews, unix(c.NextAt), c.ExpiresAt.Unix(), c.LastReason, now.Unix(), now.Unix())
+		c.Status, c.Reviews, c.MaxReviews, unix(c.NextAt), c.ExpiresAt.Unix(), c.LastReason, now.Unix(), now.Unix(),
+		c.RoundID, c.ProposalID, c.Team, c.MaxHoldMin, string(h))
 	return err
 }
 
 // UpdateCandidate saves c if nobody changed it since it was read (version check).
 func (s *Store) UpdateCandidate(ctx context.Context, c *Candidate) error {
 	now := s.now()
+	h, _ := json.Marshal(c.History)
 	res, err := s.db.ExecContext(ctx, `UPDATE candidates SET entry_min = ?, entry_max = ?, stop = ?, target = ?, status = ?,
-		reviews = ?, next_at = ?, expires_at = ?, last_reason = ?, size = ?, deal_id = ?, updated_at = ?, version = version + 1
+		reviews = ?, next_at = ?, expires_at = ?, last_reason = ?, size = ?, deal_id = ?, updated_at = ?, version = version + 1,
+		round_id = ?, proposal_id = ?, team = ?, max_hold_min = ?, history = ?, rationale = ?
 		WHERE id = ? AND version = ?`,
 		c.EntryMin, c.EntryMax, c.Stop, c.Target, c.Status, c.Reviews, unix(c.NextAt), c.ExpiresAt.Unix(), c.LastReason,
-		c.Size, nullable(c.DealID), now.Unix(), c.ID, c.Version)
+		c.Size, nullable(c.DealID), now.Unix(), c.RoundID, c.ProposalID, c.Team, c.MaxHoldMin, string(h), c.Rationale, c.ID, c.Version)
 	if err != nil {
 		return err
 	}
@@ -75,11 +105,13 @@ func scanCandidate(rs interface{ Scan(...any) error }) (*Candidate, error) {
 	var size sql.NullFloat64
 	var deal sql.NullString
 	var exp, created, updated int64
+	var hist string
 	if err := rs.Scan(&c.ID, &c.UserID, &c.Source, &c.Epic, &c.Direction, &c.Strategy, &c.EntryMin, &c.EntryMax, &c.Stop,
 		&c.Target, &c.Rationale, &c.Status, &c.Reviews, &c.MaxReviews, &next, &exp, &c.LastReason, &size, &deal, &created,
-		&updated, &c.Version); err != nil {
+		&updated, &c.Version, &c.RoundID, &c.ProposalID, &c.Team, &c.MaxHoldMin, &hist); err != nil {
 		return nil, err
 	}
+	_ = json.Unmarshal([]byte(hist), &c.History)
 	if next.Valid {
 		t := time.Unix(next.Int64, 0).UTC()
 		c.NextAt = &t
@@ -93,7 +125,8 @@ func scanCandidate(rs interface{ Scan(...any) error }) (*Candidate, error) {
 }
 
 const candidateCols = `id, user_id, source, epic, direction, strategy, entry_min, entry_max, stop, target, rationale, status,
-	reviews, max_reviews, next_at, expires_at, last_reason, size, deal_id, created_at, updated_at, version`
+	reviews, max_reviews, next_at, expires_at, last_reason, size, deal_id, created_at, updated_at, version, round_id, proposal_id,
+	team, max_hold_min, history`
 
 func (s *Store) Candidate(ctx context.Context, id string) (*Candidate, error) {
 	c, err := scanCandidate(s.db.QueryRowContext(ctx, `SELECT `+candidateCols+` FROM candidates WHERE id = ?`, id))
@@ -304,6 +337,26 @@ func (s *Store) Executions(ctx context.Context, userID string, limit int) ([]Exe
 		_ = json.Unmarshal([]byte(req), &m)
 		e.Request, e.CreatedAt, e.UpdatedAt = m, time.Unix(c, 0).UTC(), time.Unix(u, 0).UTC()
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// DueCandidates are candidates of any user waiting for price or review whose
+// next check time has come (or that have expired).
+func (s *Store) DueCandidates(ctx context.Context, now time.Time, limit int) ([]*Candidate, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+candidateCols+` FROM candidates WHERE status IN ('waiting_for_price', 'under_review')
+		AND (next_at IS NULL OR next_at <= ? OR expires_at <= ?) ORDER BY next_at LIMIT ?`, now.Unix(), now.Unix(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Candidate
+	for rows.Next() {
+		c, err := scanCandidate(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
 	}
 	return out, rows.Err()
 }

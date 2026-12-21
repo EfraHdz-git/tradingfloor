@@ -479,3 +479,32 @@ func (s *Store) SecurityStats(ctx context.Context, since time.Time) (map[string]
 	}
 	return out, cost, maxLat, rows.Err()
 }
+
+// RiskChecks lists Risk Engine verdicts since t, newest first.
+func (s *Store) RiskChecks(ctx context.Context, userID string, since time.Time, onlyRefused bool, limit int) ([]map[string]any, error) {
+	q := `SELECT id, round_id, proposal_id, epic, direction, allowed, verdict, overrides, latency_us, created_at FROM risk_checks
+		WHERE user_id = ? AND created_at >= ?`
+	if onlyRefused {
+		q += ` AND allowed = 0`
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY created_at DESC LIMIT ?`, userID, since.Unix(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []map[string]any
+	for rows.Next() {
+		var id, round, prop, epic, dir, verdict, over string
+		var allowed bool
+		var lat, c int64
+		if err := rows.Scan(&id, &round, &prop, &epic, &dir, &allowed, &verdict, &over, &lat, &c); err != nil {
+			return nil, err
+		}
+		var v, o any
+		_ = json.Unmarshal([]byte(verdict), &v)
+		_ = json.Unmarshal([]byte(over), &o)
+		out = append(out, map[string]any{"id": id, "round_id": round, "proposal_id": prop, "epic": epic, "direction": dir,
+			"allowed": allowed, "verdict": v, "overrides": o, "latency_us": lat, "at": time.Unix(c, 0).UTC()})
+	}
+	return out, rows.Err()
+}

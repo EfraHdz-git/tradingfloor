@@ -126,6 +126,15 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 	var n int
 	var cost float64
 	var errs, notes []string
+	var asked []string // reviews requested from the chat
+	_, _ = e.Store.Setting(ctx, uid, "autopilot_review_queue", &asked)
+	requested := map[string]bool{}
+	for _, id := range asked {
+		requested[id] = true
+	}
+	if len(asked) > 0 {
+		_ = e.Store.PutSetting(ctx, uid, "autopilot_review_queue", []string{})
+	}
 	for _, p := range open {
 		if n >= managerPerPass {
 			break
@@ -144,7 +153,7 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 		}
 		prog := progress(p, exitPx)
 		weekend := weekendDue(p, now)
-		if !weekend && !reviewDue(p, prog, now) {
+		if !weekend && !requested[p.ID] && !requested[p.RoundID] && !reviewDue(p, prog, now) {
 			continue
 		}
 		n++

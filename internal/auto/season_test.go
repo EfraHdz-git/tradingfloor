@@ -64,7 +64,7 @@ type scripted struct {
 	prompts []string
 }
 
-var labelRe = regexp.MustCompile(`Proposal ([A-C]): (BUY|SELL)`)
+var labelRe = regexp.MustCompile(`Proposal ([A-D]): (BUY|SELL)`)
 
 func (s *scripted) Name() string { return s.name }
 func (s *scripted) Generate(ctx context.Context, model, effort string, req ai.Request) (json.RawMessage, ai.Usage, error) {
@@ -106,12 +106,18 @@ func (s *scripted) Generate(ctx context.Context, model, effort string, req ai.Re
 		return json.RawMessage(`{"summary":"gemini's breakout beat the short","findings":[],"recommendations":[{"action":"keep",
 			"team":"gemini","role":"discovery","detail":"","expected_effect":"","confidence":"low"}],"teams":[],
 			"sample_size_warning":"one round"}`), u, nil
+	case candidateSystem:
+		return json.RawMessage(`{"decision":"CONFIRM","retry_after_minutes":0,"entry_min":0,"entry_max":0,"stop":0,"target":0,
+			"confidence":0.6,"reason":"pullback held"}`), u, nil
 	case committeeSystem:
 		win := "NONE"
 		for _, m := range labelRe.FindAllStringSubmatch(req.Prompt, -1) {
 			if m[2] == "BUY" {
 				win = m[1]
 			}
+		}
+		if m := regexp.MustCompile(`Proposal ([A-D]): BUY, entry 2640-2642`).FindStringSubmatch(req.Prompt); m != nil {
+			win = m[1] // the ChatGPT submission
 		}
 		return json.RawMessage(`{"winner":"` + win + `","ranking":[],"reason":"grounded breakout"}`), u, nil
 	}
@@ -368,5 +374,64 @@ func TestFridayReviewLetsTheManagerKeepAPositionOverTheWeekend(t *testing.T) {
 	}
 	if n, _, _ := e.Manage(ctx, user.ID, b, DefaultLineup()); n != 0 {
 		t.Fatal("one weekend review per position")
+	}
+}
+
+func TestChatGPTSetupCompetesThenWaitsForEntry(t *testing.T) {
+	ctx := context.Background()
+	x, eb := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	b := &seasonBroker{execBroker: *eb}
+	e := &Engine{Store: st, Brokers: oneBroker{b}, AI: ai.NewGateway(&scripted{name: "google"}, &scripted{name: "openai"},
+		&scripted{name: "anthropic"}), Exec: x}
+	_ = st.PutSetting(ctx, user.ID, "autopilot_state", State{Mode: ModeLive})
+	_ = st.PutSetting(ctx, user.ID, "autopilot_policy", testPolicy())
+	c, err := e.ProposeTrade(ctx, user.ID, ProposalInput{Epic: "GOLD", Direction: "BUY", EntryMin: 2640, EntryMax: 2642,
+		Stop: 2630, Target: 2670, Rationale: "pullback to the broken swing high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := e.takeQueue(ctx, user.ID)
+	if len(q) != 1 || q[0].CandidateID != c.ID {
+		t.Fatalf("queue %+v", q)
+	}
+	season := Season{Number: 1, StartedAt: time.Now().Add(-time.Hour), Seed: "openai"}
+	r, err := e.RunRound(ctx, user.ID, b, testPolicy(), State{Mode: ModeLive}, DefaultLineup(), season, q[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.WinnerTeam != ChatGPTTeam || r.LiveStatus != "candidate" || len(r.Labels) != 4 || b.opens != 0 {
+		t.Fatalf("round: winner %s live %s %q labels %v opens %d", r.WinnerTeam, r.LiveStatus, r.LiveNote, r.Labels, b.opens)
+	}
+	c, _ = st.Candidate(ctx, c.ID)
+	if c.Status != CandWaitingPrice || c.RoundID != r.ID {
+		t.Fatalf("candidate %s %s", c.Status, c.LastReason)
+	}
+	// Price pulls back into 2640-2642: re-confirmed, risk-checked, executed once.
+	b.markets["GOLD"].Bid, b.markets["GOLD"].Offer = 2641, 2641.3
+	b.quotes["GOLD"].Bid, b.quotes["GOLD"].Offer = 2641, 2641.3
+	e.Now = func() time.Time { return time.Now().Add(2 * time.Minute) }
+	rep := e.ProcessCandidates(ctx)
+	if len(rep.Errors) > 0 || rep.Executed != 1 || b.opens != 1 {
+		t.Fatalf("candidates %+v opens %d", rep, b.opens)
+	}
+	c, _ = st.Candidate(ctx, c.ID)
+	if c.Status != CandOpen || len(c.History) < 4 {
+		t.Fatalf("candidate %s history %+v", c.Status, c.History)
+	}
+	if rep := e.ProcessCandidates(ctx); rep.Checked != 0 {
+		t.Fatal("an open candidate is not processed again")
+	}
+	// Its paper twin opens when the price touches the range.
+	if err := e.Track(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ps, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID, Kind: store.KindTeam})
+	for _, p := range ps {
+		if p.Team == ChatGPTTeam && p.PaperStatus != "open" {
+			t.Fatalf("chatgpt paper %s", p.PaperStatus)
+		}
 	}
 }

@@ -22,6 +22,8 @@ type Hit struct {
 	// break up or a bounce off a low, SELL on a break down or a rejection at a
 	// high, else the direction of the expanding bar. Empty for scout/chat.
 	Direction string `json:"direction,omitempty"`
+	// CandidateID is a ChatGPT setup to add to the round as a contender.
+	CandidateID string `json:"candidate_id,omitempty"`
 }
 
 // marketView is the screener's measurements of one market.

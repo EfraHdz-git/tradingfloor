@@ -21,6 +21,9 @@ type Lineup struct {
 	Committee ai.Route `json:"committee"`
 	Scout     ai.Route `json:"scout"`
 	Reviewer  ai.Route `json:"reviewer"` // Performance Review Agent
+	// ChatGPT confirms ChatGPT's own submissions (a different provider than
+	// ChatGPT's, so it isn't graded by itself).
+	ChatGPT ai.Route `json:"chatgpt_confirmation"`
 	// Evaluators grade decisions (a different provider than the team's).
 	Evaluators map[string]ai.Route `json:"evaluators"`
 	// Budgets are USD per calendar month per provider (0 = no cap).
@@ -44,6 +47,7 @@ func DefaultLineup() Lineup {
 		Committee: r("google", "gemini-3.5-flash", ai.EffortHigh),
 		Scout:     r("anthropic", "claude-haiku-5-5", ai.EffortLow),
 		Reviewer:  r("anthropic", "claude-opus-5-5", ai.EffortHigh),
+		ChatGPT:   r("google", "gemini-3.5-flash", ai.EffortHigh),
 		Evaluators: map[string]ai.Route{"google": r("google", "gemini-3.5-flash", ai.EffortLow),
 			"openai": r("openai", "gpt-6-luna", ai.EffortLow), "anthropic": r("anthropic", "claude-haiku-5-5", ai.EffortLow)},
 		Budgets: map[string]float64{"google": 10, "openai": 10, "anthropic": 10},
@@ -51,7 +55,7 @@ func DefaultLineup() Lineup {
 }
 
 // PromptVersion is recorded with every decision so results stay comparable.
-const PromptVersion = "v2.1"
+const PromptVersion = "v2.2"
 
 func strict(props map[string]any) map[string]any {
 	req := make([]string, 0, len(props))
@@ -83,14 +87,15 @@ var discoverySchema = strict(map[string]any{
 })
 
 var confirmationSchema = strict(map[string]any{
-	"verdict":          enumS("CONFIRM", "ADJUST", "REJECT"),
-	"entry_min":        numS,
-	"entry_max":        numS,
-	"stop":             numS,
-	"target":           numS,
-	"max_hold_minutes": intS,
-	"confidence":       numS,
-	"reason":           strS,
+	"verdict":             enumS("CONFIRM", "ADJUST", "WAIT", "REJECT"),
+	"retry_after_minutes": intS,
+	"entry_min":           numS,
+	"entry_max":           numS,
+	"stop":                numS,
+	"target":              numS,
+	"max_hold_minutes":    intS,
+	"confidence":          numS,
+	"reason":              strS,
 })
 
 var judgeSchema = strict(map[string]any{
@@ -139,9 +144,11 @@ Rules:
 const confirmationSystem = `You are the risk-minded second trader on your desk. A colleague proposed the trade below on the same snapshot.
 Challenge it before it competes: is it grounded in the snapshot, is the stop at a level that invalidates the idea, is the target realistic for the hold time, and do costs leave an edge?
 
-Answer CONFIRM (as is), ADJUST (better entry range, stop, target or hold, same direction) or REJECT.
+Answer CONFIRM (as is), ADJUST (better entry range, stop, target or hold, same direction), WAIT (the idea is valid but
+the entry conditions aren't met yet: say in retry_after_minutes when to check again, 5 to 120) or REJECT.
 - The target must be at least as far from the entry as the stop.
-- When you REJECT, set the prices and max_hold_minutes to 0.
+- When you REJECT, set the prices and max_hold_minutes to 0. For WAIT give the levels you would accept.
+- retry_after_minutes is 0 unless you answer WAIT.
 - reason: at most 400 characters. Never mention who or what you are.`
 
 const judgeSystem = `You grade trade proposals made by anonymous traders on the same market snapshot. You do not know who made them.
@@ -155,6 +162,23 @@ Judge quality, not whether you agree with the direction. comment: at most 200 ch
 const committeeSystem = `You are the trading committee. Anonymous traders made the proposals below on the same market snapshot, and independent judges graded them.
 Pick the one proposal worth trading with real money now, or NONE if none is good enough. Score every proposal from 0 to 10.
 Prefer clear, grounded ideas with a meaningful stop and realistic target. NONE is a valid choice. reason: at most 500 characters.`
+
+// candidateSchema is the re-confirmation of a waiting candidate (spec §7).
+var candidateSchema = strict(map[string]any{
+	"decision":            enumS("CONFIRM", "WAIT", "INVALIDATE"),
+	"retry_after_minutes": intS,
+	"entry_min":           numS,
+	"entry_max":           numS,
+	"stop":                numS,
+	"target":              numS,
+	"confidence":          numS,
+	"reason":              strS,
+})
+
+const candidateSystem = `You re-check a trade candidate your desk chose earlier, on a fresh market snapshot, now that price is in its entry range.
+Answer CONFIRM (enter now, with the entry range, stop and target to use), WAIT (still valid but not yet: give retry_after_minutes, 5 to 120) or INVALIDATE (the idea no longer holds).
+- The stop and target must be on opposite sides of the entry; the target at least as far as the stop.
+- Use only the snapshot. reason: at most 300 characters. For INVALIDATE set prices to 0.`
 
 var managerSchema = strict(map[string]any{
 	"action":   enumS("HOLD", "MOVE_STOP", "CLOSE"),

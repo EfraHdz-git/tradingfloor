@@ -109,6 +109,9 @@ func loadLineup(ctx context.Context, st *store.Store, uid string) Lineup {
 	if l.Reviewer.Model == "" {
 		l.Reviewer = DefaultLineup().Reviewer
 	}
+	if l.ChatGPT.Model == "" {
+		l.ChatGPT = DefaultLineup().ChatGPT
+	}
 	if len(l.Evaluators) == 0 {
 		l.Evaluators = DefaultLineup().Evaluators
 	}
@@ -232,7 +235,15 @@ func (e *Engine) Tick(ctx context.Context) (TickReport, error) {
 			}
 		}
 	}
-	if !pol.InEntryWindow(now) {
+	// A scan requested from the chat runs at this pass, at any broker hour.
+	var force bool
+	if ok, _ := e.Store.Setting(ctx, uid, "autopilot_force_scan", &force); ok && force && TradingHours(now) {
+		_ = e.Store.PutSetting(ctx, uid, "autopilot_force_scan", false)
+		st.LastScreenAt, st.LastScoutAt = time.Time{}, time.Time{}
+	} else {
+		force = false
+	}
+	if !pol.InEntryWindow(now) && !force {
 		rep.Skipped = "outside the entry window"
 		return rep, nil
 	}
@@ -326,6 +337,11 @@ func (e *Engine) pick(ctx context.Context, uid string, pol Policy, hits []Hit, n
 	if open, err := e.Store.Rounds(ctx, uid, time.Time{}, "open", 100); err == nil {
 		for _, r := range open {
 			busy[r.Epic] = true
+		}
+	}
+	if cs, err := e.Store.Candidates(ctx, uid, []string{CandWaitingPrice, CandUnderReview}, 100); err == nil {
+		for _, c := range cs {
+			busy[c.Epic] = true
 		}
 	}
 	var out []Hit
@@ -463,6 +479,7 @@ type confirmation struct {
 	MaxHold    int     `json:"max_hold_minutes"`
 	Confidence float64 `json:"confidence"`
 	Reason     string  `json:"reason"`
+	RetryAfter int     `json:"retry_after_minutes"`
 }
 
 // levelsOK checks direction, stop and target against the entry range and the price.
@@ -545,6 +562,14 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 	case "REJECT":
 		p.Thesis = "rejected by confirmation: " + c.Reason
 		return p, originalOf(d, "rejected")
+	case "WAIT":
+		// Valid idea, entry not ready: it competes as a pending entry; a live
+		// win becomes a candidate re-checked after the delay.
+		if c.EntryMin > 0 && c.Stop > 0 && c.Target > 0 {
+			final.EntryMin, final.EntryMax, final.Stop, final.Target = c.EntryMin, c.EntryMax, c.Stop, c.Target
+		}
+		detail["wait_minutes"] = min(max(c.RetryAfter, 5), 120)
+		c.Reason = "WAIT for entry (re-check in " + fmt.Sprint(min(max(c.RetryAfter, 5), 120)) + " min): " + c.Reason
 	case "ADJUST":
 		original = originalOf(d, "adjusted")
 		final.EntryMin, final.EntryMax, final.Stop, final.Target = c.EntryMin, c.EntryMax, c.Stop, c.Target
@@ -578,7 +603,9 @@ func openPaper(p *store.Proposal, q *capital.Quote, qerr error, now time.Time) {
 		px = q.Bid
 	}
 	if px < p.EntryMin || px > p.EntryMax {
-		p.PaperStatus, p.ExitReason = "missed", fmt.Sprintf("price %s left the entry range", num(px))
+		// Like a live candidate, the paper trade waits for its entry range.
+		until := now.UTC().Add(candidateTTL)
+		p.PaperStatus, p.HoldUntil, p.ExitReason = "waiting", &until, ""
 		return
 	}
 	hold := now.UTC().Add(time.Duration(p.MaxHoldMin) * time.Minute)
@@ -658,20 +685,30 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 	if len(teams) == 0 {
 		return nil, errors.New("no team has its provider configured")
 	}
-	// Random blind labels.
-	order := make([]int, len(teams))
-	for i := range order {
-		order[i] = i
+	// ChatGPT's submitted setup, if this round is for one, is a contender too.
+	var cand *store.Candidate
+	if h.CandidateID != "" {
+		if c, err := e.Store.Candidate(ctx, h.CandidateID); err == nil && c.Status == CandQueued {
+			cand = c
+		}
 	}
-	for i := len(order) - 1; i > 0; i-- {
+	contenders := make([]string, 0, len(teams)+1)
+	for _, t := range teams {
+		contenders = append(contenders, t.Name)
+	}
+	if cand != nil {
+		contenders = append(contenders, ChatGPTTeam)
+	}
+	// Random blind labels.
+	for i := len(contenders) - 1; i > 0; i-- {
 		j := randInt(i + 1)
-		order[i], order[j] = order[j], order[i]
+		contenders[i], contenders[j] = contenders[j], contenders[i]
 	}
 	label := map[string]string{}
-	for k, i := range order {
+	for k, name := range contenders {
 		lb := string(rune('A' + k))
-		label[teams[i].Name] = lb
-		r.Labels[lb] = teams[i].Name
+		label[name] = lb
+		r.Labels[lb] = name
 	}
 	if err := e.Store.SaveRound(ctx, r); err != nil {
 		return nil, err
@@ -690,6 +727,14 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 		}()
 	}
 	wg.Wait()
+	if cand != nil {
+		cp := e.chatgptProposal(ctx, uid, l, r, cand, snap, m.Bid, m.Offer)
+		cp.Label = label[ChatGPTTeam]
+		props = append(props, cp)
+		cand.RoundID = r.ID
+		cand.Log(now, CandInRound, "competing in round "+r.ID)
+		_ = e.Store.UpdateCandidate(ctx, cand)
+	}
 	sort.Slice(props, func(i, j int) bool { return props[i].Label < props[j].Label })
 	var trading []*store.Proposal
 	for _, p := range props {
@@ -831,7 +876,7 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 		openPaper(p, q, qerr, now)
 	}
 	for _, p := range trading {
-		if p.PaperStatus == "open" {
+		if p.PaperStatus == "open" || p.PaperStatus == "waiting" {
 			twin := *p
 			twin.ID, twin.Kind, twin.Label, twin.Winner, twin.Detail = "", store.KindUnmanaged, "", false, nil
 			twin.JudgeScore, twin.CommitteeScore, twin.CostUSD, twin.LatencyMs = nil, nil, 0, 0
@@ -867,7 +912,15 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 	case st.Mode != ModeLive:
 		r.LiveNote = "paper mode"
 	default:
-		e.goLive(ctx, uid, b, pol, r, winner)
+		e.liveOrCandidate(ctx, uid, b, pol, r, winner)
+	}
+	if cand != nil && (winner == nil || winner.Team != ChatGPTTeam || st.Mode != ModeLive) {
+		note := "not chosen by the committee"
+		if winner != nil && winner.Team == ChatGPTTeam {
+			note = "chosen, paper mode"
+		}
+		cand.Log(e.now(), CandNotChosen, note+"; its paper result is tracked as team chatgpt")
+		_ = e.Store.UpdateCandidate(ctx, cand)
 	}
 	r.CostUSD += e.evaluateRound(ctx, uid, l, r, props)
 	r.Status = "decided"

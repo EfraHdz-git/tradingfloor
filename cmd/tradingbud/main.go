@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -250,6 +251,24 @@ func run() error {
 		w.Header().Set("Cache-Control", "public, max-age=300")
 		_ = json.NewEncoder(w).Encode(b)
 	})
+	// Candidates waiting for entry or re-confirmation (every minute).
+	var candMu sync.Mutex
+	mux.HandleFunc("POST /internal/candidates", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
+		if !candMu.TryLock() {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		defer candMu.Unlock()
+		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)
+		defer cancel()
+		rep := autopilot.ProcessCandidates(ctx)
+		if rep.Checked > 0 || len(rep.Errors) > 0 {
+			log.Info("candidates", "checked", rep.Checked, "reviewed", rep.Reviewed, "executed", rep.Executed,
+				"expired", rep.Expired, "invalidated", rep.Invalidated, "cost_usd", rep.CostUSD, "errors", rep.Errors)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(rep)
+	}))
 	mux.HandleFunc("POST /internal/ai-check", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
 		owners, _ := st.Owners(r.Context())
 		uid := ""
