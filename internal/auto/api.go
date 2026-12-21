@@ -308,3 +308,42 @@ func (e *Engine) Leaderboard(ctx context.Context, uid string) (*Leaderboard, err
 	}
 	return e.Board(ctx, uid, s)
 }
+
+// ProviderCheck is one provider's answer to a tiny test call.
+type ProviderCheck struct {
+	Provider  string  `json:"provider"`
+	Model     string  `json:"model"`
+	OK        bool    `json:"ok"`
+	LatencyMs int64   `json:"latency_ms"`
+	CostUSD   float64 `json:"cost_usd"`
+	Error     string  `json:"error,omitempty"`
+}
+
+var checkModels = map[string]string{"google": "gemini-3.5-flash", "openai": "gpt-6-luna", "anthropic": "claude-haiku-5-5"}
+
+// CheckProviders sends one tiny structured request to each configured
+// provider with its cheapest model (about US$0.001 in all).
+func (e *Engine) CheckProviders(ctx context.Context, uid string) []ProviderCheck {
+	schema := strict(map[string]any{"ok": map[string]any{"type": "boolean"}})
+	var out []ProviderCheck
+	for _, p := range []string{"google", "openai", "anthropic"} {
+		c := ProviderCheck{Provider: p, Model: checkModels[p]}
+		if !e.AI.Has(p) {
+			c.Error = "not configured"
+			out = append(out, c)
+			continue
+		}
+		res, err := e.AI.Call(ctx, ai.Route{Provider: p, Model: c.Model, Effort: ai.EffortLow},
+			ai.Request{System: "Answer with JSON only.", Prompt: `Reply {"ok": true}.`, Schema: schema, MaxTokens: 1000,
+				Timeout: 60 * time.Second})
+		e.record(ctx, uid, "", "check", "", res, err)
+		c.LatencyMs, c.CostUSD = res.Latency.Milliseconds(), round(res.CostUSD, 6)
+		if err != nil {
+			c.Error = clipText(err.Error(), 300)
+		} else {
+			c.OK = true
+		}
+		out = append(out, c)
+	}
+	return out
+}

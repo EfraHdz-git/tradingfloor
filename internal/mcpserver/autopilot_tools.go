@@ -76,6 +76,10 @@ type lineupOut struct {
 	Lineup  auto.Lineup `json:"lineup"`
 }
 
+type checksOut struct {
+	Providers []auto.ProviderCheck `json:"providers"`
+}
+
 type msgOut struct {
 	Message string `json:"message"`
 }
@@ -284,6 +288,17 @@ func (s *Server) addAutopilotTools(srv *mcp.Server) {
 				return toolErr(err), nil, nil
 			}
 			return nil, &msgOut{Message: "Queued: the teams look at " + epic + " at the next pass; the result arrives as an update."}, nil
+		})
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "autopilot_check_providers", Annotations: readOnly,
+		Description: "Owner only: send one tiny test request to each AI provider (Google, OpenAI, Anthropic) with its cheapest " +
+			"model and report whether it answered, its latency and cost (about US$0.001 in all)."},
+		func(ctx context.Context, req *mcp.CallToolRequest, _ emptyIn) (*mcp.CallToolResult, *checksOut, error) {
+			uid, err := s.owner(ctx, req)
+			if err != nil {
+				return toolErr(err), nil, nil
+			}
+			return nil, &checksOut{Providers: e.CheckProviders(ctx, uid)}, nil
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "autopilot_leaderboard", Annotations: readOnly,

@@ -199,6 +199,15 @@ func run() error {
 	}
 	tr.Routes(mux, monitorToken, func(ctx context.Context) error { _, err := watcher.Run(ctx); return err }, announce,
 		shadowTr.Track, autopilot.Track)
+	mux.HandleFunc("POST /internal/ai-check", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
+		owners, _ := st.Owners(r.Context())
+		uid := ""
+		if len(owners) > 0 {
+			uid = owners[0]
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(autopilot.CheckProviders(r.Context(), uid))
+	}))
 	mux.HandleFunc("POST /internal/autopilot", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 14*time.Minute)
 		defer cancel()

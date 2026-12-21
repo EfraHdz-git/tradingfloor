@@ -96,7 +96,7 @@ func TestOutputsMatchDeclaredSchemas(t *testing.T) {
 		"get_indicators": {"epic": "gas"}, "scan_all_setups": {}, "list_markets": {}, "system_status": {}, "place_trade": {"epic": "oil", "direction": "BUY", "size": 30, "stop_level": 80.5, "profit_level": 81.4}, "scan_setups": {"epic": "cable"},
 		"autopilot_status": {}, "autopilot_rounds": {}, "autopilot_leaderboard": {},
 		"autopilot_set_sizes": {"sizes": map[string]any{"GOLD": 0.1}}, "autopilot_set_mode": {"mode": "PAPER"},
-		"autopilot_request_round": {"epic": "GOLD"},
+		"autopilot_request_round": {"epic": "GOLD"}, "autopilot_check_providers": {},
 	}
 	for name, args := range calls {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
