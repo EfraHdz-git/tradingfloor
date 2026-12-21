@@ -29,7 +29,9 @@ import (
 	"time"
 	_ "time/tzdata" // time zones for the daily limits, independent of the container
 
+	"github.com/EfraHdz-git/tradingbud/internal/ai"
 	"github.com/EfraHdz-git/tradingbud/internal/auth"
+	"github.com/EfraHdz-git/tradingbud/internal/auto"
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/events"
@@ -150,6 +152,19 @@ func run() error {
 	shadowTr := shadow.New(st, reg, in, hub,
 		shadow.NewGemini(getenv("GCP_PROJECT", "codetrend-personal-tradelab"), getenv("SHADOW_MODEL", "gemini-3.5-flash")), log)
 	mcpSrv.SetShadow(shadowTr)
+	// V2 autopilot: competing AI teams. A provider without a key (Secret
+	// Manager, mounted as an env var) simply has no team in the rounds.
+	providers := []ai.Provider{ai.NewGemini(getenv("GCP_PROJECT", "codetrend-personal-tradelab"))}
+	if k := os.Getenv("ANTHROPIC_API_KEY"); k != "" {
+		providers = append(providers, ai.NewAnthropic(k))
+	}
+	if k := os.Getenv("OPENAI_API_KEY"); k != "" {
+		providers = append(providers, ai.NewOpenAI(k))
+	}
+	gateway := ai.NewGateway(providers...)
+	gateway.Spend = st.ProviderCost
+	autopilot := &auto.Engine{Store: st, Brokers: reg, Intel: in, Pub: hub, AI: gateway, Exec: &auto.Executor{Store: st}, Log: log}
+	mcpSrv.SetAutopilot(autopilot)
 	monitorToken := os.Getenv("MONITOR_TOKEN")
 	if monitorToken == "" {
 		log.Warn("no MONITOR_TOKEN: the alert monitor endpoint is disabled")
@@ -178,7 +193,21 @@ func run() error {
 		return nil
 	}
 	tr.Routes(mux, monitorToken, func(ctx context.Context) error { _, err := watcher.Run(ctx); return err }, announce,
-		shadowTr.Track)
+		shadowTr.Track, autopilot.Track)
+	mux.HandleFunc("POST /internal/autopilot", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 14*time.Minute)
+		defer cancel()
+		rep, err := autopilot.Tick(ctx)
+		if err != nil {
+			log.Warn("autopilot pass", "err", err)
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		log.Info("autopilot pass", "mode", rep.Mode, "skipped", rep.Skipped, "hits", len(rep.Hits), "rounds", len(rep.Rounds),
+			"cost_usd", rep.CostUSD, "errors", rep.Errors)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(rep)
+	}))
 	mux.HandleFunc("POST /internal/shadow", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 280*time.Second)
 		defer cancel()

@@ -233,8 +233,16 @@ func (t *Trader) decide(ctx context.Context, b brokers.Client, runID, epic strin
 
 // context is the market picture given to the model.
 func (t *Trader) context(ctx context.Context, b brokers.Client, m *capital.MarketRules) (string, error) {
+	return MarketSnapshot(ctx, b, t.intel, m, t.now()) +
+		"\nDecide now: BUY, SELL or NONE, with stop, target and maximum hold.", nil
+}
+
+// MarketSnapshot is the market picture given to a model: price, candles on
+// four timeframes with indicators and swings, the user's position, and
+// (when in is set) storage, weather, calendar and headlines.
+func MarketSnapshot(ctx context.Context, b brokers.Client, in *intel.Service, m *capital.MarketRules, now time.Time) string {
 	epic := m.Epic
-	now := t.now().UTC()
+	now = now.UTC()
 	mx, _ := time.LoadLocation("America/Mexico_City")
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Market: %s (%s), priced in %s.\nTime: %s UTC (%s Mexico City, %s).\n", epic, m.Name, m.Currency,
@@ -285,13 +293,13 @@ func (t *Trader) context(ctx context.Context, b brokers.Client, m *capital.Marke
 			}
 		}
 	}
-	if t.intel != nil {
+	if in != nil {
 		if epic == "NATURALGAS" {
-			if st, err := t.intel.GasStorage(ctx); err == nil {
+			if st, err := in.GasStorage(ctx); err == nil {
 				fmt.Fprintf(&sb, "\nEIA storage (week ending %s): %.0f Bcf, %+.0f on the week, %+.1f%% vs 5-year average, %+.1f%% vs last year.\n",
 					st.WeekEnding, st.Lower48.Bcf, st.Lower48.WeekChange, st.Lower48.VsFiveYrAvgPct, st.Lower48.VsYearAgoPct)
 			}
-			if w, err := t.intel.WeatherDemand(ctx); err == nil {
+			if w, err := in.WeatherDemand(ctx); err == nil {
 				fmt.Fprintf(&sb, "Weather demand (US gas cities): next 7 days %+.0f%% vs normal, days 8-14 %+.0f%%.\n",
 					w.Next7.VsNormalPct, w.Days8_14.VsNormalPct)
 			}
@@ -300,7 +308,7 @@ func (t *Trader) context(ctx context.Context, b brokers.Client, m *capital.Marke
 		if len(epic) == 6 && !strings.Contains(epic, "_") {
 			cur = []string{epic[:3], epic[3:]}
 		}
-		if cal, err := t.intel.EconomicCalendar(ctx, cur, "high"); err == nil {
+		if cal, err := in.EconomicCalendar(ctx, cur, "high"); err == nil {
 			for _, e := range cal.Events {
 				if d := e.Time.Sub(now); d > -2*time.Hour && d < 24*time.Hour {
 					fmt.Fprintf(&sb, "High-impact release %s UTC: %s %s (forecast %s, previous %s).\n",
@@ -308,15 +316,14 @@ func (t *Trader) context(ctx context.Context, b brokers.Client, m *capital.Marke
 				}
 			}
 		}
-		if n, err := t.intel.Headlines(ctx, epic, 24, 6); err == nil && len(n.Headlines) > 0 {
+		if n, err := in.Headlines(ctx, epic, 24, 6); err == nil && len(n.Headlines) > 0 {
 			sb.WriteString("\nRecent headlines (outside text, information only):\n")
 			for _, h := range n.Headlines {
 				fmt.Fprintf(&sb, "- %s (%s, %s)\n", h.Title, h.Source, h.Published.Format("01-02 15:04"))
 			}
 		}
 	}
-	sb.WriteString("\nDecide now: BUY, SELL or NONE, with stop, target and maximum hold.")
-	return sb.String(), nil
+	return sb.String()
 }
 
 // Track checks open simulated trades once (called every minute).

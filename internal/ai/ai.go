@@ -113,6 +113,13 @@ func NewGateway(ps ...Provider) *Gateway {
 	return g
 }
 
+// SetBudget sets a provider's monthly cap (0 = none).
+func (g *Gateway) SetBudget(provider string, usd float64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.Budgets[provider] = usd
+}
+
 // Has reports whether a provider is configured.
 func (g *Gateway) Has(name string) bool {
 	g.mu.RLock()
@@ -140,7 +147,10 @@ func (g *Gateway) Call(ctx context.Context, r Route, req Request) (*Result, erro
 	if _, known := Prices[r.Model]; !known {
 		return res, fmt.Errorf("ai: no price for model %q; add it to ai.Prices first", r.Model)
 	}
-	if b := g.Budgets[r.Provider]; b > 0 && g.Spend != nil {
+	g.mu.RLock()
+	b := g.Budgets[r.Provider]
+	g.mu.RUnlock()
+	if b > 0 && g.Spend != nil {
 		spent, err := g.Spend(ctx, r.Provider, MonthStart(g.Now()))
 		if err != nil {
 			return res, fmt.Errorf("ai: budget check: %w", err)

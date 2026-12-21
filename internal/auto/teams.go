@@ -1,0 +1,154 @@
+package auto
+
+import (
+	"regexp"
+
+	"github.com/EfraHdz-git/tradingbud/internal/ai"
+)
+
+// Team is one competitor: a provider with a model for each role.
+type Team struct {
+	Name         string   `json:"name"`
+	Discovery    ai.Route `json:"discovery"`
+	Confirmation ai.Route `json:"confirmation"`
+	Judge        ai.Route `json:"judge"` // grades the other teams' proposals, blind
+}
+
+// Lineup is the season's configuration (stored in settings, editable).
+type Lineup struct {
+	Teams     []Team   `json:"teams"`
+	Committee ai.Route `json:"committee"`
+	Scout     ai.Route `json:"scout"`
+	// Budgets are USD per calendar month per provider (0 = no cap).
+	Budgets map[string]float64 `json:"budgets"`
+}
+
+func DefaultLineup() Lineup {
+	r := func(p, m, e string) ai.Route { return ai.Route{Provider: p, Model: m, Effort: e} }
+	return Lineup{
+		Teams: []Team{
+			{Name: "gemini", Discovery: r("google", "gemini-3.5-flash", ai.EffortLow),
+				Confirmation: r("google", "gemini-3.5-flash", ai.EffortHigh), Judge: r("google", "gemini-3.5-flash", ai.EffortLow)},
+			{Name: "openai", Discovery: r("openai", "gpt-6.2-sol", ai.EffortLow),
+				Confirmation: r("openai", "gpt-6.3-astra", ai.EffortMedium), Judge: r("openai", "gpt-6-luna", ai.EffortLow)},
+			{Name: "anthropic", Discovery: r("anthropic", "claude-opus-5-5", ai.EffortLow),
+				Confirmation: r("anthropic", "claude-opus-5-5", ai.EffortMedium), Judge: r("anthropic", "claude-haiku-5-5", ai.EffortLow)},
+		},
+		Committee: r("google", "gemini-3.5-flash", ai.EffortHigh),
+		Scout:     r("anthropic", "claude-haiku-5-5", ai.EffortLow),
+		Budgets:   map[string]float64{"google": 10, "openai": 10, "anthropic": 10},
+	}
+}
+
+// PromptVersion is recorded with every decision so results stay comparable.
+const PromptVersion = "v2.1"
+
+func strict(props map[string]any) map[string]any {
+	req := make([]string, 0, len(props))
+	for k := range props {
+		req = append(req, k)
+	}
+	return map[string]any{"type": "object", "properties": props, "required": req, "additionalProperties": false}
+}
+
+var (
+	numS = map[string]any{"type": "number"}
+	intS = map[string]any{"type": "integer"}
+	strS = map[string]any{"type": "string"}
+)
+
+func enumS(vs ...string) map[string]any { return map[string]any{"type": "string", "enum": vs} }
+
+var discoverySchema = strict(map[string]any{
+	"action":           enumS("BUY", "SELL", "NONE"),
+	"entry_min":        numS,
+	"entry_max":        numS,
+	"stop":             numS,
+	"target":           numS,
+	"max_hold_minutes": intS,
+	"confidence":       numS,
+	"thesis":           strS,
+	"invalidation":     strS,
+	"evidence":         map[string]any{"type": "array", "items": strS},
+})
+
+var confirmationSchema = strict(map[string]any{
+	"verdict":          enumS("CONFIRM", "ADJUST", "REJECT"),
+	"entry_min":        numS,
+	"entry_max":        numS,
+	"stop":             numS,
+	"target":           numS,
+	"max_hold_minutes": intS,
+	"confidence":       numS,
+	"reason":           strS,
+})
+
+var judgeSchema = strict(map[string]any{
+	"scores": map[string]any{"type": "array", "items": strict(map[string]any{
+		"label":           strS,
+		"groundedness":    intS,
+		"logic":           intS,
+		"risk_discipline": intS,
+		"consistency":     intS,
+		"comment":         strS,
+	})},
+})
+
+func committeeSchema(labels []string) map[string]any {
+	return strict(map[string]any{
+		"winner": enumS(append(append([]string{}, labels...), "NONE")...),
+		"ranking": map[string]any{"type": "array", "items": strict(map[string]any{
+			"label": strS, "score": numS,
+		})},
+		"reason": strS,
+	})
+}
+
+func scoutSchema(markets []string) map[string]any {
+	return strict(map[string]any{
+		"markets": map[string]any{"type": "array", "items": strict(map[string]any{
+			"epic": enumS(markets...), "reason": strS,
+		})},
+	})
+}
+
+const discoverySystem = `You are a discretionary trader on a competitive desk, trading CFDs on Capital.com with real money.
+You get one market's current snapshot. Decide whether to open a position NOW (market order) or do nothing.
+
+Rules:
+- Use only the snapshot. Do not invent prices, levels or news.
+- NONE is the right answer most of the time. Trade only when the snapshot shows a concrete edge you can explain.
+- A trade needs a stop loss (where the idea is wrong) and a target. The target must be at least as far from the entry as the stop.
+- entry_min/entry_max is the price range you accept for the fill; keep it tight around the current price (offer for BUY, bid for SELL).
+- Spread and overnight funding are real costs; a stop inside normal noise is a bad stop.
+- max_hold_minutes: 15 to 1440. confidence: 0 to 1.
+- thesis: why, in at most 600 characters. invalidation: what would prove you wrong. evidence: up to 5 short facts from the snapshot.
+- For NONE, set all prices and max_hold_minutes to 0.
+- Never mention who or what you are; your answer is judged blind.`
+
+const confirmationSystem = `You are the risk-minded second trader on your desk. A colleague proposed the trade below on the same snapshot.
+Challenge it before it competes: is it grounded in the snapshot, is the stop at a level that invalidates the idea, is the target realistic for the hold time, and do costs leave an edge?
+
+Answer CONFIRM (as is), ADJUST (better entry range, stop, target or hold, same direction) or REJECT.
+- The target must be at least as far from the entry as the stop.
+- When you REJECT, set the prices and max_hold_minutes to 0.
+- reason: at most 400 characters. Never mention who or what you are.`
+
+const judgeSystem = `You grade trade proposals made by anonymous traders on the same market snapshot. You do not know who made them.
+Grade each proposal from 1 to 10 on:
+- groundedness: every claim is supported by the snapshot;
+- logic: the thesis leads to the direction, stop and target;
+- risk_discipline: the stop invalidates the idea, reward/risk and costs make sense;
+- consistency: entry, stop, target and hold time fit together and the current price.
+Judge quality, not whether you agree with the direction. comment: at most 200 characters.`
+
+const committeeSystem = `You are the trading committee. Anonymous traders made the proposals below on the same market snapshot, and independent judges graded them.
+Pick the one proposal worth trading with real money now, or NONE if none is good enough. Score every proposal from 0 to 10.
+Prefer clear, grounded ideas with a meaningful stop and realistic target. NONE is a valid choice. reason: at most 500 characters.`
+
+const scoutSystem = `You scan a compact summary of several markets once an hour. List only the markets where something worth a trader's closer look is happening now (a break, a test of a level, an unusual move, a high-impact release soon). An empty list is fine. Reason: at most 120 characters each.`
+
+// identity strips provider and model names from text shown to judges and the committee.
+var identity = regexp.MustCompile(`(?i)\b(gemini|google|vertex|openai|chatgpt|gpt[-\w.]*|astra|sol|luna|terra|anthropic|claude|opus|sonnet|haiku)\b`)
+
+func anonymize(s string) string { return identity.ReplaceAllString(s, "[trader]") }

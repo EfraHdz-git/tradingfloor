@@ -16,7 +16,8 @@ import (
 // Modes.
 const (
 	ModePaused = "PAUSED" // no new entries; existing protection stays at the broker
-	ModeLive   = "LIVE"   // automatic execution within the policy
+	ModePaper  = "PAPER"  // the season runs, every team paper-trades, nothing is sent to the broker
+	ModeLive   = "LIVE"   // the committee's pick is executed within the policy
 )
 
 // Policy is the user's risk budget. Agents can't change it; changing it
@@ -42,6 +43,9 @@ type Policy struct {
 	EntryWindowStart  string `json:"entry_window_start"`  // "22:00"
 	EntryWindowEnd    string `json:"entry_window_end"`    // "11:00"
 	ScoutEveryMinutes int    `json:"scout_every_minutes"` // cheap full scan of all markets
+	MaxRoundsPerDay   int    `json:"max_rounds_per_day"`  // AI cost control
+	MaxRoundsPerScan  int    `json:"max_rounds_per_scan"`
+	RoundCooldownMin  int    `json:"round_cooldown_minutes"` // before the same market again
 }
 
 var DefaultMarkets = []string{"NATURALGAS", "OIL_CRUDE", "GOLD", "SILVER", "COPPER", "US100", "US500",
@@ -53,7 +57,8 @@ func DefaultPolicy() Policy {
 		MaxCorrelatedRiskPct: 3, MaxPilotDrawdownPct: 20, MinRewardRisk: 1.0, MaxSpreadOfStopPct: 25,
 		InstrumentSizes: map[string]float64{}, Markets: DefaultMarkets, AIMonthlyBudgetUSD: 15,
 		DiscoveryEveryMinutes: 15, Timezone: "America/Mexico_City",
-		EntryWindowStart: "22:00", EntryWindowEnd: "11:00", ScoutEveryMinutes: 60}
+		EntryWindowStart: "22:00", EntryWindowEnd: "11:00", ScoutEveryMinutes: 60,
+		MaxRoundsPerDay: 10, MaxRoundsPerScan: 2, RoundCooldownMin: 90}
 }
 
 // State is the autopilot's switch and pilot bookkeeping.
@@ -63,6 +68,7 @@ type State struct {
 	Reason       string    `json:"reason,omitempty"`
 	PilotEquity  float64   `json:"pilot_start_equity,omitempty"` // equity when LIVE was first switched on
 	LastScreenAt time.Time `json:"last_screen_at,omitempty"`
+	LastScoutAt  time.Time `json:"last_scout_at,omitempty"`
 }
 
 func loadPolicy(ctx context.Context, st *store.Store, uid string) (Policy, error) {

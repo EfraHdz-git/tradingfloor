@@ -329,4 +329,72 @@ CREATE TABLE executions (
     updated_at      INTEGER NOT NULL
 );
 `,
+	// 10: autopilot seasons. A round is one market looked at by every team
+	// on the same snapshot; each team's answer is a proposal, which is also
+	// its paper trade. The committee's pick may become the live trade.
+	`
+CREATE TABLE rounds (
+    id            TEXT PRIMARY KEY,
+    user_id       TEXT NOT NULL,
+    season        INTEGER NOT NULL,
+    epic          TEXT NOT NULL,
+    trigger       TEXT NOT NULL,                      -- screener, scout, chatgpt
+    status        TEXT NOT NULL,                      -- running, decided, failed
+    snapshot      TEXT NOT NULL DEFAULT '',
+    labels        TEXT NOT NULL DEFAULT '{}',         -- JSON blind label -> team
+    committee     TEXT NOT NULL DEFAULT '{}',         -- JSON committee answer
+    winner_team   TEXT NOT NULL DEFAULT '',
+    live_status   TEXT NOT NULL DEFAULT '',           -- '', skipped, open, closed, failed
+    live_note     TEXT NOT NULL DEFAULT '',
+    live_deal_id  TEXT NOT NULL DEFAULT '',
+    live_size     REAL NOT NULL DEFAULT 0,
+    live_risk     REAL NOT NULL DEFAULT 0,            -- account currency at the stop
+    live_entry    REAL NOT NULL DEFAULT 0,
+    live_pnl      REAL,
+    live_r        REAL,
+    live_closed_at INTEGER,
+    cost_usd      REAL NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL,
+    updated_at    INTEGER NOT NULL
+);
+CREATE INDEX rounds_time ON rounds(user_id, created_at);
+CREATE INDEX rounds_live ON rounds(live_status);
+
+CREATE TABLE proposals (
+    id             TEXT PRIMARY KEY,
+    round_id       TEXT NOT NULL REFERENCES rounds(id),
+    user_id        TEXT NOT NULL,
+    season         INTEGER NOT NULL,
+    team           TEXT NOT NULL,
+    label          TEXT NOT NULL DEFAULT '',
+    epic           TEXT NOT NULL,
+    action         TEXT NOT NULL,                     -- BUY, SELL, NONE
+    entry          REAL NOT NULL DEFAULT 0,           -- simulated fill
+    entry_min      REAL NOT NULL DEFAULT 0,
+    entry_max      REAL NOT NULL DEFAULT 0,
+    stop           REAL NOT NULL DEFAULT 0,
+    target         REAL NOT NULL DEFAULT 0,
+    max_hold_min   INTEGER NOT NULL DEFAULT 0,
+    confidence     REAL NOT NULL DEFAULT 0,
+    thesis         TEXT NOT NULL DEFAULT '',
+    detail         TEXT NOT NULL DEFAULT '{}',        -- JSON: discovery, confirmation, judges
+    judge_score    REAL,
+    committee_score REAL,
+    winner         INTEGER NOT NULL DEFAULT 0,
+    valid          INTEGER NOT NULL DEFAULT 1,        -- answered with valid JSON
+    cost_usd       REAL NOT NULL DEFAULT 0,
+    latency_ms     INTEGER NOT NULL DEFAULT 0,
+    paper_status   TEXT NOT NULL DEFAULT 'none',      -- none, open, closed
+    hold_until     INTEGER,
+    checked_until  INTEGER,
+    exit           REAL,
+    exit_reason    TEXT NOT NULL DEFAULT '',
+    r              REAL,
+    closed_at      INTEGER,
+    created_at     INTEGER NOT NULL
+);
+CREATE INDEX proposals_round ON proposals(round_id);
+CREATE INDEX proposals_paper ON proposals(paper_status);
+CREATE INDEX proposals_team ON proposals(user_id, season, team);
+`,
 }

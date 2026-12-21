@@ -11,6 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/EfraHdz-git/tradingbud/internal/auto"
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/httpserver"
@@ -28,13 +29,14 @@ type BrokerSource interface {
 }
 
 type Server struct {
-	store   *store.Store
-	brokers BrokerSource
-	trading *trading.Service
-	intel   *intel.Service
-	watcher *watch.Watcher
-	shadow  *shadow.Trader
-	log     *slog.Logger
+	store     *store.Store
+	brokers   BrokerSource
+	trading   *trading.Service
+	intel     *intel.Service
+	watcher   *watch.Watcher
+	shadow    *shadow.Trader
+	autopilot *auto.Engine
+	log       *slog.Logger
 }
 
 // New builds the MCP server; tr may be nil (read-only tools only).
@@ -211,6 +213,9 @@ func (s *Server) build() *mcp.Server {
 	s.addStatusTools(srv)
 	if s.shadow != nil && s.store != nil {
 		s.addShadowTools(srv)
+	}
+	if s.autopilot != nil && s.store != nil && s.trading != nil {
+		s.addAutopilotTools(srv)
 	}
 	if s.store != nil {
 		s.addAccessTools(srv)

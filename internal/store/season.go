@@ -1,0 +1,258 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"time"
+)
+
+// Round is one market looked at by every team on the same snapshot.
+type Round struct {
+	ID           string            `json:"id"`
+	UserID       string            `json:"-"`
+	Season       int               `json:"season"`
+	Epic         string            `json:"epic"`
+	Trigger      string            `json:"trigger"`
+	Status       string            `json:"status"`
+	Snapshot     string            `json:"-"`
+	Labels       map[string]string `json:"labels"` // blind label -> team
+	Committee    json.RawMessage   `json:"committee,omitempty"`
+	WinnerTeam   string            `json:"winner_team,omitempty"`
+	LiveStatus   string            `json:"live_status,omitempty"`
+	LiveNote     string            `json:"live_note,omitempty"`
+	LiveDealID   string            `json:"live_deal_id,omitempty"`
+	LiveSize     float64           `json:"live_size,omitempty"`
+	LiveRisk     float64           `json:"live_risk,omitempty"`
+	LiveEntry    float64           `json:"live_entry,omitempty"`
+	LivePnL      *float64          `json:"live_pnl,omitempty"`
+	LiveR        *float64          `json:"live_r,omitempty"`
+	LiveClosedAt *time.Time        `json:"live_closed_at,omitempty"`
+	CostUSD      float64           `json:"cost_usd"`
+	CreatedAt    time.Time         `json:"created_at"`
+	UpdatedAt    time.Time         `json:"updated_at"`
+}
+
+// Proposal is one team's answer in a round; when it trades, it is also the
+// team's paper position.
+type Proposal struct {
+	ID             string          `json:"id"`
+	RoundID        string          `json:"round_id"`
+	UserID         string          `json:"-"`
+	Season         int             `json:"season"`
+	Team           string          `json:"team"`
+	Label          string          `json:"label,omitempty"`
+	Epic           string          `json:"epic"`
+	Action         string          `json:"action"`
+	Entry          float64         `json:"entry,omitempty"`
+	EntryMin       float64         `json:"entry_min,omitempty"`
+	EntryMax       float64         `json:"entry_max,omitempty"`
+	Stop           float64         `json:"stop,omitempty"`
+	Target         float64         `json:"target,omitempty"`
+	MaxHoldMin     int             `json:"max_hold_minutes,omitempty"`
+	Confidence     float64         `json:"confidence"`
+	Thesis         string          `json:"thesis"`
+	Detail         json.RawMessage `json:"detail,omitempty"`
+	JudgeScore     *float64        `json:"judge_score,omitempty"`
+	CommitteeScore *float64        `json:"committee_score,omitempty"`
+	Winner         bool            `json:"winner"`
+	Valid          bool            `json:"valid"`
+	CostUSD        float64         `json:"cost_usd"`
+	LatencyMs      int64           `json:"latency_ms"`
+	PaperStatus    string          `json:"paper_status"`
+	HoldUntil      *time.Time      `json:"hold_until,omitempty"`
+	CheckedUntil   *time.Time      `json:"-"`
+	Exit           *float64        `json:"exit,omitempty"`
+	ExitReason     string          `json:"exit_reason,omitempty"`
+	R              *float64        `json:"r,omitempty"`
+	ClosedAt       *time.Time      `json:"closed_at,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+}
+
+func jsonOr(b json.RawMessage, def string) string {
+	if len(b) == 0 {
+		return def
+	}
+	return string(b)
+}
+
+func timePtr(v sql.NullInt64) *time.Time {
+	if !v.Valid {
+		return nil
+	}
+	t := time.Unix(v.Int64, 0).UTC()
+	return &t
+}
+
+func floatPtr(v sql.NullFloat64) *float64 {
+	if !v.Valid {
+		return nil
+	}
+	return &v.Float64
+}
+
+// SaveRound inserts or updates a round.
+func (s *Store) SaveRound(ctx context.Context, r *Round) error {
+	now := s.now().UTC()
+	if r.ID == "" {
+		r.ID, r.CreatedAt = NewID("rnd"), now
+	}
+	r.UpdatedAt = now
+	labels, _ := json.Marshal(r.Labels)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO rounds (id, user_id, season, epic, trigger, status, snapshot, labels, committee,
+		winner_team, live_status, live_note, live_deal_id, live_size, live_risk, live_entry, live_pnl, live_r, live_closed_at,
+		cost_usd, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET status = excluded.status, labels = excluded.labels, committee = excluded.committee,
+		winner_team = excluded.winner_team, live_status = excluded.live_status, live_note = excluded.live_note,
+		live_deal_id = excluded.live_deal_id, live_size = excluded.live_size, live_risk = excluded.live_risk,
+		live_entry = excluded.live_entry, live_pnl = excluded.live_pnl, live_r = excluded.live_r,
+		live_closed_at = excluded.live_closed_at, cost_usd = excluded.cost_usd, updated_at = excluded.updated_at`,
+		r.ID, r.UserID, r.Season, r.Epic, r.Trigger, r.Status, r.Snapshot, string(labels), jsonOr(r.Committee, "{}"),
+		r.WinnerTeam, r.LiveStatus, r.LiveNote, r.LiveDealID, r.LiveSize, r.LiveRisk, r.LiveEntry, r.LivePnL, r.LiveR,
+		unix(r.LiveClosedAt), r.CostUSD, r.CreatedAt.Unix(), now.Unix())
+	return err
+}
+
+const roundCols = `id, user_id, season, epic, trigger, status, snapshot, labels, committee, winner_team, live_status, live_note,
+	live_deal_id, live_size, live_risk, live_entry, live_pnl, live_r, live_closed_at, cost_usd, created_at, updated_at`
+
+func scanRound(rs interface{ Scan(...any) error }) (*Round, error) {
+	var r Round
+	var labels, committee string
+	var pnl, rr sql.NullFloat64
+	var closed sql.NullInt64
+	var c, u int64
+	if err := rs.Scan(&r.ID, &r.UserID, &r.Season, &r.Epic, &r.Trigger, &r.Status, &r.Snapshot, &labels, &committee,
+		&r.WinnerTeam, &r.LiveStatus, &r.LiveNote, &r.LiveDealID, &r.LiveSize, &r.LiveRisk, &r.LiveEntry, &pnl, &rr, &closed,
+		&r.CostUSD, &c, &u); err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal([]byte(labels), &r.Labels)
+	r.Committee = json.RawMessage(committee)
+	r.LivePnL, r.LiveR, r.LiveClosedAt = floatPtr(pnl), floatPtr(rr), timePtr(closed)
+	r.CreatedAt, r.UpdatedAt = time.Unix(c, 0).UTC(), time.Unix(u, 0).UTC()
+	return &r, nil
+}
+
+func (s *Store) Round(ctx context.Context, id string) (*Round, error) {
+	r, err := scanRound(s.db.QueryRowContext(ctx, `SELECT `+roundCols+` FROM rounds WHERE id = ?`, id))
+	if err == sql.ErrNoRows {
+		return nil, ErrNotFound
+	}
+	return r, err
+}
+
+// Rounds lists a user's rounds since t, newest first. liveStatus filters when set.
+func (s *Store) Rounds(ctx context.Context, userID string, since time.Time, liveStatus string, limit int) ([]*Round, error) {
+	q := `SELECT ` + roundCols + ` FROM rounds WHERE created_at >= ?`
+	args := []any{since.Unix()}
+	if userID != "" {
+		q += ` AND user_id = ?`
+		args = append(args, userID)
+	}
+	if liveStatus != "" {
+		q += ` AND live_status = ?`
+		args = append(args, liveStatus)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY created_at DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Round
+	for rows.Next() {
+		r, err := scanRound(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// SaveProposal inserts or updates a proposal.
+func (s *Store) SaveProposal(ctx context.Context, p *Proposal) error {
+	now := s.now().UTC()
+	if p.ID == "" {
+		p.ID, p.CreatedAt = NewID("prp"), now
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO proposals (id, round_id, user_id, season, team, label, epic, action, entry,
+		entry_min, entry_max, stop, target, max_hold_min, confidence, thesis, detail, judge_score, committee_score, winner, valid,
+		cost_usd, latency_ms, paper_status, hold_until, checked_until, exit, exit_reason, r, closed_at, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET label = excluded.label, action = excluded.action, entry = excluded.entry,
+		entry_min = excluded.entry_min, entry_max = excluded.entry_max, stop = excluded.stop, target = excluded.target,
+		max_hold_min = excluded.max_hold_min, confidence = excluded.confidence, thesis = excluded.thesis, detail = excluded.detail,
+		judge_score = excluded.judge_score, committee_score = excluded.committee_score, winner = excluded.winner,
+		valid = excluded.valid, cost_usd = excluded.cost_usd, latency_ms = excluded.latency_ms,
+		paper_status = excluded.paper_status, hold_until = excluded.hold_until, checked_until = excluded.checked_until,
+		exit = excluded.exit, exit_reason = excluded.exit_reason, r = excluded.r, closed_at = excluded.closed_at`,
+		p.ID, p.RoundID, p.UserID, p.Season, p.Team, p.Label, p.Epic, p.Action, p.Entry, p.EntryMin, p.EntryMax, p.Stop,
+		p.Target, p.MaxHoldMin, p.Confidence, p.Thesis, jsonOr(p.Detail, "{}"), p.JudgeScore, p.CommitteeScore, p.Winner,
+		p.Valid, p.CostUSD, p.LatencyMs, p.PaperStatus, unix(p.HoldUntil), unix(p.CheckedUntil), p.Exit, p.ExitReason, p.R,
+		unix(p.ClosedAt), p.CreatedAt.Unix())
+	return err
+}
+
+const proposalCols = `id, round_id, user_id, season, team, label, epic, action, entry, entry_min, entry_max, stop, target,
+	max_hold_min, confidence, thesis, detail, judge_score, committee_score, winner, valid, cost_usd, latency_ms, paper_status,
+	hold_until, checked_until, exit, exit_reason, r, closed_at, created_at`
+
+// ProposalFilter selects proposals; empty fields match everything.
+type ProposalFilter struct {
+	UserID, RoundID, PaperStatus string
+	Season                       int
+	Since                        time.Time
+	Limit                        int
+}
+
+func (s *Store) Proposals(ctx context.Context, f ProposalFilter) ([]*Proposal, error) {
+	q := `SELECT ` + proposalCols + ` FROM proposals WHERE created_at >= ?`
+	args := []any{f.Since.Unix()}
+	for _, c := range []struct {
+		col string
+		v   any
+		on  bool
+	}{{"user_id", f.UserID, f.UserID != ""}, {"round_id", f.RoundID, f.RoundID != ""},
+		{"paper_status", f.PaperStatus, f.PaperStatus != ""}, {"season", f.Season, f.Season > 0}} {
+		if c.on {
+			q += ` AND ` + c.col + ` = ?`
+			args = append(args, c.v)
+		}
+	}
+	if f.Limit <= 0 {
+		f.Limit = 5000
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY created_at, team LIMIT ?`, append(args, f.Limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Proposal
+	for rows.Next() {
+		var p Proposal
+		var detail string
+		var js, cs, exit, r sql.NullFloat64
+		var hold, checked, closed sql.NullInt64
+		var created int64
+		if err := rows.Scan(&p.ID, &p.RoundID, &p.UserID, &p.Season, &p.Team, &p.Label, &p.Epic, &p.Action, &p.Entry, &p.EntryMin,
+			&p.EntryMax, &p.Stop, &p.Target, &p.MaxHoldMin, &p.Confidence, &p.Thesis, &detail, &js, &cs, &p.Winner, &p.Valid,
+			&p.CostUSD, &p.LatencyMs, &p.PaperStatus, &hold, &checked, &exit, &p.ExitReason, &r, &closed, &created); err != nil {
+			return nil, err
+		}
+		p.Detail = json.RawMessage(detail)
+		p.JudgeScore, p.CommitteeScore, p.Exit, p.R = floatPtr(js), floatPtr(cs), floatPtr(exit), floatPtr(r)
+		p.HoldUntil, p.CheckedUntil, p.ClosedAt = timePtr(hold), timePtr(checked), timePtr(closed)
+		p.CreatedAt = time.Unix(created, 0).UTC()
+		out = append(out, &p)
+	}
+	return out, rows.Err()
+}
+
+// ProviderCost is one provider's model spend since t (for budgets).
+func (s *Store) ProviderCost(ctx context.Context, provider string, since time.Time) (float64, error) {
+	var c sql.NullFloat64
+	err := s.db.QueryRowContext(ctx, `SELECT SUM(cost_usd) FROM agent_decisions WHERE provider = ? AND created_at >= ?`,
+		provider, since.Unix()).Scan(&c)
+	return c.Float64, err
+}

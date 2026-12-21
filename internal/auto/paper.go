@@ -1,0 +1,212 @@
+package auto
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/EfraHdz-git/tradingbud/internal/brokers"
+	"github.com/EfraHdz-git/tradingbud/internal/capital"
+	"github.com/EfraHdz-git/tradingbud/internal/store"
+)
+
+// Overnight funding per day as a fraction of price (approximate CFD
+// financing), charged when a paper trade crosses 22:00 UTC.
+var fundingRate = map[string]float64{"NATURALGAS": 0.00011}
+
+const fundingDefault = 0.0002
+
+// stepPaper walks whole 1-minute candles since the last check and closes the
+// paper trade at its stop, its target or its time limit (stop first when one
+// minute touches both). half is half the current spread: exits use the bid
+// for longs and the offer for shorts. True when it closed.
+func stepPaper(p *store.Proposal, cs []capital.Candle, half float64, q *capital.Quote, now time.Time) bool {
+	sign := 1.0
+	if p.Action == "SELL" {
+		sign = -1
+	}
+	risk := math.Abs(p.Entry - p.Stop)
+	if risk <= 0 {
+		return false
+	}
+	from := p.CreatedAt
+	if p.CheckedUntil != nil && p.CheckedUntil.After(from) {
+		from = *p.CheckedUntil
+	}
+	closeAt := func(px float64, reason string, at time.Time) {
+		r := (px - p.Entry) * sign / risk
+		nights := 0
+		for d := time.Date(p.CreatedAt.Year(), p.CreatedAt.Month(), p.CreatedAt.Day(), 22, 0, 0, 0, time.UTC); !d.After(at); d = d.Add(24 * time.Hour) {
+			if d.After(p.CreatedAt) {
+				nights++
+			}
+		}
+		if nights > 0 {
+			rate := fundingDefault
+			if f, ok := fundingRate[p.Epic]; ok {
+				rate = f
+			}
+			r -= float64(nights) * rate * p.Entry / risk
+		}
+		r = round(r, 3)
+		p.Exit, p.ExitReason, p.R, p.ClosedAt, p.PaperStatus = &px, reason, &r, &at, "closed"
+	}
+	for _, c := range cs {
+		end := c.Time.Add(time.Minute)
+		if c.Time.Before(from) || end.After(now) {
+			continue
+		}
+		lo, hi := c.Low-half, c.High-half
+		if sign < 0 {
+			lo, hi = c.Low+half, c.High+half
+		}
+		if (sign > 0 && lo <= p.Stop) || (sign < 0 && hi >= p.Stop) {
+			closeAt(p.Stop, "stopped", end)
+			return true
+		}
+		if (sign > 0 && hi >= p.Target) || (sign < 0 && lo <= p.Target) {
+			closeAt(p.Target, "target hit", end)
+			return true
+		}
+		ct := end
+		p.CheckedUntil = &ct
+	}
+	if p.HoldUntil != nil && !now.Before(*p.HoldUntil) && q != nil {
+		px := q.Bid
+		if sign < 0 {
+			px = q.Offer
+		}
+		closeAt(px, "time limit", now)
+		return true
+	}
+	return false
+}
+
+// Track updates paper trades and live autopilot positions (every minute).
+func (e *Engine) Track(ctx context.Context) error {
+	open, err := e.Store.Proposals(ctx, store.ProposalFilter{PaperStatus: "open"})
+	if err != nil {
+		return err
+	}
+	live, err := e.Store.Rounds(ctx, "", time.Time{}, "open", 100)
+	if err != nil {
+		return err
+	}
+	if len(open) == 0 && len(live) == 0 {
+		return nil
+	}
+	uid, b, err := e.owner(ctx)
+	if err != nil {
+		return err
+	}
+	now := e.now().UTC()
+	byEpic := map[string][]*store.Proposal{}
+	for _, p := range open {
+		byEpic[p.Epic] = append(byEpic[p.Epic], p)
+	}
+	var closed []string
+	for epic, list := range byEpic {
+		q, err := b.Quote(ctx, epic)
+		if err != nil {
+			continue
+		}
+		cs, err := b.Candles(ctx, epic, "MINUTE", 60)
+		if err != nil {
+			continue
+		}
+		for _, p := range list {
+			done := stepPaper(p, cs, (q.Offer-q.Bid)/2, q, now)
+			if err := e.Store.SaveProposal(ctx, p); err != nil {
+				return err
+			}
+			if done {
+				closed = append(closed, fmt.Sprintf("%s paper %s %s: %s, %+.2fR", p.Team, p.Action, p.Epic, p.ExitReason, *p.R))
+			}
+		}
+	}
+	if len(closed) > 0 {
+		e.publish(ctx, uid, "autopilot_paper", "Paper trades closed", strings.Join(closed, "\n"), "")
+	}
+	for _, r := range live {
+		e.trackLive(ctx, uid, b, r, now)
+	}
+	return nil
+}
+
+// trackLive closes a live autopilot position at its time limit and records
+// the realized result when the broker has closed it.
+func (e *Engine) trackLive(ctx context.Context, uid string, b brokers.Client, r *store.Round, now time.Time) {
+	ps, err := b.Positions(ctx)
+	if err != nil {
+		return
+	}
+	var pos *capital.Position
+	for i := range ps {
+		if ps[i].DealID == r.LiveDealID {
+			pos = &ps[i]
+		}
+	}
+	if pos != nil {
+		w := e.winner(ctx, r)
+		if w != nil && w.HoldUntil != nil && !now.Before(*w.HoldUntil) {
+			if _, err := e.Exec.Close(ctx, b, uid, "close:"+r.ID, r.Epic, r.LiveDealID); err != nil && e.Log != nil {
+				e.Log.Warn("autopilot time-limit close", "round", r.ID, "err", err)
+			}
+		}
+		return
+	}
+	// Closed at the broker: find the realized P&L.
+	txs, err := b.Transactions(ctx, r.CreatedAt.Add(-time.Hour), now)
+	if err != nil {
+		return
+	}
+	var pnl float64
+	found := false
+	for _, t := range txs {
+		if t.DealID == r.LiveDealID && (strings.EqualFold(t.Type, "TRADE") || strings.EqualFold(t.Type, "SWAP")) {
+			pnl += t.Amount
+			found = true
+		}
+	}
+	if !found && now.Sub(r.UpdatedAt) < 30*time.Minute {
+		return // the history can lag; try again next minute
+	}
+	r.LiveStatus = "closed"
+	r.LiveClosedAt = &now
+	if found {
+		r.LivePnL = &pnl
+		if r.LiveRisk > 0 {
+			rr := round(pnl/r.LiveRisk, 3)
+			r.LiveR = &rr
+		}
+	} else {
+		r.LiveNote += "; realized P&L not found in the history"
+	}
+	if err := e.Store.SaveRound(ctx, r); err != nil {
+		return
+	}
+	text := fmt.Sprintf("%s's %s position closed.", r.WinnerTeam, r.Epic)
+	if r.LivePnL != nil {
+		text += fmt.Sprintf(" Realized %.2f", *r.LivePnL)
+		if r.LiveR != nil {
+			text += fmt.Sprintf(" (%+.2fR)", *r.LiveR)
+		}
+		text += "."
+	}
+	e.publish(ctx, uid, "autopilot_closed", "Autopilot position closed", text, r.Epic)
+}
+
+func (e *Engine) winner(ctx context.Context, r *store.Round) *store.Proposal {
+	ps, err := e.Store.Proposals(ctx, store.ProposalFilter{RoundID: r.ID})
+	if err != nil {
+		return nil
+	}
+	for _, p := range ps {
+		if p.Winner {
+			return p
+		}
+	}
+	return nil
+}

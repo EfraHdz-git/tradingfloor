@@ -1,0 +1,275 @@
+package auto
+
+import (
+	"context"
+	"math"
+	"sort"
+
+	"github.com/EfraHdz-git/tradingbud/internal/store"
+)
+
+// ChampionMinTrades is how many closed paper trades a team needs before
+// results, not the random seed, decide the historical champion.
+const ChampionMinTrades = 30
+
+type TeamStats struct {
+	Team          string  `json:"team"`
+	Proposals     int     `json:"proposals"`
+	ValidPct      float64 `json:"valid_answer_pct"`
+	TradeIdeas    int     `json:"trade_ideas"`
+	Missed        int     `json:"missed_entries"`
+	Open          int     `json:"open_paper"`
+	Closed        int     `json:"closed_paper"`
+	TotalR        float64 `json:"total_r"`
+	AvgR          float64 `json:"avg_r"`
+	WinRatePct    float64 `json:"win_rate_pct"`
+	ProfitFactor  float64 `json:"profit_factor"`
+	MaxDrawdownR  float64 `json:"max_drawdown_r"`
+	AvgJudge      float64 `json:"avg_judge_score"`
+	RoundsWon     int     `json:"rounds_won"`
+	LiveTrades    int     `json:"live_trades"`
+	LiveR         float64 `json:"live_total_r"`
+	ExecutionGapR float64 `json:"avg_live_minus_paper_r"` // execution cost of the same decision
+	CostUSD       float64 `json:"cost_usd"`
+	CostPerIdea   float64 `json:"cost_per_proposal_usd"`
+	LatencyP50Ms  int64   `json:"latency_p50_ms"`
+	LatencyP95Ms  int64   `json:"latency_p95_ms"`
+}
+
+// CommitteeStats measures whether the committee's picks beat the alternatives,
+// over rounds whose paper trades have all finished.
+type CommitteeStats struct {
+	Rounds        int     `json:"settled_rounds"`
+	Picks         int     `json:"picks"`
+	CommitteeR    float64 `json:"committee_r"`        // R of its picks (no pick = 0)
+	RandomPickR   float64 `json:"random_pick_r"`      // expected R picking any option, none included, at random
+	ChampionR     float64 `json:"follow_champion_r"`  // always taking the seed/historical champion's proposal
+	BestTeamR     float64 `json:"best_single_team_r"` // the best team on its own
+	BeatsRandom   bool    `json:"beats_random"`
+	BeatsChampion bool    `json:"beats_following_champion"`
+}
+
+type Leaderboard struct {
+	Season       int            `json:"season"`
+	Seed         string         `json:"seed_champion"`
+	Champion     string         `json:"historical_champion"`
+	ChampionRule string         `json:"champion_rule"`
+	Teams        []TeamStats    `json:"teams"`
+	Committee    CommitteeStats `json:"committee"`
+	Rounds       int            `json:"rounds"`
+	CostUSD      float64        `json:"cost_usd"`
+}
+
+func pct(xs []int64, q float64) int64 {
+	if len(xs) == 0 {
+		return 0
+	}
+	s := append([]int64{}, xs...)
+	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+	return s[int(math.Min(float64(len(s)-1), math.Floor(q*float64(len(s)))))]
+}
+
+// rOf is a proposal's paper result, 0 for no trade or a missed entry; ok is
+// false while it is still open.
+func rOf(p *store.Proposal) (float64, bool) {
+	switch {
+	case p.Action == "NONE" || p.PaperStatus == "missed" || p.PaperStatus == "none":
+		return 0, true
+	case p.PaperStatus == "closed" && p.R != nil:
+		return *p.R, true
+	}
+	return 0, false
+}
+
+// Board computes the season's leaderboard.
+func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard, error) {
+	props, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, Season: s.Number})
+	if err != nil {
+		return nil, err
+	}
+	rounds, err := e.Store.Rounds(ctx, uid, s.StartedAt.Add(-1), "", 100000)
+	if err != nil {
+		return nil, err
+	}
+	lb := &Leaderboard{Season: s.Number, Seed: s.Seed, Rounds: len(rounds),
+		ChampionRule: "the seed until a team has 30 closed paper trades; then the most total R among teams with 30+"}
+	roundByID := map[string]*store.Round{}
+	for _, r := range rounds {
+		roundByID[r.ID] = r
+		lb.CostUSD += r.CostUSD
+	}
+	type acc struct {
+		TeamStats
+		valid, judged int
+		judge         float64
+		lat           []int64
+		rs            []float64
+		gaps          []float64
+	}
+	byTeam := map[string]*acc{}
+	var order []string
+	byRound := map[string][]*store.Proposal{}
+	for _, p := range props {
+		a := byTeam[p.Team]
+		if a == nil {
+			a = &acc{TeamStats: TeamStats{Team: p.Team}}
+			byTeam[p.Team] = a
+			order = append(order, p.Team)
+		}
+		byRound[p.RoundID] = append(byRound[p.RoundID], p)
+		a.Proposals++
+		a.CostUSD += p.CostUSD
+		a.lat = append(a.lat, p.LatencyMs)
+		if p.Valid {
+			a.valid++
+		}
+		if p.JudgeScore != nil {
+			a.judge += *p.JudgeScore
+			a.judged++
+		}
+		if p.Action != "NONE" {
+			a.TradeIdeas++
+		}
+		switch p.PaperStatus {
+		case "missed":
+			a.Missed++
+		case "open":
+			a.Open++
+		case "closed":
+			if p.R != nil {
+				a.Closed++
+				a.rs = append(a.rs, *p.R)
+			}
+		}
+		if p.Winner {
+			a.RoundsWon++
+			if r := roundByID[p.RoundID]; r != nil && r.LiveR != nil {
+				a.LiveTrades++
+				a.LiveR += *r.LiveR
+				if p.R != nil {
+					a.gaps = append(a.gaps, *r.LiveR-*p.R)
+				}
+			}
+		}
+	}
+	var champ string
+	var champR float64
+	for _, name := range order {
+		a := byTeam[name]
+		t := a.TeamStats
+		if t.Proposals > 0 {
+			t.ValidPct = round(100*float64(a.valid)/float64(t.Proposals), 1)
+			t.CostPerIdea = round(t.CostUSD/float64(t.Proposals), 4)
+		}
+		if a.judged > 0 {
+			t.AvgJudge = round(a.judge/float64(a.judged), 2)
+		}
+		var wins int
+		var gross, loss, peak, cum float64
+		for _, r := range a.rs {
+			t.TotalR += r
+			if r > 0 {
+				wins++
+				gross += r
+			} else {
+				loss -= r
+			}
+			cum += r
+			peak = math.Max(peak, cum)
+			t.MaxDrawdownR = math.Max(t.MaxDrawdownR, peak-cum)
+		}
+		if len(a.rs) > 0 {
+			t.AvgR = round(t.TotalR/float64(len(a.rs)), 3)
+			t.WinRatePct = round(100*float64(wins)/float64(len(a.rs)), 1)
+		}
+		if loss > 0 {
+			t.ProfitFactor = round(gross/loss, 2)
+		}
+		if len(a.gaps) > 0 {
+			var g float64
+			for _, x := range a.gaps {
+				g += x
+			}
+			t.ExecutionGapR = round(g/float64(len(a.gaps)), 3)
+		}
+		t.TotalR, t.MaxDrawdownR, t.LiveR = round(t.TotalR, 3), round(t.MaxDrawdownR, 3), round(t.LiveR, 3)
+		t.CostUSD = round(t.CostUSD, 4)
+		t.LatencyP50Ms, t.LatencyP95Ms = pct(a.lat, 0.5), pct(a.lat, 0.95)
+		if t.Closed >= ChampionMinTrades && (champ == "" || t.TotalR > champR) {
+			champ, champR = t.Team, t.TotalR
+		}
+		lb.Teams = append(lb.Teams, t)
+	}
+	sort.Slice(lb.Teams, func(i, j int) bool { return lb.Teams[i].TotalR > lb.Teams[j].TotalR })
+	if champ == "" {
+		champ = s.Seed
+	}
+	lb.Champion = champ
+
+	// Judge the judge, on settled rounds only.
+	c := &lb.Committee
+	teamR := map[string]float64{}
+	for _, r := range rounds {
+		ps := byRound[r.ID]
+		if r.Status != "decided" || len(ps) == 0 {
+			continue
+		}
+		settled := true
+		var opts []float64
+		var pick, champPick float64
+		for _, p := range ps {
+			v, ok := rOf(p)
+			if !ok {
+				settled = false
+				break
+			}
+			if p.Action != "NONE" && p.PaperStatus != "missed" {
+				opts = append(opts, v)
+			}
+			if p.Winner {
+				pick = v
+			}
+			if p.Team == champ {
+				champPick = v
+			}
+		}
+		if !settled {
+			continue
+		}
+		c.Rounds++
+		if r.WinnerTeam != "" {
+			c.Picks++
+		}
+		c.CommitteeR += pick
+		c.ChampionR += champPick
+		var sum float64
+		for _, v := range opts {
+			sum += v
+		}
+		c.RandomPickR += sum / float64(len(opts)+1) // "no trade" is an option too
+		for _, p := range ps {
+			v, _ := rOf(p)
+			teamR[p.Team] += v
+		}
+	}
+	first := true
+	for _, v := range teamR {
+		if first || v > c.BestTeamR {
+			c.BestTeamR, first = v, false
+		}
+	}
+	c.CommitteeR, c.RandomPickR, c.ChampionR, c.BestTeamR = round(c.CommitteeR, 3), round(c.RandomPickR, 3),
+		round(c.ChampionR, 3), round(c.BestTeamR, 3)
+	c.BeatsRandom, c.BeatsChampion = c.Rounds > 0 && c.CommitteeR > c.RandomPickR, c.Rounds > 0 && c.CommitteeR > c.ChampionR
+	lb.CostUSD = round(lb.CostUSD, 4)
+	return lb, nil
+}
+
+// champion is the historical champion (for committee ties).
+func (e *Engine) champion(ctx context.Context, uid string, s Season) string {
+	lb, err := e.Board(ctx, uid, s)
+	if err != nil {
+		return s.Seed
+	}
+	return lb.Champion
+}

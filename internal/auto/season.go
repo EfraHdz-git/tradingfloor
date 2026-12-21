@@ -1,0 +1,841 @@
+package auto
+
+import (
+	"context"
+	crand "crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"math/big"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/EfraHdz-git/tradingbud/internal/ai"
+	"github.com/EfraHdz-git/tradingbud/internal/brokers"
+	"github.com/EfraHdz-git/tradingbud/internal/capital"
+	"github.com/EfraHdz-git/tradingbud/internal/events"
+	"github.com/EfraHdz-git/tradingbud/internal/intel"
+	"github.com/EfraHdz-git/tradingbud/internal/shadow"
+	"github.com/EfraHdz-git/tradingbud/internal/store"
+)
+
+// How a season works:
+//
+//   - A round is one market, flagged by the screener or the scout, looked at
+//     by every team on one identical snapshot. Teams think independently and
+//     never see each other's answers.
+//   - Each team's Discovery agent proposes BUY, SELL or NONE; its
+//     Confirmation agent confirms, adjusts or rejects.
+//   - Proposals get random labels (A, B, C) and provider names are removed.
+//     Each team's judge grades the other teams' proposals; the committee then
+//     picks one proposal or none. The label mapping is restored after.
+//   - Every trading proposal becomes its team's paper trade, the winner's too,
+//     so decision quality and execution are measured separately.
+//   - In LIVE mode the round winner goes through the Risk Engine and the
+//     Execution Service. The historical champion (leaderboard leader) only
+//     breaks committee ties.
+
+type BrokerSource interface {
+	For(ctx context.Context, userID string) (brokers.Client, error)
+}
+
+type Publisher interface {
+	Publish(ctx context.Context, userID string, u events.Update) int
+}
+
+// Season is stored in settings ("autopilot_season").
+type Season struct {
+	Number    int       `json:"number"`
+	StartedAt time.Time `json:"started_at"`
+	Seed      string    `json:"seed_champion"` // random pick, used until there is evidence
+}
+
+type Engine struct {
+	Store   *store.Store
+	Brokers BrokerSource
+	Intel   *intel.Service
+	Pub     Publisher
+	AI      *ai.Gateway
+	Exec    *Executor
+	Log     *slog.Logger
+	Now     func() time.Time
+
+	mu sync.Mutex
+}
+
+func (e *Engine) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+// owner is whose account the autopilot runs on.
+func (e *Engine) owner(ctx context.Context) (string, brokers.Client, error) {
+	owners, err := e.Store.Owners(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, o := range owners {
+		if b, err := e.Brokers.For(ctx, o); err == nil {
+			return o, b, nil
+		}
+	}
+	return "", nil, errors.New("no owner with a connected broker")
+}
+
+func loadLineup(ctx context.Context, st *store.Store, uid string) Lineup {
+	l := DefaultLineup()
+	_, _ = st.Setting(ctx, uid, "autopilot_lineup", &l)
+	if l.Budgets == nil {
+		l.Budgets = map[string]float64{}
+	}
+	return l
+}
+
+func randInt(n int) int {
+	v, err := crand.Int(crand.Reader, big.NewInt(int64(n)))
+	if err != nil {
+		return 0
+	}
+	return int(v.Int64())
+}
+
+// season returns the current season, starting season 1 with a random seed
+// champion when there is none.
+func (e *Engine) season(ctx context.Context, uid string, l Lineup) (Season, error) {
+	var s Season
+	if ok, err := e.Store.Setting(ctx, uid, "autopilot_season", &s); err != nil {
+		return s, err
+	} else if ok && s.Number > 0 {
+		return s, nil
+	}
+	s = Season{Number: 1, StartedAt: e.now().UTC(), Seed: l.Teams[randInt(len(l.Teams))].Name}
+	if err := e.Store.PutSetting(ctx, uid, "autopilot_season", s); err != nil {
+		return s, err
+	}
+	if e.Pub != nil {
+		e.Pub.Publish(ctx, uid, events.Update{Kind: "season_started", Title: "TradingBud season 1 started",
+			Text: fmt.Sprintf("Teams: %s. Seed champion (random, breaks committee ties until there is evidence): %s.",
+				teamNames(l.Teams), s.Seed)})
+	}
+	return s, nil
+}
+
+func teamNames(ts []Team) string {
+	n := make([]string, len(ts))
+	for i, t := range ts {
+		n[i] = t.Name
+	}
+	return strings.Join(n, ", ")
+}
+
+// TickReport says what one scheduled pass did.
+type TickReport struct {
+	Mode    string   `json:"mode"`
+	Skipped string   `json:"skipped,omitempty"`
+	Hits    []Hit    `json:"hits,omitempty"`
+	Rounds  []string `json:"rounds,omitempty"`
+	CostUSD float64  `json:"cost_usd"`
+	Errors  []string `json:"errors,omitempty"`
+}
+
+// Tick is one scheduled pass (every 15 minutes): screen, scout, run rounds.
+func (e *Engine) Tick(ctx context.Context) (TickReport, error) {
+	var rep TickReport
+	if !e.mu.TryLock() {
+		rep.Skipped = "a previous pass is still running"
+		return rep, nil
+	}
+	defer e.mu.Unlock()
+	uid, b, err := e.owner(ctx)
+	if err != nil {
+		return rep, err
+	}
+	pol, err := loadPolicy(ctx, e.Store, uid)
+	if err != nil {
+		return rep, err
+	}
+	st, err := loadState(ctx, e.Store, uid)
+	if err != nil {
+		return rep, err
+	}
+	rep.Mode = st.Mode
+	now := e.now().UTC()
+	if st.Mode == ModePaused {
+		rep.Skipped = "autopilot is paused"
+		return rep, nil
+	}
+	if st.Mode == ModeLive && pol.MaxPilotDrawdownPct > 0 && st.PilotEquity > 0 {
+		if eq, err := equity(ctx, b); err == nil && eq < st.PilotEquity*(1-pol.MaxPilotDrawdownPct/100) {
+			st.Mode, st.Since = ModePaused, now
+			st.Reason = fmt.Sprintf("pilot drawdown limit: equity %.2f is more than %.0f%% below the start %.2f", eq,
+				pol.MaxPilotDrawdownPct, st.PilotEquity)
+			_ = e.Store.PutSetting(ctx, uid, "autopilot_state", st)
+			e.publish(ctx, uid, "autopilot_paused", "Autopilot paused", st.Reason+". Existing stops stay at the broker.", "")
+			rep.Skipped = st.Reason
+			return rep, nil
+		}
+	}
+	// Rounds the user asked for from the chat run at the next pass during
+	// broker hours, even outside the entry window.
+	if TradingHours(now) {
+		if q := e.takeQueue(ctx, uid); len(q) > 0 {
+			lineup := e.prepare(ctx, uid)
+			season, err := e.season(ctx, uid, lineup)
+			if err != nil {
+				return rep, err
+			}
+			for _, h := range q {
+				r, err := e.RunRound(ctx, uid, b, pol, st, lineup, season, h)
+				if r != nil {
+					rep.Rounds = append(rep.Rounds, r.ID)
+					rep.CostUSD += r.CostUSD
+				}
+				if err != nil {
+					rep.Errors = append(rep.Errors, h.Epic+": "+err.Error())
+				}
+			}
+		}
+	}
+	if !pol.InEntryWindow(now) {
+		rep.Skipped = "outside the entry window"
+		return rep, nil
+	}
+	every := time.Duration(max(pol.DiscoveryEveryMinutes, 5)) * time.Minute
+	if now.Sub(st.LastScreenAt) < every-time.Minute {
+		rep.Skipped = "screened recently"
+		return rep, nil
+	}
+	lineup := e.prepare(ctx, uid)
+	season, err := e.season(ctx, uid, lineup)
+	if err != nil {
+		return rep, err
+	}
+	st.LastScreenAt = now
+	hits, views := Screen(ctx, b, pol.Markets)
+	if pol.ScoutEveryMinutes > 0 && now.Sub(st.LastScoutAt) >= time.Duration(pol.ScoutEveryMinutes)*time.Minute-time.Minute &&
+		e.AI.Has(lineup.Scout.Provider) {
+		st.LastScoutAt = now
+		sh, cost, err := e.scout(ctx, uid, lineup.Scout, views, pol.Markets)
+		rep.CostUSD += cost
+		if err != nil {
+			rep.Errors = append(rep.Errors, "scout: "+err.Error())
+		}
+		seen := map[string]bool{}
+		for _, h := range hits {
+			seen[h.Epic] = true
+		}
+		for _, h := range sh {
+			if !seen[h.Epic] {
+				hits = append(hits, h)
+				seen[h.Epic] = true
+			}
+		}
+	}
+	_ = e.Store.PutSetting(ctx, uid, "autopilot_state", st)
+	rep.Hits = hits
+	picked, why := e.pick(ctx, uid, pol, hits, now)
+	if len(picked) == 0 {
+		rep.Skipped = why
+		return rep, nil
+	}
+	for _, h := range picked {
+		r, err := e.RunRound(ctx, uid, b, pol, st, lineup, season, h)
+		if r != nil {
+			rep.Rounds = append(rep.Rounds, r.ID)
+			rep.CostUSD += r.CostUSD
+		}
+		if err != nil {
+			rep.Errors = append(rep.Errors, h.Epic+": "+err.Error())
+		}
+	}
+	return rep, nil
+}
+
+// prepare loads the lineup and applies its budgets to the gateway.
+func (e *Engine) prepare(ctx context.Context, uid string) Lineup {
+	l := loadLineup(ctx, e.Store, uid)
+	for p, v := range l.Budgets {
+		e.AI.SetBudget(p, v)
+	}
+	return l
+}
+
+// pick applies the daily cap, the per-market cooldown and skips markets with
+// an open autopilot position.
+func (e *Engine) pick(ctx context.Context, uid string, pol Policy, hits []Hit, now time.Time) ([]Hit, string) {
+	if len(hits) == 0 {
+		return nil, "nothing flagged"
+	}
+	loc, err := time.LoadLocation(pol.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	lt := now.In(loc)
+	dayStart := time.Date(lt.Year(), lt.Month(), lt.Day(), 0, 0, 0, 0, loc)
+	today, err := e.Store.Rounds(ctx, uid, dayStart, "", 1000)
+	if err != nil {
+		return nil, err.Error()
+	}
+	left := pol.MaxRoundsPerDay - len(today)
+	if pol.MaxRoundsPerDay > 0 && left <= 0 {
+		return nil, fmt.Sprintf("daily round limit reached (%d)", pol.MaxRoundsPerDay)
+	}
+	busy := map[string]bool{}
+	cool := time.Duration(pol.RoundCooldownMin) * time.Minute
+	for _, r := range today {
+		if now.Sub(r.CreatedAt) < cool {
+			busy[r.Epic] = true
+		}
+	}
+	if open, err := e.Store.Rounds(ctx, uid, time.Time{}, "open", 100); err == nil {
+		for _, r := range open {
+			busy[r.Epic] = true
+		}
+	}
+	var out []Hit
+	for _, h := range hits {
+		if busy[h.Epic] {
+			continue
+		}
+		if (pol.MaxRoundsPerScan > 0 && len(out) >= pol.MaxRoundsPerScan) || (pol.MaxRoundsPerDay > 0 && len(out) >= left) {
+			break
+		}
+		out = append(out, h)
+	}
+	if len(out) == 0 {
+		return nil, "flagged markets are cooling down or already traded"
+	}
+	return out, ""
+}
+
+func equity(ctx context.Context, b brokers.Client) (float64, error) {
+	accts, err := b.Accounts(ctx)
+	if err != nil || len(accts) == 0 {
+		return 0, errors.New("no account")
+	}
+	a := accts[0]
+	for _, x := range accts {
+		if x.Preferred {
+			a = x
+		}
+	}
+	return a.Balance + a.ProfitLoss, nil
+}
+
+func (e *Engine) scout(ctx context.Context, uid string, r ai.Route, views map[string]*marketView, markets []string) ([]Hit, float64, error) {
+	if len(views) == 0 {
+		return nil, 0, nil
+	}
+	avail := make([]string, 0, len(views))
+	for _, m := range markets {
+		if _, ok := views[m]; ok {
+			avail = append(avail, m)
+		}
+	}
+	res, err := e.AI.Call(ctx, r, ai.Request{System: scoutSystem, Prompt: scoutSummary(views, avail),
+		Schema: scoutSchema(avail), MaxTokens: 2000, Timeout: 60 * time.Second})
+	e.record(ctx, uid, "", "scout", "", res, err)
+	if err != nil {
+		return nil, res.CostUSD, err
+	}
+	var out struct {
+		Markets []struct{ Epic, Reason string } `json:"markets"`
+	}
+	if err := json.Unmarshal(res.JSON, &out); err != nil {
+		return nil, res.CostUSD, err
+	}
+	var hits []Hit
+	for _, m := range out.Markets {
+		hits = append(hits, Hit{Epic: m.Epic, Reason: "scout: " + m.Reason, Trigger: "scout"})
+	}
+	return hits, res.CostUSD, nil
+}
+
+// record saves one model call for audit, cost and comparison.
+func (e *Engine) record(ctx context.Context, uid, roundID, agent, epic string, res *ai.Result, err error) {
+	if res == nil {
+		return
+	}
+	d := &store.AgentDecision{UserID: uid, CandidateID: roundID, Agent: agent, Epic: epic, Provider: res.Route.Provider,
+		Model: res.Route.Model, PromptVersion: PromptVersion, InTokens: res.Usage.In, OutTokens: res.Usage.Out,
+		CostUSD: res.CostUSD, LatencyMs: res.Latency.Milliseconds(), Status: "ok"}
+	if len(res.JSON) > 0 {
+		d.Output = res.JSON
+	}
+	switch {
+	case errors.Is(err, ai.ErrBudget):
+		d.Status, d.Error = "blocked", err.Error()
+	case err != nil:
+		d.Status, d.Error = "error", clipText(err.Error(), 500)
+		if strings.Contains(err.Error(), "invalid JSON") {
+			d.Status = "invalid"
+		}
+	}
+	if serr := e.Store.SaveDecision(ctx, d); serr != nil && e.Log != nil {
+		e.Log.Warn("save decision", "err", serr)
+	}
+}
+
+func (e *Engine) publish(ctx context.Context, uid, kind, title, text, epic string) {
+	if e.Pub != nil {
+		e.Pub.Publish(ctx, uid, events.Update{Kind: kind, Title: title, Text: text, Epic: epic})
+	}
+}
+
+func clipText(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+// idea is a team's answer after discovery and confirmation.
+type idea struct {
+	Action     string  `json:"action"`
+	EntryMin   float64 `json:"entry_min"`
+	EntryMax   float64 `json:"entry_max"`
+	Stop       float64 `json:"stop"`
+	Target     float64 `json:"target"`
+	MaxHold    int     `json:"max_hold_minutes"`
+	Confidence float64 `json:"confidence"`
+	Thesis     string  `json:"thesis"`
+}
+
+type discovery struct {
+	idea
+	Invalidation string   `json:"invalidation"`
+	Evidence     []string `json:"evidence"`
+}
+
+type confirmation struct {
+	Verdict    string  `json:"verdict"`
+	EntryMin   float64 `json:"entry_min"`
+	EntryMax   float64 `json:"entry_max"`
+	Stop       float64 `json:"stop"`
+	Target     float64 `json:"target"`
+	MaxHold    int     `json:"max_hold_minutes"`
+	Confidence float64 `json:"confidence"`
+	Reason     string  `json:"reason"`
+}
+
+// levelsOK checks direction, stop and target against the entry range and the price.
+func levelsOK(i idea, bid, offer float64) error {
+	sign, px := 1.0, offer
+	if i.Action == "SELL" {
+		sign, px = -1, bid
+	}
+	if i.EntryMin <= 0 || i.EntryMax < i.EntryMin {
+		return errors.New("bad entry range")
+	}
+	mid := (i.EntryMin + i.EntryMax) / 2
+	if (mid-i.Stop)*sign <= 0 || (i.Target-mid)*sign <= 0 {
+		return errors.New("stop and target are not on opposite sides of the entry")
+	}
+	if (px-i.Stop)*sign <= 0 || (i.Target-px)*sign <= 0 {
+		return errors.New("the price is already beyond the stop or target")
+	}
+	return nil
+}
+
+// teamProposal runs one team's discovery and confirmation on the snapshot.
+func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t Team, snap string, m *capital.MarketRules) *store.Proposal {
+	p := &store.Proposal{RoundID: r.ID, UserID: uid, Season: r.Season, Team: t.Name, Epic: r.Epic, Action: "NONE",
+		Valid: true, PaperStatus: "none"}
+	detail := map[string]any{}
+	defer func() { p.Detail, _ = json.Marshal(detail) }()
+
+	res, err := e.AI.Call(ctx, t.Discovery, ai.Request{System: discoverySystem, Prompt: snap, Schema: discoverySchema,
+		MaxTokens: 8000})
+	e.record(ctx, uid, r.ID, t.Name+":discovery", r.Epic, res, err)
+	p.CostUSD += res.CostUSD
+	p.LatencyMs += res.Latency.Milliseconds()
+	var d discovery
+	if err == nil {
+		err = json.Unmarshal(res.JSON, &d)
+	}
+	if err != nil {
+		p.Valid, p.Thesis = false, "discovery failed: "+clipText(err.Error(), 300)
+		return p
+	}
+	detail["discovery"] = d
+	p.Confidence, p.Thesis = d.Confidence, d.Thesis
+	if d.Action == "NONE" {
+		return p
+	}
+	if err := levelsOK(d.idea, m.Bid, m.Offer); err != nil {
+		p.Thesis = "discovery proposal discarded (" + err.Error() + "): " + d.Thesis
+		return p
+	}
+	prop, _ := json.Marshal(d)
+	res, err = e.AI.Call(ctx, t.Confirmation, ai.Request{System: confirmationSystem,
+		Prompt: snap + "\n\nYour colleague's proposal (JSON):\n" + string(prop), Schema: confirmationSchema, MaxTokens: 8000})
+	e.record(ctx, uid, r.ID, t.Name+":confirmation", r.Epic, res, err)
+	p.CostUSD += res.CostUSD
+	p.LatencyMs += res.Latency.Milliseconds()
+	var c confirmation
+	if err == nil {
+		err = json.Unmarshal(res.JSON, &c)
+	}
+	if err != nil {
+		p.Valid, p.Thesis = false, "confirmation failed: "+clipText(err.Error(), 300)
+		return p
+	}
+	detail["confirmation"] = c
+	final := d.idea
+	switch c.Verdict {
+	case "REJECT":
+		p.Thesis = "rejected by confirmation: " + c.Reason
+		return p
+	case "ADJUST":
+		final.EntryMin, final.EntryMax, final.Stop, final.Target = c.EntryMin, c.EntryMax, c.Stop, c.Target
+		if c.MaxHold > 0 {
+			final.MaxHold = c.MaxHold
+		}
+		final.Confidence = c.Confidence
+	}
+	if err := levelsOK(final, m.Bid, m.Offer); err != nil {
+		p.Thesis = "adjusted proposal discarded (" + err.Error() + "): " + d.Thesis
+		return p
+	}
+	final.MaxHold = min(max(final.MaxHold, 15), 1440)
+	p.Action, p.EntryMin, p.EntryMax, p.Stop, p.Target = final.Action, final.EntryMin, final.EntryMax, final.Stop, final.Target
+	p.MaxHoldMin, p.Confidence = final.MaxHold, final.Confidence
+	if c.Reason != "" {
+		p.Thesis = d.Thesis + " | Confirmation: " + c.Reason
+	}
+	return p
+}
+
+// blindText is how proposals are shown to judges and the committee.
+func blindText(ps []*store.Proposal, scores map[string]float64) string {
+	var sb strings.Builder
+	for _, p := range ps {
+		fmt.Fprintf(&sb, "Proposal %s: %s, entry %s-%s, stop %s, target %s, max hold %d min, confidence %.2f.\nThesis: %s\n",
+			p.Label, p.Action, num(p.EntryMin), num(p.EntryMax), num(p.Stop), num(p.Target), p.MaxHoldMin, p.Confidence,
+			anonymize(p.Thesis))
+		if s, ok := scores[p.Label]; ok {
+			fmt.Fprintf(&sb, "Judges' average grade: %.1f / 10\n", s)
+		}
+		sb.WriteString("\n")
+	}
+	return sb.String()
+}
+
+// RunRound runs one round on one market.
+func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol Policy, st State, l Lineup, s Season,
+	h Hit) (*store.Round, error) {
+	m, err := b.Market(ctx, h.Epic)
+	if err != nil {
+		return nil, err
+	}
+	now := e.now()
+	snap := shadow.MarketSnapshot(ctx, b, e.Intel, m, now) + "\nWhy this market now: " + h.Reason + "\n"
+	r := &store.Round{UserID: uid, Season: s.Number, Epic: h.Epic, Trigger: h.Trigger, Status: "running", Snapshot: snap,
+		Labels: map[string]string{}}
+	var teams []Team
+	for _, t := range l.Teams {
+		if e.AI.Has(t.Discovery.Provider) && e.AI.Has(t.Confirmation.Provider) {
+			teams = append(teams, t)
+		}
+	}
+	if len(teams) == 0 {
+		return nil, errors.New("no team has its provider configured")
+	}
+	// Random blind labels.
+	order := make([]int, len(teams))
+	for i := range order {
+		order[i] = i
+	}
+	for i := len(order) - 1; i > 0; i-- {
+		j := randInt(i + 1)
+		order[i], order[j] = order[j], order[i]
+	}
+	label := map[string]string{}
+	for k, i := range order {
+		lb := string(rune('A' + k))
+		label[teams[i].Name] = lb
+		r.Labels[lb] = teams[i].Name
+	}
+	if err := e.Store.SaveRound(ctx, r); err != nil {
+		return nil, err
+	}
+
+	// Teams think independently, in parallel, on the same snapshot.
+	props := make([]*store.Proposal, len(teams))
+	var wg sync.WaitGroup
+	for i, t := range teams {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			props[i] = e.teamProposal(ctx, uid, r, t, snap, m)
+			props[i].Label = label[t.Name]
+		}()
+	}
+	wg.Wait()
+	sort.Slice(props, func(i, j int) bool { return props[i].Label < props[j].Label })
+	var trading []*store.Proposal
+	for _, p := range props {
+		r.CostUSD += p.CostUSD
+		if p.Action != "NONE" {
+			trading = append(trading, p)
+		}
+	}
+
+	// Blind cross-judging: each team's judge grades the other teams' proposals.
+	scores := map[string][]float64{}
+	judgeDetail := map[string]any{}
+	for _, t := range l.Teams {
+		if !e.AI.Has(t.Judge.Provider) {
+			continue
+		}
+		var others []*store.Proposal
+		for _, p := range trading {
+			if p.Team != t.Name {
+				others = append(others, p)
+			}
+		}
+		if len(others) == 0 {
+			continue
+		}
+		res, err := e.AI.Call(ctx, t.Judge, ai.Request{System: judgeSystem, Prompt: snap + "\n\nProposals:\n" + blindText(others, nil),
+			Schema: judgeSchema, MaxTokens: 3000, Timeout: 90 * time.Second})
+		e.record(ctx, uid, r.ID, t.Name+":judge", r.Epic, res, err)
+		r.CostUSD += res.CostUSD
+		if err != nil {
+			continue
+		}
+		var out struct {
+			Scores []struct {
+				Label          string `json:"label"`
+				Groundedness   int    `json:"groundedness"`
+				Logic          int    `json:"logic"`
+				RiskDiscipline int    `json:"risk_discipline"`
+				Consist        int    `json:"consistency"`
+				Comment        string `json:"comment"`
+			} `json:"scores"`
+		}
+		if json.Unmarshal(res.JSON, &out) != nil {
+			continue
+		}
+		var mine []any
+		for _, sc := range out.Scores {
+			var ok bool
+			for _, p := range others {
+				ok = ok || p.Label == sc.Label
+			}
+			if !ok {
+				continue
+			}
+			avg := float64(sc.Groundedness+sc.Logic+sc.RiskDiscipline+sc.Consist) / 4
+			scores[sc.Label] = append(scores[sc.Label], math.Min(10, math.Max(0, avg)))
+			mine = append(mine, sc)
+		}
+		judgeDetail[t.Name] = mine
+	}
+	avgScore := map[string]float64{}
+	for _, p := range trading {
+		if v := scores[p.Label]; len(v) > 0 {
+			var sum float64
+			for _, x := range v {
+				sum += x
+			}
+			a := round(sum/float64(len(v)), 2)
+			avgScore[p.Label] = a
+			p.JudgeScore = &a
+		}
+	}
+
+	// The committee picks one proposal or none.
+	var winner *store.Proposal
+	if len(trading) > 0 && e.AI.Has(l.Committee.Provider) {
+		labels := make([]string, len(trading))
+		for i, p := range trading {
+			labels[i] = p.Label
+		}
+		res, err := e.AI.Call(ctx, l.Committee, ai.Request{System: committeeSystem,
+			Prompt: snap + "\n\nProposals:\n" + blindText(trading, avgScore), Schema: committeeSchema(labels), MaxTokens: 8000})
+		e.record(ctx, uid, r.ID, "committee", r.Epic, res, err)
+		r.CostUSD += res.CostUSD
+		if err == nil {
+			var out struct {
+				Winner  string `json:"winner"`
+				Ranking []struct {
+					Label string  `json:"label"`
+					Score float64 `json:"score"`
+				} `json:"ranking"`
+				Reason string `json:"reason"`
+			}
+			if json.Unmarshal(res.JSON, &out) == nil {
+				r.Committee = res.JSON
+				cs := map[string]float64{}
+				for _, rk := range out.Ranking {
+					cs[rk.Label] = rk.Score
+				}
+				for _, p := range trading {
+					if v, ok := cs[p.Label]; ok {
+						v := v
+						p.CommitteeScore = &v
+					}
+					if p.Label == out.Winner {
+						winner = p
+					}
+				}
+				// A tie with the champion's proposal goes to the champion.
+				if winner != nil {
+					champ := e.champion(ctx, uid, s)
+					for _, p := range trading {
+						if p != winner && p.Team == champ && p.CommitteeScore != nil && winner.CommitteeScore != nil &&
+							*p.CommitteeScore == *winner.CommitteeScore {
+							winner = p
+						}
+					}
+				}
+			}
+		}
+	}
+	if winner != nil {
+		winner.Winner = true
+		r.WinnerTeam = winner.Team
+	}
+
+	// Paper trades for every trading proposal, at the live bid/offer.
+	q, qerr := b.Quote(ctx, r.Epic)
+	for _, p := range trading {
+		if qerr != nil {
+			p.PaperStatus, p.ExitReason = "missed", "no quote"
+			continue
+		}
+		px := q.Offer
+		if p.Action == "SELL" {
+			px = q.Bid
+		}
+		if px < p.EntryMin || px > p.EntryMax {
+			p.PaperStatus, p.ExitReason = "missed", fmt.Sprintf("price %s left the entry range", num(px))
+			continue
+		}
+		hold := now.UTC().Add(time.Duration(p.MaxHoldMin) * time.Minute)
+		opened := now.UTC()
+		p.Entry, p.PaperStatus, p.HoldUntil, p.CheckedUntil = px, "open", &hold, &opened
+	}
+	detail, _ := json.Marshal(map[string]any{"judges": judgeDetail})
+	for _, p := range props {
+		if p.Team != "" && len(judgeDetail) > 0 {
+			var d map[string]any
+			_ = json.Unmarshal(p.Detail, &d)
+			if d == nil {
+				d = map[string]any{}
+			}
+			d["round_judges"] = json.RawMessage(detail)
+			p.Detail, _ = json.Marshal(d)
+		}
+		if err := e.Store.SaveProposal(ctx, p); err != nil {
+			return r, err
+		}
+	}
+
+	// Live: the round winner goes through the Risk Engine and the Execution Service.
+	r.LiveStatus = "skipped"
+	switch {
+	case winner == nil:
+		r.LiveNote = "no proposal chosen"
+	case st.Mode != ModeLive:
+		r.LiveNote = "paper mode"
+	default:
+		e.goLive(ctx, uid, b, pol, r, winner)
+	}
+	r.Status = "decided"
+	if err := e.Store.SaveRound(ctx, r); err != nil {
+		return r, err
+	}
+	e.announce(ctx, uid, r, props, winner)
+	return r, nil
+}
+
+func (e *Engine) goLive(ctx context.Context, uid string, b brokers.Client, pol Policy, r *store.Round, w *store.Proposal) {
+	pnl, trades, err := todayPnL(ctx, b, pol, e.now())
+	if err != nil {
+		r.LiveNote = "can't read today's P&L: " + err.Error()
+		return
+	}
+	entry := (w.EntryMin + w.EntryMax) / 2
+	v, err := Evaluate(ctx, b, pol, Proposal{Epic: w.Epic, Direction: w.Action, Entry: entry, Stop: w.Stop, Target: w.Target},
+		pnl, trades, e.now())
+	if err != nil {
+		r.LiveStatus, r.LiveNote = "failed", "risk check: "+err.Error()
+		return
+	}
+	if !v.Allowed {
+		r.LiveStatus = "refused"
+		r.LiveNote = strings.Join(append(v.Reasons, v.ExceptionMsg...), "; ")
+		return
+	}
+	x, err := e.Exec.Open(ctx, b, OpenOrder{UserID: uid, Key: "round:" + r.ID, CandidateID: w.ID, Epic: w.Epic,
+		Direction: w.Action, Size: v.Size, Stop: w.Stop, Target: w.Target, EntryMin: w.EntryMin, EntryMax: w.EntryMax})
+	if err != nil {
+		r.LiveStatus, r.LiveNote = "failed", err.Error()
+		if x != nil && x.Status == ExecUnknown {
+			r.LiveStatus = "unknown"
+		}
+		return
+	}
+	r.LiveStatus, r.LiveDealID, r.LiveSize, r.LiveRisk, r.LiveEntry = "open", x.DealID, v.Size, v.RiskAcct, x.ExecutedPrice
+	r.LiveNote = fmt.Sprintf("risking %.2f %s (%.2f%%), slippage %s", v.RiskAcct, v.Currency, v.RiskPct, num(x.Slippage))
+}
+
+// todayPnL is realized trading P&L and funding since the policy's local midnight.
+func todayPnL(ctx context.Context, b brokers.Client, pol Policy, now time.Time) (float64, int, error) {
+	loc, err := time.LoadLocation(pol.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	lt := now.In(loc)
+	day := time.Date(lt.Year(), lt.Month(), lt.Day(), 0, 0, 0, 0, loc)
+	txs, err := b.Transactions(ctx, day.UTC(), now.UTC())
+	if err != nil {
+		return 0, 0, err
+	}
+	var pnl float64
+	n := 0
+	for _, t := range txs {
+		switch strings.ToUpper(t.Type) {
+		case "TRADE":
+			pnl += t.Amount
+			n++
+		case "SWAP":
+			pnl += t.Amount
+		}
+	}
+	return pnl, n, nil
+}
+
+func (e *Engine) announce(ctx context.Context, uid string, r *store.Round, props []*store.Proposal, w *store.Proposal) {
+	var lines []string
+	for _, p := range props {
+		line := fmt.Sprintf("%s (%s): %s", p.Team, p.Label, p.Action)
+		if p.Action != "NONE" {
+			line += fmt.Sprintf(" stop %s target %s", num(p.Stop), num(p.Target))
+			if p.JudgeScore != nil {
+				line += fmt.Sprintf(", judges %.1f", *p.JudgeScore)
+			}
+			if p.PaperStatus == "missed" {
+				line += " (paper missed: " + p.ExitReason + ")"
+			}
+		}
+		lines = append(lines, line)
+	}
+	title := fmt.Sprintf("Round on %s: no trade", r.Epic)
+	if w != nil {
+		title = fmt.Sprintf("Round on %s: %s's %s won", r.Epic, w.Team, w.Action)
+	}
+	text := strings.Join(lines, "\n") + "\nLive: " + r.LiveStatus
+	if r.LiveNote != "" {
+		text += " (" + r.LiveNote + ")"
+	}
+	e.publish(ctx, uid, "autopilot_round", title, text, r.Epic)
+}

@@ -118,8 +118,10 @@ type Payload struct {
 	Profit *float64              `json:"profit_level,omitempty"` // set_take_profit; nil with remove_take_profit
 	Pct    *float64              `json:"pct,omitempty"`          // set_auto_take_profit
 	Limits *Limits               `json:"limits,omitempty"`
-	Target string                `json:"target_user,omitempty"` // approve_access
-	Trail  *float64              `json:"trail_distance,omitempty"`
+	// Setting is a protected setting (autopilot mode, risk policy, sizes).
+	Setting *SettingChange `json:"setting,omitempty"`
+	Target  string         `json:"target_user,omitempty"` // approve_access
+	Trail   *float64       `json:"trail_distance,omitempty"`
 	// Overrides are the limits the user chose to bypass for this one trade.
 	Overrides []string `json:"overrides,omitempty"`
 	// Key identifies the same request (what would run, not the live prices
@@ -139,9 +141,37 @@ func requestKey(action string, p Payload) string {
 		Target string
 		Trail  *float64
 		Over   []string
-	}{action, p.Order, p.DealID, p.Stop, p.Profit, p.Pct, p.Limits, p.Target, p.Trail, p.Overrides})
+		Set    *SettingChange
+	}{action, p.Order, p.DealID, p.Stop, p.Profit, p.Pct, p.Limits, p.Target, p.Trail, p.Overrides, p.Setting})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:12])
+}
+
+// SettingChange stores Value under Key once approved.
+type SettingChange struct {
+	Key   string          `json:"key"`
+	Value json.RawMessage `json:"value"`
+	Done  string          `json:"done"` // message after it is applied
+}
+
+// protectedSettings may be changed through set_setting approvals.
+var protectedSettings = map[string]bool{"autopilot_state": true, "autopilot_policy": true}
+
+// RequestSetting asks for the passkey before storing a protected setting.
+func (s *Service) RequestSetting(ctx context.Context, userID, title string, summary, warnings []string, key string,
+	value any, done string) (*Pending, error) {
+	if !protectedSettings[key] {
+		return nil, fmt.Errorf("setting %q can't be changed this way", key)
+	}
+	if err := s.requireOwner(ctx, userID); err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	return s.request(ctx, userID, "set_setting", Payload{Title: title, Summary: summary, Warnings: warnings,
+		Setting: &SettingChange{Key: key, Value: raw, Done: done}})
 }
 
 // Pending is returned to the chat after a request is created.
@@ -741,6 +771,20 @@ func (s *Service) Execute(ctx context.Context, a *store.Approval) (any, error) {
 					"(never type keys or passwords in the chat), then ask your assistant what TradingBud can do."})
 		}
 		return Result{Message: "Access approved."}, nil
+	case "set_setting":
+		if p.Setting == nil || !protectedSettings[p.Setting.Key] {
+			return nil, errors.New("no protected setting in request")
+		}
+		if err := s.requireOwner(ctx, userID); err != nil {
+			return nil, err
+		}
+		if err := s.store.PutSetting(ctx, userID, p.Setting.Key, p.Setting.Value); err != nil {
+			return nil, err
+		}
+		if s.pub != nil {
+			s.pub.Publish(ctx, userID, events.Update{Kind: "autopilot_setting", Title: p.Title, Text: p.Setting.Done})
+		}
+		return Result{Message: p.Setting.Done}, nil
 	case "set_limits":
 		if p.Limits == nil {
 			return nil, errors.New("no limits in request")
