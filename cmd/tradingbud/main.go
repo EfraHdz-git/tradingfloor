@@ -30,6 +30,7 @@ import (
 	_ "time/tzdata" // time zones for the daily limits, independent of the container
 
 	"github.com/EfraHdz-git/tradingbud/internal/ai"
+	"github.com/EfraHdz-git/tradingbud/internal/analytics"
 	"github.com/EfraHdz-git/tradingbud/internal/auth"
 	"github.com/EfraHdz-git/tradingbud/internal/auto"
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
@@ -173,6 +174,18 @@ func run() error {
 	// Normal autopilot trades never ask; only a margin or daily-loss override needs the passkey.
 	tr.Handle(auto.OverrideAction, autopilot.ApproveOverride)
 	mcpSrv.SetAutopilot(autopilot)
+	// Analytics: evaluation data to BigQuery after every autopilot pass (on Cloud Run only).
+	var exporter *analytics.Exporter
+	if os.Getenv("K_SERVICE") != "" {
+		exporter = analytics.New(st, getenv("GCP_PROJECT", "codetrend-personal-tradelab"), getenv("BIGQUERY_DATASET", "tradingbud"))
+		exporter.OwnerID = func(ctx context.Context) (string, error) {
+			o, err := st.Owners(ctx)
+			if err != nil || len(o) == 0 {
+				return "", err
+			}
+			return o[0], nil
+		}
+	}
 	monitorToken := os.Getenv("MONITOR_TOKEN")
 	if monitorToken == "" {
 		log.Warn("no MONITOR_TOKEN: the alert monitor endpoint is disabled")
@@ -226,6 +239,10 @@ func run() error {
 		ctx, cancel := context.WithTimeout(r.Context(), 14*time.Minute)
 		defer cancel()
 		rep, err := autopilot.Tick(ctx)
+		if exporter != nil {
+			x := exporter.Run(ctx)
+			log.Info("analytics export", "rows", x.Rows, "errors", x.Errors)
+		}
 		if err != nil {
 			log.Warn("autopilot pass", "err", err)
 			http.Error(w, err.Error(), http.StatusConflict)
