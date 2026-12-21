@@ -126,7 +126,7 @@ func TestRoundEndToEnd(t *testing.T) {
 	e := &Engine{Store: st, Brokers: oneBroker{b}, Pub: pub, AI: ai.NewGateway(g, o, a), Exec: x}
 	lineup := DefaultLineup()
 	season := Season{Number: 1, StartedAt: time.Now().Add(-time.Hour), Seed: "openai"}
-	r, err := e.RunRound(ctx, user.ID, b, DefaultPolicy(), State{Mode: ModeLive}, lineup, season,
+	r, err := e.RunRound(ctx, user.ID, b, testPolicy(), State{Mode: ModeLive}, lineup, season,
 		Hit{Epic: "GOLD", Reason: "testing the hourly swing high", Trigger: "screener"})
 	if err != nil {
 		t.Fatal(err)
@@ -229,8 +229,9 @@ func TestOverrideNeedsPasskeyOnlyWhenALimitIsExceeded(t *testing.T) {
 	e := &Engine{Store: st, Brokers: oneBroker{b}, AI: ai.NewGateway(&scripted{name: "google"}, &scripted{name: "openai"},
 		&scripted{name: "anthropic"}), Exec: x, Approve: ap}
 	_ = st.PutSetting(ctx, user.ID, "autopilot_state", State{Mode: ModeLive})
+	_ = st.PutSetting(ctx, user.ID, "autopilot_policy", testPolicy())
 	season := Season{Number: 1, StartedAt: time.Now().Add(-time.Hour), Seed: "openai"}
-	r, err := e.RunRound(ctx, user.ID, b, DefaultPolicy(), State{Mode: ModeLive}, DefaultLineup(), season,
+	r, err := e.RunRound(ctx, user.ID, b, testPolicy(), State{Mode: ModeLive}, DefaultLineup(), season,
 		Hit{Epic: "GOLD", Reason: "test", Trigger: "screener"})
 	if err != nil {
 		t.Fatal(err)
@@ -248,7 +249,7 @@ func TestOverrideNeedsPasskeyOnlyWhenALimitIsExceeded(t *testing.T) {
 	// Hedging off: refused before any order.
 	b.prefs.HedgingMode = false
 	b.acct.Available = 1600
-	r, _ = e.RunRound(ctx, user.ID, b, DefaultPolicy(), State{Mode: ModeLive}, DefaultLineup(), season,
+	r, _ = e.RunRound(ctx, user.ID, b, testPolicy(), State{Mode: ModeLive}, DefaultLineup(), season,
 		Hit{Epic: "GOLD", Reason: "test", Trigger: "screener"})
 	if r.LiveStatus != "refused" || !strings.Contains(r.LiveNote, "hedging") || b.opens != 1 {
 		t.Fatalf("hedging off must refuse: %s %q", r.LiveStatus, r.LiveNote)
@@ -270,7 +271,7 @@ func TestManagerMovesWinnerLiveAndPaperTogether(t *testing.T) {
 	e := &Engine{Store: st, Brokers: oneBroker{b}, AI: ai.NewGateway(&scripted{name: "google"}, &scripted{name: "openai"},
 		&scripted{name: "anthropic"}), Exec: x}
 	season := Season{Number: 1, StartedAt: time.Now().Add(-time.Hour), Seed: "openai"}
-	r, err := e.RunRound(ctx, user.ID, b, DefaultPolicy(), State{Mode: ModeLive}, DefaultLineup(), season,
+	r, err := e.RunRound(ctx, user.ID, b, testPolicy(), State{Mode: ModeLive}, DefaultLineup(), season,
 		Hit{Epic: "GOLD", Reason: "test", Trigger: "screener"})
 	if err != nil || r.LiveStatus != "open" {
 		t.Fatalf("round: %v %s", err, r.LiveStatus)

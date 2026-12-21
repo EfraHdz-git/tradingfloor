@@ -18,11 +18,11 @@ risk budget.
 
 | Limit | Default |
 |---|---|
-| Risk per trade, loss at the stop | 2% of balance |
+| Risk per trade, loss at the stop | 10% of balance (raised from 2% on 2026-12-21 so the owner's sizes apply) |
 | Daily loss, realized plus open | 5% (passkey override) |
 | Margin in use after a trade | 50% of equity, using the account's real leverage (passkey override) |
-| Total open risk at stops | 5% |
-| Same-direction risk in a correlated group (US indices; gold and silver; USD pairs) | 3% |
+| Total open risk at stops | 20% |
+| Same-direction risk in a correlated group (US indices; gold and silver; USD pairs) | 12% |
 | Pilot drawdown from the LIVE start | 20%: pauses the autopilot |
 | Minimum reward/risk | 1.0; spread at most 25% of the stop distance |
 | Stop loss and target | mandatory on every trade |

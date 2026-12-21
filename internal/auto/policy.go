@@ -58,10 +58,12 @@ func DefaultSizes() map[string]float64 {
 		"US100": 0.2, "US500": 0.6, "EURUSD": 5000, "GBPUSD": 4000, "USDJPY": 5000, "AUDUSD": 8000}
 }
 
-// DefaultPolicy is the user's V2 policy (2026-12-21).
+// DefaultPolicy is the user's V2 policy (2026-12-21; risk per trade raised to
+// 10% the same day so the owner's sizes apply, with open risk 20% and
+// correlated 12%).
 func DefaultPolicy() Policy {
-	return Policy{MaxMarginPct: 50, MaxDailyLossPct: 5, MaxRiskPerTradePct: 2, MaxAggregateRiskPct: 5,
-		MaxCorrelatedRiskPct: 3, MaxPilotDrawdownPct: 20, MinRewardRisk: 1.0, MaxSpreadOfStopPct: 25,
+	return Policy{MaxMarginPct: 50, MaxDailyLossPct: 5, MaxRiskPerTradePct: 10, MaxAggregateRiskPct: 20,
+		MaxCorrelatedRiskPct: 12, MaxPilotDrawdownPct: 20, MinRewardRisk: 1.0, MaxSpreadOfStopPct: 25,
 		InstrumentSizes: DefaultSizes(), Markets: DefaultMarkets, AIMonthlyBudgetUSD: 15,
 		DiscoveryEveryMinutes: 15, Timezone: "America/Mexico_City",
 		EntryWindowStart: "22:00", EntryWindowEnd: "11:00", ScoutEveryMinutes: 60,

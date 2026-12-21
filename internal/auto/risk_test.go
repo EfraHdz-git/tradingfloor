@@ -75,7 +75,7 @@ func eval(t *testing.T, b *riskBroker, pol Policy, p Proposal, pnl float64) *Ver
 func TestEvaluateSizesDownInsteadOfTighteningStop(t *testing.T) {
 	b := newRiskBroker()
 	p := Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2670}
-	v := eval(t, b, DefaultPolicy(), p, 0)
+	v := eval(t, b, testPolicy(), p, 0)
 	if !v.Allowed {
 		t.Fatalf("refused: %v %v", v.Reasons, v.ExceptionMsg)
 	}
@@ -95,7 +95,7 @@ func TestEvaluateSizesDownInsteadOfTighteningStop(t *testing.T) {
 
 func TestEvaluateInstrumentSizeCap(t *testing.T) {
 	b := newRiskBroker()
-	pol := DefaultPolicy()
+	pol := testPolicy()
 	pol.InstrumentSizes = map[string]float64{"GOLD": 0.05}
 	v := eval(t, b, pol, Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2670}, 0)
 	if !v.Allowed || v.Size != 0.05 {
@@ -106,7 +106,7 @@ func TestEvaluateInstrumentSizeCap(t *testing.T) {
 func TestEvaluateRefusesWhenMinimumSizeRisksTooMuch(t *testing.T) {
 	b := newRiskBroker()
 	// 300-point stop: the 0.01 minimum risks 54 MXN = 3.4% > 2%.
-	v := eval(t, b, DefaultPolicy(), Proposal{Epic: "GOLD", Direction: "SELL", Entry: 2649.7, Stop: 2949.7, Target: 2000}, 0)
+	v := eval(t, b, testPolicy(), Proposal{Epic: "GOLD", Direction: "SELL", Entry: 2649.7, Stop: 2949.7, Target: 2000}, 0)
 	if v.Allowed || len(v.Reasons) == 0 || !strings.Contains(v.Reasons[0], "minimum size") {
 		t.Fatalf("want refusal on minimum size, got %+v", v)
 	}
@@ -114,16 +114,16 @@ func TestEvaluateRefusesWhenMinimumSizeRisksTooMuch(t *testing.T) {
 
 func TestEvaluateGeometry(t *testing.T) {
 	b := newRiskBroker()
-	v := eval(t, b, DefaultPolicy(), Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2660, Target: 2670}, 0)
+	v := eval(t, b, testPolicy(), Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2660, Target: 2670}, 0)
 	if v.Allowed {
 		t.Fatal("stop above a long entry must be refused")
 	}
-	v = eval(t, b, DefaultPolicy(), Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2655}, 0)
+	v = eval(t, b, testPolicy(), Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2655}, 0)
 	if v.Allowed || !strings.Contains(strings.Join(v.Reasons, ";"), "reward/risk") {
 		t.Fatalf("reward/risk 0.5 must be refused: %v", v.Reasons)
 	}
 	// Spread 0.3 vs stop 1.0 = 30% > 25%.
-	v = eval(t, b, DefaultPolicy(), Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2649, Target: 2652}, 0)
+	v = eval(t, b, testPolicy(), Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2649, Target: 2652}, 0)
 	if v.Allowed || !strings.Contains(strings.Join(v.Reasons, ";"), "spread") {
 		t.Fatalf("wide spread must be refused: %v", v.Reasons)
 	}
@@ -133,16 +133,16 @@ func TestEvaluateMarginIsOverridable(t *testing.T) {
 	b := newRiskBroker()
 	b.acct.Available = 900 // 700 MXN already used as margin
 	p := Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2670}
-	v := eval(t, b, DefaultPolicy(), p, 0)
+	v := eval(t, b, testPolicy(), p, 0)
 	if v.Allowed || len(v.Exceptions) != 1 || v.Exceptions[0] != "margin" || len(v.Reasons) != 0 {
 		t.Fatalf("want a margin exception only, got %+v", v)
 	}
 	p.Overrides = []string{"margin"}
-	if v = eval(t, b, DefaultPolicy(), p, 0); !v.Allowed {
+	if v = eval(t, b, testPolicy(), p, 0); !v.Allowed {
 		t.Fatalf("approved override must pass: %+v", v)
 	}
 	b.acct.Available = 100 // not even enough funds: a hard refusal
-	if v = eval(t, b, DefaultPolicy(), p, 0); v.Allowed {
+	if v = eval(t, b, testPolicy(), p, 0); v.Allowed {
 		t.Fatal("margin above available funds must be refused even with the override")
 	}
 }
@@ -154,12 +154,12 @@ func TestEvaluateDailyLossCountsOpenLosses(t *testing.T) {
 		Currency: "USD", UPL: -50}}
 	p := Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2670}
 	// Realized -40 plus open -50 = 90 >= 5% of 1600 (80).
-	v := eval(t, b, DefaultPolicy(), p, -40)
+	v := eval(t, b, testPolicy(), p, -40)
 	if v.Allowed || len(v.Exceptions) != 1 || v.Exceptions[0] != "daily_loss" {
 		t.Fatalf("want a daily_loss exception, got %+v", v)
 	}
 	p.Overrides = []string{"daily_loss"}
-	if v = eval(t, b, DefaultPolicy(), p, -40); !v.Allowed {
+	if v = eval(t, b, testPolicy(), p, -40); !v.Allowed {
 		t.Fatalf("approved override must pass: %+v", v)
 	}
 }
@@ -171,18 +171,18 @@ func TestEvaluateCorrelatedAndAggregateRisk(t *testing.T) {
 	b.positions = []capital.Position{{Epic: "US100", Direction: "BUY", Size: 0.2, Level: 21000, StopLevel: &stop, Currency: "USD"}}
 	// A US500 long risking ~1.1% would put same-direction US index risk above 3%.
 	long := Proposal{Epic: "US500", Direction: "BUY", Entry: 6000.5, Stop: 5990.5, Target: 6030}
-	v := eval(t, b, DefaultPolicy(), long, 0)
+	v := eval(t, b, testPolicy(), long, 0)
 	if v.Allowed || !strings.Contains(strings.Join(v.Reasons, ";"), "us_indices") {
 		t.Fatalf("correlated long must be refused: %+v", v)
 	}
 	// The opposite direction is a hedge, not added correlated risk.
 	short := Proposal{Epic: "US500", Direction: "SELL", Entry: 6000, Stop: 6010, Target: 5970}
-	if v = eval(t, b, DefaultPolicy(), short, 0); !v.Allowed {
+	if v = eval(t, b, testPolicy(), short, 0); !v.Allowed {
 		t.Fatalf("opposite direction must pass: %+v", v)
 	}
 	// Aggregate: a position with no stop counts as a full 2% budget.
 	b.positions = append(b.positions, capital.Position{Epic: "GOLD", Direction: "SELL", Size: 0.01, Level: 2650, Currency: "USD"})
-	v = eval(t, b, DefaultPolicy(), Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2670}, 0)
+	v = eval(t, b, testPolicy(), Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2670}, 0)
 	if v.Allowed || !strings.Contains(strings.Join(v.Reasons, ";"), "open risk") {
 		t.Fatalf("aggregate above 5%% must be refused: %+v", v)
 	}
@@ -206,7 +206,7 @@ func TestTradingHours(t *testing.T) {
 }
 
 func TestEntryWindow(t *testing.T) {
-	pol := DefaultPolicy() // 22:00-11:00 Mexico City (UTC-6)
+	pol := testPolicy() // 22:00-11:00 Mexico City (UTC-6)
 	cases := map[string]bool{
 		"2026-12-21T03:59:00Z": false, // Sun 21:59 MX
 		"2026-12-21T04:00:00Z": true,  // Sun 22:00 MX
@@ -220,5 +220,25 @@ func TestEntryWindow(t *testing.T) {
 		if got := pol.InEntryWindow(tm); got != want {
 			t.Errorf("%s: got %v want %v", s, got, want)
 		}
+	}
+}
+
+// testPolicy is the original 2% policy without size ceilings, which the risk
+// tests' numbers are written for.
+func testPolicy() Policy {
+	p := DefaultPolicy()
+	p.MaxRiskPerTradePct, p.MaxAggregateRiskPct, p.MaxCorrelatedRiskPct = 2, 5, 3
+	p.InstrumentSizes = map[string]float64{}
+	return p
+}
+
+func TestOwnerSizesApplyAtTenPercent(t *testing.T) {
+	b := newRiskBroker()
+	b.acct.Balance, b.acct.Available = 6000, 6000
+	// Gold 10-point stop: 1 unit risks 180 MXN = 3% of 6000, under 10%: the owner's size (1) applies in full
+	// (its margin, 2650 x 5% x 18 = 2385 MXN, is 40% of equity, under the 50% limit).
+	v := eval(t, b, DefaultPolicy(), Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2670}, 0)
+	if !v.Allowed || v.Size != 1 {
+		t.Fatalf("want the owner's size 1, got %v %v %v", v.Size, v.Reasons, v.ExceptionMsg)
 	}
 }
