@@ -155,10 +155,10 @@ func run() error {
 	// V2 autopilot: competing AI teams. A provider without a key (Secret
 	// Manager, mounted as an env var) simply has no team in the rounds.
 	providers := []ai.Provider{ai.NewGemini(getenv("GCP_PROJECT", "codetrend-personal-tradelab"))}
-	if k := os.Getenv("ANTHROPIC_API_KEY"); k != "" {
+	if k := strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")); k != "" {
 		providers = append(providers, ai.NewAnthropic(k))
 	}
-	if k := os.Getenv("OPENAI_API_KEY"); k != "" {
+	if k := strings.TrimSpace(os.Getenv("OPENAI_API_KEY")); k != "" {
 		providers = append(providers, ai.NewOpenAI(k))
 	}
 	gateway := ai.NewGateway(providers...)
