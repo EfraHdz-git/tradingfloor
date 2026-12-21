@@ -112,12 +112,15 @@ func (s *Store) DecideAccess(ctx context.Context, userID string, approve bool) e
 		return errors.New("no pending request for that user")
 	}
 	if !approve {
-		for _, q := range []string{
-			`UPDATE users SET status = 'disabled' WHERE id = ?`,
-			`UPDATE oauth_tokens SET revoked_at = strftime('%s', 'now') WHERE user_id = ? AND revoked_at IS NULL`,
-			`DELETE FROM web_sessions WHERE user_id = ?`,
+		for _, q := range []struct {
+			sql  string
+			args []any
+		}{
+			{`UPDATE users SET status = 'disabled' WHERE id = ?`, []any{userID}},
+			{`UPDATE oauth_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`, []any{s.now().Unix(), userID}},
+			{`DELETE FROM web_sessions WHERE user_id = ?`, []any{userID}},
 		} {
-			if _, err := tx.ExecContext(ctx, q, userID); err != nil {
+			if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
 				return err
 			}
 		}

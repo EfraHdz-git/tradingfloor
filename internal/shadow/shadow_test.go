@@ -14,6 +14,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/events"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/store/storetest"
 )
 
 type fakeBroker struct {
@@ -82,7 +83,7 @@ func (p *pub) Publish(_ context.Context, _ string, u events.Update) int {
 func setup(t *testing.T) (*Trader, *fakeBroker, *fakeModel, *pub, *time.Time) {
 	t.Helper()
 	ctx := context.Background()
-	st, _ := store.Open(ctx, ":memory:")
+	st := storetest.Open(t)
 	t.Cleanup(func() { st.Close() })
 	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
 	u, _ := st.RedeemInvite(ctx, code, "", "Owner")

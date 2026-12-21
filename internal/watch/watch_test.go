@@ -12,6 +12,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/events"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/store/storetest"
 )
 
 type fake struct {
@@ -63,7 +64,7 @@ func (p *pub) Publish(_ context.Context, _ string, u events.Update) int {
 
 func TestWatchReportsMeaningfulChangesOnly(t *testing.T) {
 	ctx := context.Background()
-	st, _ := store.Open(ctx, ":memory:")
+	st := storetest.Open(t)
 	defer st.Close()
 	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
 	u, _ := st.RedeemInvite(ctx, code, "", "Owner")
@@ -141,7 +142,7 @@ func TestWatchReportsMeaningfulChangesOnly(t *testing.T) {
 
 func TestWeeklySummary(t *testing.T) {
 	ctx := context.Background()
-	st, _ := store.Open(ctx, ":memory:")
+	st := storetest.Open(t)
 	defer st.Close()
 	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
 	u, _ := st.RedeemInvite(ctx, code, "", "Owner")

@@ -19,6 +19,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/auto"
 	"github.com/EfraHdz-git/tradingbud/internal/events"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/store/storetest"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
 )
 
@@ -34,7 +35,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 // each structured result against the tool's output schema, as ChatGPT does.
 func TestOutputsMatchDeclaredSchemas(t *testing.T) {
 	ctx := context.Background()
-	st, _ := store.Open(ctx, ":memory:")
+	st := storetest.Open(t)
 	defer st.Close()
 	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
 	u, _ := st.RedeemInvite(ctx, code, "", "Owner")

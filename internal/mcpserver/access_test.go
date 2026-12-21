@@ -10,12 +10,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/store/storetest"
 )
 
 func TestPendingGate(t *testing.T) {
 	ctx := context.Background()
-	st, _ := store.Open(ctx, ":memory:")
+	st := storetest.Open(t)
 	defer st.Close()
 	_ = st.RequestAccess(ctx, "usr_p", "Pat", "p@example.com", "")
 	s := New(st, oneBroker{&fakeBroker{}}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))

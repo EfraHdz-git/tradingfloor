@@ -1,6 +1,6 @@
-// Package store is TradingBud's SQLite database: schema migrations, users and
-// invites, and the hash-chained audit log. One process writes (Cloud Run runs a
-// single instance); Litestream replicates the file to Cloud Storage.
+// Package store is TradingBud's database: schema migrations, users and
+// invites, the hash-chained audit log, trading and autopilot records. It runs
+// on PostgreSQL (Cloud SQL) in production and on SQLite in tests and locally.
 package store
 
 import (
@@ -16,32 +16,82 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite" // pure Go driver; no CGO
+	"cloud.google.com/go/cloudsqlconn"
+	"cloud.google.com/go/cloudsqlconn/postgres/pgxv5"
+	_ "github.com/jackc/pgx/v5/stdlib" // PostgreSQL driver "pgx"
+	_ "modernc.org/sqlite"             // pure Go driver; no CGO
 )
 
 type Store struct {
-	db  *sql.DB
+	db  *db
 	now func() time.Time
+}
+
+// Dialect is the database in use (SQLite or Postgres).
+func (s *Store) Dialect() string { return s.db.dialect }
+
+var cloudSQLRegistered bool
+
+// openPostgres opens PostgreSQL: "cloudsql:<connection name>?user=…&password=…&dbname=…"
+// connects through the Cloud SQL Go connector (TLS, no IP allow-list);
+// a postgres:// URL connects directly.
+func openPostgres(ctx context.Context, dsn string) (*sql.DB, error) {
+	if !strings.HasPrefix(dsn, "cloudsql:") {
+		return sql.Open("pgx", dsn)
+	}
+	if !cloudSQLRegistered {
+		if _, err := pgxv5.RegisterDriver("cloudsql-postgres", cloudsqlconn.WithLazyRefresh()); err != nil {
+			return nil, err
+		}
+		cloudSQLRegistered = true
+	}
+	rest := strings.TrimPrefix(dsn, "cloudsql:")
+	name, query, _ := strings.Cut(rest, "?")
+	parts := []string{"host=" + name, "sslmode=disable"}
+	for _, kv := range strings.Split(query, "&") {
+		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+			parts = append(parts, k+"="+v)
+		}
+	}
+	return sql.Open("cloudsql-postgres", strings.Join(parts, " "))
 }
 
 // Open opens (or creates) the database at path and applies pending migrations.
 // Use ":memory:" in tests.
 func Open(ctx context.Context, path string) (*Store, error) {
+	if strings.HasPrefix(path, "cloudsql:") || strings.HasPrefix(path, "postgres://") || strings.HasPrefix(path, "postgresql://") {
+		raw, err := openPostgres(ctx, path)
+		if err != nil {
+			return nil, err
+		}
+		raw.SetMaxOpenConns(10)
+		raw.SetConnMaxIdleTime(5 * time.Minute)
+		if err := raw.PingContext(ctx); err != nil {
+			raw.Close()
+			return nil, err
+		}
+		s := &Store{db: &db{DB: raw, dialect: Postgres}, now: time.Now}
+		if err := s.migrate(ctx); err != nil {
+			raw.Close()
+			return nil, err
+		}
+		return s, nil
+	}
 	dsn := path
 	if path != ":memory:" {
 		dsn = "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
 	}
-	db, err := sql.Open("sqlite", dsn)
+	raw, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1) // a single writer keeps SQLite simple and safe
-	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+	raw.SetMaxOpenConns(1) // a single writer keeps SQLite simple and safe
+	if _, err := raw.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, now: time.Now}
+	s := &Store{db: &db{DB: raw, dialect: SQLite}, now: time.Now}
 	if err := s.migrate(ctx); err != nil {
-		db.Close()
+		raw.Close()
 		return nil, err
 	}
 	return s, nil
@@ -49,7 +99,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-func (s *Store) DB() *sql.DB { return s.db }
+func (s *Store) DB() *sql.DB { return s.db.DB }
 
 func (s *Store) migrate(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx,
@@ -65,9 +115,18 @@ func (s *Store) migrate(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, migrations[v-1]); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("migration %d: %w", v, err)
+		stmts := []string{migrations[v-1]}
+		if s.db.dialect == Postgres {
+			stmts = strings.Split(pgDDL(migrations[v-1]), ";")
+		}
+		for _, st := range stmts {
+			if strings.TrimSpace(st) == "" {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, st); err != nil {
+				tx.Rollback()
+				return fmt.Errorf("migration %d: %w", v, err)
+			}
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations VALUES (?, ?)", v, s.now().Unix()); err != nil {
 			tx.Rollback()

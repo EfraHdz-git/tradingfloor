@@ -11,7 +11,7 @@ import (
 )
 
 func TestManagerPacingAndStopRule(t *testing.T) {
-	now := time.Now()
+	now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC) // a Tuesday afternoon: no funding cutoff crossed
 	p := &store.Proposal{Action: "BUY", Epic: "GOLD", Entry: 2650, Stop: 2640, InitStop: 2640, Target: 2670,
 		CreatedAt: now.Add(-10 * time.Minute)}
 	if reviewDue(p, progress(p, 2655), now) {

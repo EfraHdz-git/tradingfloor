@@ -16,15 +16,13 @@ import (
 
 	"github.com/EfraHdz-git/tradingbud/internal/sealer"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/store/storetest"
 )
 
 func setup(t *testing.T) (*Hub, *store.Store, string) {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := storetest.Open(t)
 	t.Cleanup(func() { st.Close() })
 	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
 	u, _ := st.RedeemInvite(ctx, code, "", "Owner")

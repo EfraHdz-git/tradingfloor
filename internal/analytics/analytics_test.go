@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/store/storetest"
 )
 
 func TestExportCreatesTablesAndSendsChangedRows(t *testing.T) {
 	ctx := context.Background()
-	st, _ := store.Open(ctx, ":memory:")
+	st := storetest.Open(t)
 	defer st.Close()
 	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
 	u, _ := st.RedeemInvite(ctx, code, "", "Owner")

@@ -7,6 +7,7 @@ import (
 
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/store/storetest"
 )
 
 type execBroker struct {
@@ -30,10 +31,7 @@ func (b *execBroker) Open(ctx context.Context, o capital.OrderRequest) (*capital
 }
 
 func newExec(t *testing.T) (*Executor, *execBroker) {
-	st, err := store.Open(context.Background(), ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := storetest.Open(t)
 	t.Cleanup(func() { st.Close() })
 	b := &execBroker{riskBroker: *newRiskBroker()}
 	b.quotes["GOLD"] = &capital.Quote{Epic: "GOLD", Bid: 2649.7, Offer: 2650, MarketStatus: "TRADEABLE"}

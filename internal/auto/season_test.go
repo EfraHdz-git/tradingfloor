@@ -386,6 +386,8 @@ func TestChatGPTSetupCompetesThenWaitsForEntry(t *testing.T) {
 	b := &seasonBroker{execBroker: *eb}
 	e := &Engine{Store: st, Brokers: oneBroker{b}, AI: ai.NewGateway(&scripted{name: "google"}, &scripted{name: "openai"},
 		&scripted{name: "anthropic"}), Exec: x}
+	base := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC) // broker hours, whatever the wall clock says
+	e.Now = func() time.Time { return base }
 	_ = st.PutSetting(ctx, user.ID, "autopilot_state", State{Mode: ModeLive})
 	_ = st.PutSetting(ctx, user.ID, "autopilot_policy", testPolicy())
 	c, err := e.ProposeTrade(ctx, user.ID, ProposalInput{Epic: "GOLD", Direction: "BUY", EntryMin: 2640, EntryMax: 2642,
@@ -412,7 +414,7 @@ func TestChatGPTSetupCompetesThenWaitsForEntry(t *testing.T) {
 	// Price pulls back into 2640-2642: re-confirmed, risk-checked, executed once.
 	b.markets["GOLD"].Bid, b.markets["GOLD"].Offer = 2641, 2641.3
 	b.quotes["GOLD"].Bid, b.quotes["GOLD"].Offer = 2641, 2641.3
-	e.Now = func() time.Time { return time.Now().Add(2 * time.Minute) }
+	e.Now = func() time.Time { return base.Add(2 * time.Minute) }
 	rep := e.ProcessCandidates(ctx)
 	if len(rep.Errors) > 0 || rep.Executed != 1 || b.opens != 1 {
 		t.Fatalf("candidates %+v opens %d", rep, b.opens)

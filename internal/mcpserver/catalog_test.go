@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/EfraHdz-git/tradingbud/internal/events"
-	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/store/storetest"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
 )
 
@@ -22,7 +22,7 @@ func (r *rec) Publish(_ context.Context, uid string, u events.Update) int {
 
 func TestAnnounceToolChanges(t *testing.T) {
 	ctx := context.Background()
-	st, _ := store.Open(ctx, ":memory:")
+	st := storetest.Open(t)
 	defer st.Close()
 	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
 	u, _ := st.RedeemInvite(ctx, code, "", "Owner")
