@@ -29,6 +29,7 @@ risk budget.
 | Instrument sizes (ceiling per market) | NATURALGAS 300, OIL_CRUDE 30, GOLD 1, SILVER 50, COPPER 400, US100 0.2, US500 0.6, EURUSD 5000, GBPUSD 4000, USDJPY 5000, AUDUSD 8000 |
 | Entry window | 22:00–11:00 Mexico City, Sunday to Friday; positions are managed at any broker hour |
 | Hedging | must be on in the account, checked before every live trade |
+| Weekends | no new trades from Friday 11:00 Mexico City to Sunday 22:00; every position's time limit ends by Friday 18:50 UTC, so nothing is held over the weekend |
 
 Trades within the policy never ask. A trade blocked only by the margin or
 daily-loss limit asks for the passkey (5-minute expiry). On approval it is

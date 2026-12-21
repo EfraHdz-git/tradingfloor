@@ -176,3 +176,16 @@ func minutesOfDay(s string) (int, error) {
 	}
 	return t.Hour()*60 + t.Minute(), nil
 }
+
+// WeekendClose is the last moment before the broker's Friday close (19:00
+// UTC, when weekend margin goes up) at or after t: positions opened during the
+// week are closed by then so nothing is held over the weekend.
+func WeekendClose(t time.Time) time.Time {
+	t = t.UTC()
+	days := (int(time.Friday) - int(t.Weekday()) + 7) % 7
+	fri := time.Date(t.Year(), t.Month(), t.Day(), 18, 50, 0, 0, time.UTC).AddDate(0, 0, days)
+	if fri.Before(t) {
+		fri = fri.AddDate(0, 0, 7)
+	}
+	return fri
+}

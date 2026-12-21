@@ -744,6 +744,9 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 			continue
 		}
 		hold := now.UTC().Add(time.Duration(p.MaxHoldMin) * time.Minute)
+		if wc := WeekendClose(now); hold.After(wc) {
+			hold = wc // never held over the weekend
+		}
 		opened := now.UTC()
 		p.Entry, p.PaperStatus, p.HoldUntil, p.CheckedUntil, p.InitStop = px, "open", &hold, &opened, p.Stop
 	}

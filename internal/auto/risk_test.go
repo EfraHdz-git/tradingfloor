@@ -242,3 +242,16 @@ func TestOwnerSizesApplyAtTenPercent(t *testing.T) {
 		t.Fatalf("want the owner's size 1, got %v %v %v", v.Size, v.Reasons, v.ExceptionMsg)
 	}
 }
+
+func TestWeekendClose(t *testing.T) {
+	for in, want := range map[string]string{
+		"2026-12-21T15:00:00Z": "2026-12-25T18:50:00Z", // Monday
+		"2026-12-25T10:00:00Z": "2026-12-25T18:50:00Z", // Friday morning
+		"2026-12-27T23:30:00Z": "2027-01-01T18:50:00Z", // Sunday open
+	} {
+		tm, _ := time.Parse(time.RFC3339, in)
+		if got := WeekendClose(tm).Format(time.RFC3339); got != want {
+			t.Errorf("%s: got %s want %s", in, got, want)
+		}
+	}
+}
