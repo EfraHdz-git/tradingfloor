@@ -47,7 +47,7 @@ type policyIn struct {
 
 type modelIn struct {
 	Team     string `json:"team" jsonschema:"gemini, openai, anthropic, committee or scout"`
-	Role     string `json:"role,omitempty" jsonschema:"discovery, confirmation or judge (teams only)"`
+	Role     string `json:"role,omitempty" jsonschema:"discovery, confirmation, judge or manager (teams only)"`
 	Provider string `json:"provider" jsonschema:"google, openai or anthropic"`
 	Model    string `json:"model" jsonschema:"model id, e.g. gemini-3.5-flash, gpt-6.3-astra, claude-opus-5-5"`
 	Effort   string `json:"effort" jsonschema:"low, medium or high"`
@@ -105,6 +105,20 @@ func (s *Server) addAutopilotTools(srv *mcp.Server) {
 	e, t := s.autopilot, s.trading
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	change := &mcp.ToolAnnotations{DestructiveHint: ptr(false)}
+
+	mcp.AddTool(srv, &mcp.Tool{Name: "autopilot_dashboard", Annotations: readOnly,
+		Description: "Owner only: the whole autopilot dashboard in one call: mode, policy, sizes, AI spend per provider, open " +
+			"autopilot positions, the season leaderboard (per-team R, win rate, profit factor, drawdown, judge scores, live vs " +
+			"paper, cost, latency), whether the committee beats a random pick and following the champion, the last 7 days, and " +
+			"the latest rounds. Use it for any dashboard, scorecard or 'how are the teams doing' question. Small samples are noise: say so."},
+		func(ctx context.Context, req *mcp.CallToolRequest, _ emptyIn) (*mcp.CallToolResult, *auto.Dashboard, error) {
+			uid, err := s.owner(ctx, req)
+			if err != nil {
+				return toolErr(err), nil, nil
+			}
+			d, err := e.Dashboard(ctx, uid)
+			return toolErr(err), d, nil
+		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "autopilot_status", Annotations: readOnly,
 		Description: "Owner only: the autopilot (TradingBud V2). Mode (PAUSED, PAPER, LIVE), risk policy, instrument sizes, " +
@@ -245,7 +259,7 @@ func (s *Server) addAutopilotTools(srv *mcp.Server) {
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "autopilot_set_model", Annotations: change,
-		Description: "Owner only: choose the model and reasoning effort for one team role (discovery, confirmation, judge), " +
+		Description: "Owner only: choose the model and reasoning effort for one team role (discovery, confirmation, judge, manager), " +
 			"the committee or the scout. Takes effect at the next round; results stay comparable through the leaderboard."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in modelIn) (*mcp.CallToolResult, *lineupOut, error) {
 			uid, err := s.owner(ctx, req)

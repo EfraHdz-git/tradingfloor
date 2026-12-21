@@ -43,6 +43,32 @@ type Service struct {
 	log       *slog.Logger
 	now       func() time.Time
 	monitorMu sync.Mutex
+	handlers  map[string]Handler
+}
+
+// Handler runs an approved action owned by another package (the autopilot's
+// limit overrides). It returns the message reported to the user.
+type Handler func(ctx context.Context, userID string, data json.RawMessage) (string, error)
+
+// Handle registers the handler for an approval action (at startup).
+func (s *Service) Handle(action string, h Handler) {
+	if s.handlers == nil {
+		s.handlers = map[string]Handler{}
+	}
+	s.handlers[action] = h
+}
+
+// RequestAction creates a passkey approval for a registered action.
+func (s *Service) RequestAction(ctx context.Context, userID, action, title string, summary, warnings []string,
+	data any) (*Pending, error) {
+	if _, ok := s.handlers[action]; !ok {
+		return nil, fmt.Errorf("no handler for %q", action)
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	return s.request(ctx, userID, action, Payload{Title: title, Summary: summary, Warnings: warnings, Data: raw})
 }
 
 func New(st *store.Store, b BrokerSource, pub Publisher, publicURL string, log *slog.Logger) *Service {
@@ -118,6 +144,8 @@ type Payload struct {
 	Profit *float64              `json:"profit_level,omitempty"` // set_take_profit; nil with remove_take_profit
 	Pct    *float64              `json:"pct,omitempty"`          // set_auto_take_profit
 	Limits *Limits               `json:"limits,omitempty"`
+	// Data is a registered handler's input.
+	Data json.RawMessage `json:"data,omitempty"`
 	// Setting is a protected setting (autopilot mode, risk policy, sizes).
 	Setting *SettingChange `json:"setting,omitempty"`
 	Target  string         `json:"target_user,omitempty"` // approve_access
@@ -142,7 +170,8 @@ func requestKey(action string, p Payload) string {
 		Trail  *float64
 		Over   []string
 		Set    *SettingChange
-	}{action, p.Order, p.DealID, p.Stop, p.Profit, p.Pct, p.Limits, p.Target, p.Trail, p.Overrides, p.Setting})
+		Data   json.RawMessage
+	}{action, p.Order, p.DealID, p.Stop, p.Profit, p.Pct, p.Limits, p.Target, p.Trail, p.Overrides, p.Setting, p.Data})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:12])
 }
@@ -801,6 +830,16 @@ func (s *Service) Execute(ctx context.Context, a *store.Approval) (any, error) {
 		a.Action != "set_trailing_stop" && a.Action != "set_breakeven" {
 		// Closing, stops and take-profits only reduce or lock in risk, so they still run.
 		return nil, fmt.Errorf("trading is halted (%s)", h.Reason)
+	}
+	if h, ok := s.handlers[a.Action]; ok {
+		if err := s.requireOwner(ctx, userID); err != nil {
+			return nil, err
+		}
+		msg, err := h(ctx, userID, p.Data)
+		if err != nil {
+			return nil, err
+		}
+		return Result{Message: msg}, nil
 	}
 	b, err := s.brokers.For(ctx, userID)
 	if err != nil {

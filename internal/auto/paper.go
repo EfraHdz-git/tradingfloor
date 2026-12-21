@@ -27,32 +27,14 @@ func stepPaper(p *store.Proposal, cs []capital.Candle, half float64, q *capital.
 	if p.Action == "SELL" {
 		sign = -1
 	}
-	risk := math.Abs(p.Entry - p.Stop)
-	if risk <= 0 {
-		return false
+	if initialStop(p) == p.Entry {
+		return false // no risk to measure R against
 	}
 	from := p.CreatedAt
 	if p.CheckedUntil != nil && p.CheckedUntil.After(from) {
 		from = *p.CheckedUntil
 	}
-	closeAt := func(px float64, reason string, at time.Time) {
-		r := (px - p.Entry) * sign / risk
-		nights := 0
-		for d := time.Date(p.CreatedAt.Year(), p.CreatedAt.Month(), p.CreatedAt.Day(), 22, 0, 0, 0, time.UTC); !d.After(at); d = d.Add(24 * time.Hour) {
-			if d.After(p.CreatedAt) {
-				nights++
-			}
-		}
-		if nights > 0 {
-			rate := fundingDefault
-			if f, ok := fundingRate[p.Epic]; ok {
-				rate = f
-			}
-			r -= float64(nights) * rate * p.Entry / risk
-		}
-		r = round(r, 3)
-		p.Exit, p.ExitReason, p.R, p.ClosedAt, p.PaperStatus = &px, reason, &r, &at, "closed"
-	}
+	closeAt := func(px float64, reason string, at time.Time) { closePaper(p, px, reason, at) }
 	for _, c := range cs {
 		end := c.Time.Add(time.Minute)
 		if c.Time.Before(from) || end.After(now) {
@@ -82,6 +64,43 @@ func stepPaper(p *store.Proposal, cs []capital.Candle, half float64, q *capital.
 		return true
 	}
 	return false
+}
+
+func initialStop(p *store.Proposal) float64 {
+	if p.InitStop != 0 {
+		return p.InitStop
+	}
+	return p.Stop
+}
+
+// closePaper closes a paper trade at px. R is measured against the initial
+// stop, so a stop moved by the manager doesn't inflate results; overnight
+// funding is charged for each 22:00 UTC crossed.
+func closePaper(p *store.Proposal, px float64, reason string, at time.Time) {
+	sign := 1.0
+	if p.Action == "SELL" {
+		sign = -1
+	}
+	risk := math.Abs(p.Entry - initialStop(p))
+	if risk <= 0 {
+		return
+	}
+	r := (px - p.Entry) * sign / risk
+	nights := 0
+	for d := time.Date(p.CreatedAt.Year(), p.CreatedAt.Month(), p.CreatedAt.Day(), 22, 0, 0, 0, time.UTC); !d.After(at); d = d.Add(24 * time.Hour) {
+		if d.After(p.CreatedAt) {
+			nights++
+		}
+	}
+	if nights > 0 {
+		rate := fundingDefault
+		if f, ok := fundingRate[p.Epic]; ok {
+			rate = f
+		}
+		r -= float64(nights) * rate * p.Entry / risk
+	}
+	r = round(r, 3)
+	p.Exit, p.ExitReason, p.R, p.ClosedAt, p.PaperStatus = &px, reason, &r, &at, "closed"
 }
 
 // Track updates paper trades and live autopilot positions (every minute).
@@ -151,7 +170,7 @@ func (e *Engine) trackLive(ctx context.Context, uid string, b brokers.Client, r 
 	if pos != nil {
 		w := e.winner(ctx, r)
 		if w != nil && w.HoldUntil != nil && !now.Before(*w.HoldUntil) {
-			if _, err := e.Exec.Close(ctx, b, uid, "close:"+r.ID, r.Epic, r.LiveDealID); err != nil && e.Log != nil {
+			if _, err := e.Exec.Close(ctx, b, uid, "close:"+r.ID+":time:"+now.Format("200601021504"), r.Epic, r.LiveDealID); err != nil && e.Log != nil {
 				e.Log.Warn("autopilot time-limit close", "round", r.ID, "err", err)
 			}
 		}

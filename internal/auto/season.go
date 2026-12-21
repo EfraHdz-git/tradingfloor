@@ -21,6 +21,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/intel"
 	"github.com/EfraHdz-git/tradingbud/internal/shadow"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/trading"
 )
 
 // How a season works:
@@ -47,6 +48,11 @@ type Publisher interface {
 	Publish(ctx context.Context, userID string, u events.Update) int
 }
 
+// Approver creates passkey approvals (trading.Service).
+type Approver interface {
+	RequestAction(ctx context.Context, userID, action, title string, summary, warnings []string, data any) (*trading.Pending, error)
+}
+
 // Season is stored in settings ("autopilot_season").
 type Season struct {
 	Number    int       `json:"number"`
@@ -61,6 +67,7 @@ type Engine struct {
 	Pub     Publisher
 	AI      *ai.Gateway
 	Exec    *Executor
+	Approve Approver // passkey approvals for limit overrides
 	Log     *slog.Logger
 	Now     func() time.Time
 
@@ -93,6 +100,16 @@ func loadLineup(ctx context.Context, st *store.Store, uid string) Lineup {
 	_, _ = st.Setting(ctx, uid, "autopilot_lineup", &l)
 	if l.Budgets == nil {
 		l.Budgets = map[string]float64{}
+	}
+	// Roles added after a lineup was saved get their defaults.
+	def := map[string]Team{}
+	for _, t := range DefaultLineup().Teams {
+		def[t.Name] = t
+	}
+	for i := range l.Teams {
+		if l.Teams[i].Manager.Model == "" {
+			l.Teams[i].Manager = def[l.Teams[i].Name].Manager
+		}
 	}
 	return l
 }
@@ -140,6 +157,7 @@ type TickReport struct {
 	Skipped string   `json:"skipped,omitempty"`
 	Hits    []Hit    `json:"hits,omitempty"`
 	Rounds  []string `json:"rounds,omitempty"`
+	Managed int      `json:"positions_reviewed,omitempty"`
 	CostUSD float64  `json:"cost_usd"`
 	Errors  []string `json:"errors,omitempty"`
 }
@@ -180,6 +198,12 @@ func (e *Engine) Tick(ctx context.Context) (TickReport, error) {
 			rep.Skipped = st.Reason
 			return rep, nil
 		}
+	}
+	// Open positions are managed at any broker hour, inside the window or not.
+	if TradingHours(now) {
+		n, cost, errs := e.Manage(ctx, uid, b, e.prepare(ctx, uid))
+		rep.Managed, rep.CostUSD = n, rep.CostUSD+cost
+		rep.Errors = append(rep.Errors, errs...)
 	}
 	// Rounds the user asked for from the chat run at the next pass during
 	// broker hours, even outside the entry window.
@@ -721,7 +745,7 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 		}
 		hold := now.UTC().Add(time.Duration(p.MaxHoldMin) * time.Minute)
 		opened := now.UTC()
-		p.Entry, p.PaperStatus, p.HoldUntil, p.CheckedUntil = px, "open", &hold, &opened
+		p.Entry, p.PaperStatus, p.HoldUntil, p.CheckedUntil, p.InitStop = px, "open", &hold, &opened, p.Stop
 	}
 	detail, _ := json.Marshal(map[string]any{"judges": judgeDetail})
 	for _, p := range props {
@@ -757,23 +781,64 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 	return r, nil
 }
 
+// OverrideAction is the approval that lets one autopilot trade exceed the
+// margin or daily-loss limit. Normal trades never ask.
+const OverrideAction = "autopilot_override"
+
+type overrideData struct {
+	RoundID    string   `json:"round_id"`
+	Exceptions []string `json:"exceptions"`
+}
+
 func (e *Engine) goLive(ctx context.Context, uid string, b brokers.Client, pol Policy, r *store.Round, w *store.Proposal) {
-	pnl, trades, err := todayPnL(ctx, b, pol, e.now())
-	if err != nil {
-		r.LiveNote = "can't read today's P&L: " + err.Error()
+	v, err := e.liveOpen(ctx, uid, b, pol, r, w, nil)
+	if err != nil || v == nil || v.Allowed || len(v.Reasons) > 0 || len(v.Exceptions) == 0 {
 		return
 	}
+	// Only the overridable limits stand in the way: ask for the passkey.
+	if e.Approve == nil {
+		return
+	}
+	summary := append([]string{fmt.Sprintf("%s %s %s, stop %s, target %s (%s's idea, round %s)", w.Action, num(v.Size), w.Epic,
+		num(w.Stop), num(w.Target), w.Team, r.ID)}, v.ExceptionMsg...)
+	p, err := e.Approve.RequestAction(ctx, uid, OverrideAction, "Autopilot: trade despite "+strings.Join(v.Exceptions, " and "),
+		summary, []string{"Approving sends this one trade even though it exceeds the limits above."},
+		overrideData{RoundID: r.ID, Exceptions: v.Exceptions})
+	if err != nil {
+		r.LiveNote += "; approval request failed: " + err.Error()
+		return
+	}
+	r.LiveStatus = "awaiting_approval"
+	r.LiveNote = strings.Join(v.ExceptionMsg, "; ") + ". Approve within 5 minutes: " + p.ApprovalURL
+	e.publish(ctx, uid, "autopilot_approval", "Autopilot trade needs your passkey",
+		fmt.Sprintf("%s's %s %s is blocked only by: %s. Approve it within 5 minutes (it expires otherwise): %s",
+			w.Team, w.Action, w.Epic, strings.Join(v.ExceptionMsg, "; "), p.ApprovalURL), w.Epic)
+}
+
+// liveOpen checks hedging and risk, then executes. It records the outcome on
+// the round and returns the risk verdict.
+func (e *Engine) liveOpen(ctx context.Context, uid string, b brokers.Client, pol Policy, r *store.Round, w *store.Proposal,
+	overrides []string) (*Verdict, error) {
+	if prefs, err := b.Preferences(ctx); err != nil || prefs == nil || !prefs.HedgingMode {
+		r.LiveStatus, r.LiveNote = "refused", "hedging mode is off or unreadable on the account; the autopilot trades only with hedging on"
+		return nil, errors.New(r.LiveNote)
+	}
+	pnl, trades, err := todayPnL(ctx, b, pol, e.now())
+	if err != nil {
+		r.LiveStatus, r.LiveNote = "failed", "can't read today's P&L: "+err.Error()
+		return nil, err
+	}
 	entry := (w.EntryMin + w.EntryMax) / 2
-	v, err := Evaluate(ctx, b, pol, Proposal{Epic: w.Epic, Direction: w.Action, Entry: entry, Stop: w.Stop, Target: w.Target},
-		pnl, trades, e.now())
+	v, err := Evaluate(ctx, b, pol, Proposal{Epic: w.Epic, Direction: w.Action, Entry: entry, Stop: w.Stop, Target: w.Target,
+		Overrides: overrides}, pnl, trades, e.now())
 	if err != nil {
 		r.LiveStatus, r.LiveNote = "failed", "risk check: "+err.Error()
-		return
+		return nil, err
 	}
 	if !v.Allowed {
 		r.LiveStatus = "refused"
-		r.LiveNote = strings.Join(append(v.Reasons, v.ExceptionMsg...), "; ")
-		return
+		r.LiveNote = strings.Join(append(append([]string{}, v.Reasons...), v.ExceptionMsg...), "; ")
+		return v, nil
 	}
 	x, err := e.Exec.Open(ctx, b, OpenOrder{UserID: uid, Key: "round:" + r.ID, CandidateID: w.ID, Epic: w.Epic,
 		Direction: w.Action, Size: v.Size, Stop: w.Stop, Target: w.Target, EntryMin: w.EntryMin, EntryMax: w.EntryMax})
@@ -782,10 +847,60 @@ func (e *Engine) goLive(ctx context.Context, uid string, b brokers.Client, pol P
 		if x != nil && x.Status == ExecUnknown {
 			r.LiveStatus = "unknown"
 		}
-		return
+		return v, err
 	}
 	r.LiveStatus, r.LiveDealID, r.LiveSize, r.LiveRisk, r.LiveEntry = "open", x.DealID, v.Size, v.RiskAcct, x.ExecutedPrice
 	r.LiveNote = fmt.Sprintf("risking %.2f %s (%.2f%%), slippage %s", v.RiskAcct, v.Currency, v.RiskPct, num(x.Slippage))
+	if len(overrides) > 0 {
+		r.LiveNote += "; approved over " + strings.Join(overrides, " and ")
+	}
+	return v, nil
+}
+
+// ApproveOverride runs after the passkey approves an override: the round's
+// winner is checked again with only the approved limits waived, then sent.
+func (e *Engine) ApproveOverride(ctx context.Context, uid string, data json.RawMessage) (string, error) {
+	var d overrideData
+	if err := json.Unmarshal(data, &d); err != nil {
+		return "", err
+	}
+	r, err := e.Store.Round(ctx, d.RoundID)
+	if err != nil {
+		return "", err
+	}
+	if r.UserID != uid || r.LiveStatus != "awaiting_approval" {
+		return "", errors.New("this autopilot trade is no longer waiting for approval")
+	}
+	st, err := loadState(ctx, e.Store, uid)
+	if err != nil {
+		return "", err
+	}
+	if st.Mode != ModeLive {
+		return "", errors.New("the autopilot is not LIVE anymore")
+	}
+	w := e.winner(ctx, r)
+	if w == nil {
+		return "", errors.New("round has no winner")
+	}
+	b, err := e.Brokers.For(ctx, uid)
+	if err != nil {
+		return "", err
+	}
+	pol, err := loadPolicy(ctx, e.Store, uid)
+	if err != nil {
+		return "", err
+	}
+	v, lerr := e.liveOpen(ctx, uid, b, pol, r, w, d.Exceptions)
+	if err := e.Store.SaveRound(ctx, r); err != nil {
+		return "", err
+	}
+	if lerr != nil {
+		return "", lerr
+	}
+	if v != nil && !v.Allowed {
+		return "", errors.New("still refused: " + r.LiveNote)
+	}
+	return fmt.Sprintf("Autopilot opened %s %s %s (%s).", w.Action, num(r.LiveSize), r.Epic, r.LiveNote), nil
 }
 
 // todayPnL is realized trading P&L and funding since the policy's local midnight.

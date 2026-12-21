@@ -169,6 +169,9 @@ func run() error {
 	gateway := ai.NewGateway(providers...)
 	gateway.Spend = st.ProviderCost
 	autopilot := &auto.Engine{Store: st, Brokers: reg, Intel: in, Pub: hub, AI: gateway, Exec: &auto.Executor{Store: st}, Log: log}
+	autopilot.Approve = tr
+	// Normal autopilot trades never ask; only a margin or daily-loss override needs the passkey.
+	tr.Handle(auto.OverrideAction, autopilot.ApproveOverride)
 	mcpSrv.SetAutopilot(autopilot)
 	monitorToken := os.Getenv("MONITOR_TOKEN")
 	if monitorToken == "" {
@@ -199,6 +202,17 @@ func run() error {
 	}
 	tr.Routes(mux, monitorToken, func(ctx context.Context) error { _, err := watcher.Run(ctx); return err }, announce,
 		shadowTr.Track, autopilot.Track)
+	// Public scoreboard data: results in R only, no personal or account details.
+	mux.HandleFunc("GET /scoreboard.json", func(w http.ResponseWriter, r *http.Request) {
+		b, err := autopilot.Public(r.Context())
+		if err != nil {
+			http.Error(w, "no season yet", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		_ = json.NewEncoder(w).Encode(b)
+	})
 	mux.HandleFunc("POST /internal/ai-check", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
 		owners, _ := st.Owners(r.Context())
 		uid := ""
@@ -244,6 +258,9 @@ func run() error {
 			return
 		}
 		log.Info("weekly summaries sent", "users", n)
+		if err := autopilot.Weekly(r.Context(), publicURL); err != nil {
+			log.Warn("autopilot weekly", "err", err)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	mux.Handle("/mcp", au.RequireBearer(hub.Wrap(mcpSrv.Handler())))

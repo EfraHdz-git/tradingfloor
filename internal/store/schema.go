@@ -397,4 +397,12 @@ CREATE INDEX proposals_round ON proposals(round_id);
 CREATE INDEX proposals_paper ON proposals(paper_status);
 CREATE INDEX proposals_team ON proposals(user_id, season, team);
 `,
+	// 11: position management. The original stop keeps R honest after the
+	// manager moves a stop; milestones and reviews pace the manager agent.
+	`
+ALTER TABLE proposals ADD COLUMN init_stop REAL NOT NULL DEFAULT 0;
+ALTER TABLE proposals ADD COLUMN milestone INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE proposals ADD COLUMN reviews INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE proposals ADD COLUMN last_review_at INTEGER;
+`,
 }

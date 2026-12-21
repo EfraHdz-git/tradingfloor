@@ -67,6 +67,10 @@ type Proposal struct {
 	R              *float64        `json:"r,omitempty"`
 	ClosedAt       *time.Time      `json:"closed_at,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
+	InitStop       float64         `json:"initial_stop,omitempty"` // R is measured against it
+	Milestone      int             `json:"milestone"`              // highest progress level reviewed (1=50%, 2=70%, 3=90%)
+	Reviews        int             `json:"manager_reviews"`
+	LastReviewAt   *time.Time      `json:"last_review_at,omitempty"`
 }
 
 func jsonOr(b json.RawMessage, def string) string {
@@ -178,25 +182,28 @@ func (s *Store) SaveProposal(ctx context.Context, p *Proposal) error {
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO proposals (id, round_id, user_id, season, team, label, epic, action, entry,
 		entry_min, entry_max, stop, target, max_hold_min, confidence, thesis, detail, judge_score, committee_score, winner, valid,
-		cost_usd, latency_ms, paper_status, hold_until, checked_until, exit, exit_reason, r, closed_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		cost_usd, latency_ms, paper_status, hold_until, checked_until, exit, exit_reason, r, closed_at, created_at,
+		init_stop, milestone, reviews, last_review_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET label = excluded.label, action = excluded.action, entry = excluded.entry,
 		entry_min = excluded.entry_min, entry_max = excluded.entry_max, stop = excluded.stop, target = excluded.target,
 		max_hold_min = excluded.max_hold_min, confidence = excluded.confidence, thesis = excluded.thesis, detail = excluded.detail,
 		judge_score = excluded.judge_score, committee_score = excluded.committee_score, winner = excluded.winner,
 		valid = excluded.valid, cost_usd = excluded.cost_usd, latency_ms = excluded.latency_ms,
 		paper_status = excluded.paper_status, hold_until = excluded.hold_until, checked_until = excluded.checked_until,
-		exit = excluded.exit, exit_reason = excluded.exit_reason, r = excluded.r, closed_at = excluded.closed_at`,
+		exit = excluded.exit, exit_reason = excluded.exit_reason, r = excluded.r, closed_at = excluded.closed_at,
+		init_stop = excluded.init_stop, milestone = excluded.milestone, reviews = excluded.reviews,
+		last_review_at = excluded.last_review_at`,
 		p.ID, p.RoundID, p.UserID, p.Season, p.Team, p.Label, p.Epic, p.Action, p.Entry, p.EntryMin, p.EntryMax, p.Stop,
 		p.Target, p.MaxHoldMin, p.Confidence, p.Thesis, jsonOr(p.Detail, "{}"), p.JudgeScore, p.CommitteeScore, p.Winner,
 		p.Valid, p.CostUSD, p.LatencyMs, p.PaperStatus, unix(p.HoldUntil), unix(p.CheckedUntil), p.Exit, p.ExitReason, p.R,
-		unix(p.ClosedAt), p.CreatedAt.Unix())
+		unix(p.ClosedAt), p.CreatedAt.Unix(), p.InitStop, p.Milestone, p.Reviews, unix(p.LastReviewAt))
 	return err
 }
 
 const proposalCols = `id, round_id, user_id, season, team, label, epic, action, entry, entry_min, entry_max, stop, target,
 	max_hold_min, confidence, thesis, detail, judge_score, committee_score, winner, valid, cost_usd, latency_ms, paper_status,
-	hold_until, checked_until, exit, exit_reason, r, closed_at, created_at`
+	hold_until, checked_until, exit, exit_reason, r, closed_at, created_at, init_stop, milestone, reviews, last_review_at`
 
 // ProposalFilter selects proposals; empty fields match everything.
 type ProposalFilter struct {
@@ -233,17 +240,18 @@ func (s *Store) Proposals(ctx context.Context, f ProposalFilter) ([]*Proposal, e
 		var p Proposal
 		var detail string
 		var js, cs, exit, r sql.NullFloat64
-		var hold, checked, closed sql.NullInt64
+		var hold, checked, closed, reviewed sql.NullInt64
 		var created int64
 		if err := rows.Scan(&p.ID, &p.RoundID, &p.UserID, &p.Season, &p.Team, &p.Label, &p.Epic, &p.Action, &p.Entry, &p.EntryMin,
 			&p.EntryMax, &p.Stop, &p.Target, &p.MaxHoldMin, &p.Confidence, &p.Thesis, &detail, &js, &cs, &p.Winner, &p.Valid,
-			&p.CostUSD, &p.LatencyMs, &p.PaperStatus, &hold, &checked, &exit, &p.ExitReason, &r, &closed, &created); err != nil {
+			&p.CostUSD, &p.LatencyMs, &p.PaperStatus, &hold, &checked, &exit, &p.ExitReason, &r, &closed, &created,
+			&p.InitStop, &p.Milestone, &p.Reviews, &reviewed); err != nil {
 			return nil, err
 		}
 		p.Detail = json.RawMessage(detail)
 		p.JudgeScore, p.CommitteeScore, p.Exit, p.R = floatPtr(js), floatPtr(cs), floatPtr(exit), floatPtr(r)
 		p.HoldUntil, p.CheckedUntil, p.ClosedAt = timePtr(hold), timePtr(checked), timePtr(closed)
-		p.CreatedAt = time.Unix(created, 0).UTC()
+		p.CreatedAt, p.LastReviewAt = time.Unix(created, 0).UTC(), timePtr(reviewed)
 		out = append(out, &p)
 	}
 	return out, rows.Err()

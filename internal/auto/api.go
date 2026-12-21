@@ -212,8 +212,10 @@ func (e *Engine) SetRoute(ctx context.Context, uid, team, role string, r ai.Rout
 			l.Teams[i].Confirmation = r
 		case "judge":
 			l.Teams[i].Judge = r
+		case "manager":
+			l.Teams[i].Manager = r
 		default:
-			return l, errors.New("role must be discovery, confirmation or judge")
+			return l, errors.New("role must be discovery, confirmation, judge or manager")
 		}
 		return l, e.Store.PutSetting(ctx, uid, "autopilot_lineup", l)
 	}

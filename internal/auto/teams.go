@@ -11,7 +11,8 @@ type Team struct {
 	Name         string   `json:"name"`
 	Discovery    ai.Route `json:"discovery"`
 	Confirmation ai.Route `json:"confirmation"`
-	Judge        ai.Route `json:"judge"` // grades the other teams' proposals, blind
+	Judge        ai.Route `json:"judge"`   // grades the other teams' proposals, blind
+	Manager      ai.Route `json:"manager"` // decides stop moves and exits on the team's open positions
 }
 
 // Lineup is the season's configuration (stored in settings, editable).
@@ -28,11 +29,14 @@ func DefaultLineup() Lineup {
 	return Lineup{
 		Teams: []Team{
 			{Name: "gemini", Discovery: r("google", "gemini-3.5-flash", ai.EffortLow),
-				Confirmation: r("google", "gemini-3.5-flash", ai.EffortHigh), Judge: r("google", "gemini-3.5-flash", ai.EffortLow)},
+				Confirmation: r("google", "gemini-3.5-flash", ai.EffortHigh), Judge: r("google", "gemini-3.5-flash", ai.EffortLow),
+				Manager: r("google", "gemini-3.5-flash", ai.EffortLow)},
 			{Name: "openai", Discovery: r("openai", "gpt-6.2-sol", ai.EffortLow),
-				Confirmation: r("openai", "gpt-6.3-astra", ai.EffortMedium), Judge: r("openai", "gpt-6-luna", ai.EffortLow)},
+				Confirmation: r("openai", "gpt-6.3-astra", ai.EffortMedium), Judge: r("openai", "gpt-6-luna", ai.EffortLow),
+				Manager: r("openai", "gpt-6.2-sol", ai.EffortLow)},
 			{Name: "anthropic", Discovery: r("anthropic", "claude-opus-5-5", ai.EffortLow),
-				Confirmation: r("anthropic", "claude-opus-5-5", ai.EffortMedium), Judge: r("anthropic", "claude-haiku-5-5", ai.EffortLow)},
+				Confirmation: r("anthropic", "claude-opus-5-5", ai.EffortMedium), Judge: r("anthropic", "claude-haiku-5-5", ai.EffortLow),
+				Manager: r("anthropic", "claude-opus-5-5", ai.EffortLow)},
 		},
 		Committee: r("google", "gemini-3.5-flash", ai.EffortHigh),
 		Scout:     r("anthropic", "claude-haiku-5-5", ai.EffortLow),
@@ -145,6 +149,19 @@ Judge quality, not whether you agree with the direction. comment: at most 200 ch
 const committeeSystem = `You are the trading committee. Anonymous traders made the proposals below on the same market snapshot, and independent judges graded them.
 Pick the one proposal worth trading with real money now, or NONE if none is good enough. Score every proposal from 0 to 10.
 Prefer clear, grounded ideas with a meaningful stop and realistic target. NONE is a valid choice. reason: at most 500 characters.`
+
+var managerSchema = strict(map[string]any{
+	"action":   enumS("HOLD", "MOVE_STOP", "CLOSE"),
+	"new_stop": numS,
+	"reason":   strS,
+})
+
+const managerSystem = `You manage one open CFD position your desk opened. You get the fresh market snapshot, the position and why it was opened.
+Decide now: HOLD (leave it), MOVE_STOP (move the stop loss in the trade's favour to protect profit or cut risk) or CLOSE (exit at market now).
+- A stop may only move in the trade's favour (up for a long, down for a short) and must stay on the losing side of the current price with room for normal noise.
+- Do not micromanage: moving a stop too close turns good trades into small losses. Act only on what the snapshot shows (structure, momentum, levels, news).
+- The target stays where it is.
+- For HOLD and CLOSE set new_stop to 0. reason: at most 300 characters.`
 
 const scoutSystem = `You scan a compact summary of several markets once an hour. List only the markets where something worth a trader's closer look is happening now (a break, a test of a level, an unusual move, a high-impact release soon). An empty list is fine. Reason: at most 120 characters each.`
 

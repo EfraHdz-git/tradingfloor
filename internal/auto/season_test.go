@@ -14,12 +14,14 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/events"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
+	"github.com/EfraHdz-git/tradingbud/internal/trading"
 )
 
 // seasonBroker adds candles and history to the execution fake.
 type seasonBroker struct {
 	execBroker
-	minute []capital.Candle
+	minute  []capital.Candle
+	updates []float64
 }
 
 func (b *seasonBroker) Candles(ctx context.Context, epic, res string, n int) ([]capital.Candle, error) {
@@ -95,6 +97,8 @@ func (s *scripted) Generate(ctx context.Context, model, effort string, req ai.Re
 			sc = append(sc, string(b))
 		}
 		return json.RawMessage(`{"scores":[` + strings.Join(sc, ",") + `]}`), u, nil
+	case managerSystem:
+		return json.RawMessage(`{"action":"MOVE_STOP","new_stop":2650,"reason":"lock in breakeven above the broken swing"}`), u, nil
 	case committeeSystem:
 		win := "NONE"
 		for _, m := range labelRe.FindAllStringSubmatch(req.Prompt, -1) {
@@ -198,5 +202,99 @@ func TestRoundEndToEnd(t *testing.T) {
 	}
 	if len(pub.ups) == 0 {
 		t.Fatal("no round announcement")
+	}
+}
+
+type fakeApprover struct {
+	action string
+	data   []byte
+}
+
+func (f *fakeApprover) RequestAction(ctx context.Context, uid, action, title string, summary, warnings []string,
+	data any) (*trading.Pending, error) {
+	f.action = action
+	f.data, _ = json.Marshal(data)
+	return &trading.Pending{ApprovalID: "apr_1", ApprovalURL: "https://tb.example/approve/apr_1"}, nil
+}
+
+func TestOverrideNeedsPasskeyOnlyWhenALimitIsExceeded(t *testing.T) {
+	ctx := context.Background()
+	x, eb := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	b := &seasonBroker{execBroker: *eb}
+	b.acct.Available = 900 // margin in use would exceed 50% of equity
+	ap := &fakeApprover{}
+	e := &Engine{Store: st, Brokers: oneBroker{b}, AI: ai.NewGateway(&scripted{name: "google"}, &scripted{name: "openai"},
+		&scripted{name: "anthropic"}), Exec: x, Approve: ap}
+	_ = st.PutSetting(ctx, user.ID, "autopilot_state", State{Mode: ModeLive})
+	season := Season{Number: 1, StartedAt: time.Now().Add(-time.Hour), Seed: "openai"}
+	r, err := e.RunRound(ctx, user.ID, b, DefaultPolicy(), State{Mode: ModeLive}, DefaultLineup(), season,
+		Hit{Epic: "GOLD", Reason: "test", Trigger: "screener"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.LiveStatus != "awaiting_approval" || ap.action != OverrideAction || b.opens != 0 {
+		t.Fatalf("want an approval request and no order, got %s %q opens=%d", r.LiveStatus, r.LiveNote, b.opens)
+	}
+	msg, err := e.ApproveOverride(ctx, user.ID, ap.data)
+	if err != nil || b.opens != 1 {
+		t.Fatalf("approved override: %v %q opens=%d", err, msg, b.opens)
+	}
+	if _, err := e.ApproveOverride(ctx, user.ID, ap.data); err == nil || b.opens != 1 {
+		t.Fatal("an approval must not open a second trade")
+	}
+	// Hedging off: refused before any order.
+	b.prefs.HedgingMode = false
+	b.acct.Available = 1600
+	r, _ = e.RunRound(ctx, user.ID, b, DefaultPolicy(), State{Mode: ModeLive}, DefaultLineup(), season,
+		Hit{Epic: "GOLD", Reason: "test", Trigger: "screener"})
+	if r.LiveStatus != "refused" || !strings.Contains(r.LiveNote, "hedging") || b.opens != 1 {
+		t.Fatalf("hedging off must refuse: %s %q", r.LiveStatus, r.LiveNote)
+	}
+}
+
+func (b *seasonBroker) UpdateLevels(ctx context.Context, dealID string, stop, profit *float64) (*capital.Confirmation, error) {
+	b.updates = append(b.updates, *stop)
+	return &capital.Confirmation{DealStatus: "ACCEPTED"}, nil
+}
+
+func TestManagerMovesWinnerLiveAndPaperTogether(t *testing.T) {
+	ctx := context.Background()
+	x, eb := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	b := &seasonBroker{execBroker: *eb}
+	e := &Engine{Store: st, Brokers: oneBroker{b}, AI: ai.NewGateway(&scripted{name: "google"}, &scripted{name: "openai"},
+		&scripted{name: "anthropic"}), Exec: x}
+	season := Season{Number: 1, StartedAt: time.Now().Add(-time.Hour), Seed: "openai"}
+	r, err := e.RunRound(ctx, user.ID, b, DefaultPolicy(), State{Mode: ModeLive}, DefaultLineup(), season,
+		Hit{Epic: "GOLD", Reason: "test", Trigger: "screener"})
+	if err != nil || r.LiveStatus != "open" {
+		t.Fatalf("round: %v %s", err, r.LiveStatus)
+	}
+	// Price moves 60% of the way to the gemini long's target (2650 -> 2670).
+	b.markets["GOLD"].Bid, b.markets["GOLD"].Offer = 2662, 2662.3
+	n, _, errs := e.Manage(ctx, user.ID, b, DefaultLineup())
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	if n == 0 || len(b.updates) != 1 || b.updates[0] != 2650 {
+		t.Fatalf("reviewed %d, broker updates %v", n, b.updates)
+	}
+	ps, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID})
+	for _, p := range ps {
+		if p.Team == "gemini" && (p.Stop != 2650 || p.InitStop != 2640 || p.Milestone != 1) {
+			t.Fatalf("gemini paper %+v", p)
+		}
+		if p.Team == "openai" && p.Stop != 2660 {
+			t.Fatalf("the short's stop can't move up to 2650 (against it): %+v", p)
+		}
+	}
+	// Nothing is due again right away.
+	if n, _, _ := e.Manage(ctx, user.ID, b, DefaultLineup()); n != 0 {
+		t.Fatalf("reviewed again: %d", n)
 	}
 }
