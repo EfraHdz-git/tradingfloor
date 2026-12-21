@@ -17,9 +17,14 @@ var ExportTables = map[string]string{
 	"risk_checks":     "created_at",
 }
 
-// JSONColumns hold JSON text.
-var JSONColumns = map[string]bool{"output": true, "labels": true, "committee": true, "detail": true, "request": true,
-	"verdict": true, "overrides": true}
+// JSONColumns hold JSON text, per table.
+var JSONColumns = map[string]map[string]bool{
+	"agent_decisions": {"output": true},
+	"rounds":          {"labels": true, "committee": true},
+	"proposals":       {"detail": true},
+	"executions":      {"request": true},
+	"risk_checks":     {"verdict": true, "overrides": true},
+}
 
 // Column describes one exported column.
 type Column struct {
@@ -53,7 +58,7 @@ func (s *Store) ExportRows(ctx context.Context, table string, since int64, limit
 		c := Column{Name: t.Name()}
 		dt := strings.ToUpper(t.DatabaseTypeName())
 		switch {
-		case JSONColumns[c.Name]:
+		case JSONColumns[table][c.Name]:
 			c.Kind = "JSON"
 		case timeColumn(c.Name):
 			c.Kind = "TIME"
@@ -85,6 +90,11 @@ func (s *Store) ExportRows(ctx context.Context, table string, since int64, limit
 			}
 			if v == nil {
 				continue
+			}
+			if c.Kind == "JSON" {
+				if str, ok := v.(string); ok && str == "" {
+					continue // empty is not JSON
+				}
 			}
 			switch c.Kind {
 			case "TIME":
