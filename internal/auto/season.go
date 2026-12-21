@@ -109,6 +109,9 @@ func loadLineup(ctx context.Context, st *store.Store, uid string) Lineup {
 	if l.Reviewer.Model == "" {
 		l.Reviewer = DefaultLineup().Reviewer
 	}
+	if len(l.Evaluators) == 0 {
+		l.Evaluators = DefaultLineup().Evaluators
+	}
 	for i := range l.Teams {
 		if l.Teams[i].Manager.Model == "" {
 			l.Teams[i].Manager = def[l.Teams[i].Name].Manager
@@ -863,6 +866,7 @@ func (e *Engine) RunRound(ctx context.Context, uid string, b brokers.Client, pol
 	default:
 		e.goLive(ctx, uid, b, pol, r, winner)
 	}
+	r.CostUSD += e.evaluateRound(ctx, uid, l, r, props)
 	r.Status = "decided"
 	if err := e.Store.SaveRound(ctx, r); err != nil {
 		return r, err

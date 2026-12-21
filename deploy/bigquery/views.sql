@@ -163,3 +163,25 @@ JOIN `tradingbud.v_proposals` p ON p.round_id = r.id AND p.winner = 1 AND p.kind
 LEFT JOIN `tradingbud.v_executions` e ON e.idempotency_key = CONCAT('round:', r.id)
 WHERE r.live_status = 'closed' AND p.paper_status = 'closed'
 GROUP BY team, r.epic;
+
+-- Rubric scores (1-5) per team and evaluator, from cross-provider evaluators.
+CREATE OR REPLACE VIEW `tradingbud.v_evaluations` AS
+SELECT team, evaluator, COUNT(*) AS decisions,
+  ROUND(AVG(CAST(JSON_VALUE(scores, '$.groundedness') AS FLOAT64)), 2) AS groundedness,
+  ROUND(AVG(CAST(JSON_VALUE(scores, '$.instruction_following') AS FLOAT64)), 2) AS instruction_following,
+  ROUND(AVG(CAST(JSON_VALUE(scores, '$.decision_correctness') AS FLOAT64)), 2) AS decision_correctness,
+  ROUND(AVG(CAST(JSON_VALUE(scores, '$.risk_compliance') AS FLOAT64)), 2) AS risk_compliance,
+  ROUND(AVG(CAST(JSON_VALUE(scores, '$.no_hallucination') AS FLOAT64)), 2) AS no_hallucination,
+  ROUND(SUM(cost_usd), 4) AS cost_usd
+FROM `tradingbud.evaluations`
+GROUP BY team, evaluator;
+
+-- Do evaluator scores predict paper results?
+CREATE OR REPLACE VIEW `tradingbud.v_evaluation_vs_outcome` AS
+SELECT e.team, COUNT(*) AS closed,
+  ROUND(CORR(CAST(JSON_VALUE(e.scores, '$.decision_correctness') AS FLOAT64), p.r), 3) AS decision_correctness_corr,
+  ROUND(CORR(CAST(JSON_VALUE(e.scores, '$.groundedness') AS FLOAT64), p.r), 3) AS groundedness_corr
+FROM `tradingbud.evaluations` e
+JOIN `tradingbud.v_proposals` p ON p.id = e.proposal_id
+WHERE p.paper_status = 'closed'
+GROUP BY e.team;

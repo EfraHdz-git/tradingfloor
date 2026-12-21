@@ -63,6 +63,9 @@ type Leaderboard struct {
 	// Roles break results down by agent role and model: the best discovery
 	// model may not be the best confirmation or manager model.
 	Roles []RoleStats `json:"roles"`
+	// Evaluations are mean rubric scores (1-5) per team from cross-provider evaluators.
+	Evaluations map[string]map[string]float64 `json:"evaluations,omitempty"`
+	Evaluated   map[string]int                `json:"evaluated_decisions,omitempty"`
 }
 
 // BaselineStats are a baseline's paper results.
@@ -287,6 +290,7 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 	lb.Champion = champ
 	lb.Baselines = baselineStats(base)
 	lb.Roles = e.roleStats(ctx, uid, s, all)
+	lb.Evaluations, lb.Evaluated, _ = e.Store.EvaluationAverages(ctx, uid, s.StartedAt)
 
 	// Judge the judge, on settled rounds only.
 	c := &lb.Committee

@@ -349,3 +349,54 @@ func (s *Store) LatestReview(ctx context.Context, userID string) (*Review, error
 	r.PeriodStart, r.PeriodEnd, r.CreatedAt = time.Unix(ps, 0).UTC(), time.Unix(pe, 0).UTC(), time.Unix(c, 0).UTC()
 	return &r, nil
 }
+
+// Evaluation is one evaluator's rubric scores for one decision.
+type Evaluation struct {
+	ID, UserID, RoundID, ProposalID, Team, Role, Model, Evaluator, Explanation string
+	Scores                                                                     map[string]float64
+	CostUSD                                                                    float64
+	CreatedAt                                                                  time.Time
+}
+
+func (s *Store) SaveEvaluation(ctx context.Context, e *Evaluation) error {
+	e.ID, e.CreatedAt = NewID("evl"), s.now().UTC()
+	sc, _ := json.Marshal(e.Scores)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO evaluations (id, user_id, round_id, proposal_id, team, role, model, evaluator,
+		scores, explanation, cost_usd, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, e.ID, e.UserID, e.RoundID,
+		e.ProposalID, e.Team, e.Role, e.Model, e.Evaluator, string(sc), e.Explanation, e.CostUSD, e.CreatedAt.Unix())
+	return err
+}
+
+// EvaluationAverages are mean rubric scores per team and metric since t.
+func (s *Store) EvaluationAverages(ctx context.Context, userID string, since time.Time) (map[string]map[string]float64, map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT team, scores FROM evaluations WHERE user_id = ? AND created_at >= ?`, userID, since.Unix())
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	sum := map[string]map[string]float64{}
+	n := map[string]int{}
+	for rows.Next() {
+		var team, raw string
+		if err := rows.Scan(&team, &raw); err != nil {
+			return nil, nil, err
+		}
+		var sc map[string]float64
+		if json.Unmarshal([]byte(raw), &sc) != nil {
+			continue
+		}
+		if sum[team] == nil {
+			sum[team] = map[string]float64{}
+		}
+		for k, v := range sc {
+			sum[team][k] += v
+		}
+		n[team]++
+	}
+	for team, m := range sum {
+		for k := range m {
+			m[k] = float64(int(m[k]/float64(n[team])*100+0.5)) / 100
+		}
+	}
+	return sum, n, rows.Err()
+}

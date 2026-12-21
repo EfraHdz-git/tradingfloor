@@ -99,6 +99,9 @@ func (s *scripted) Generate(ctx context.Context, model, effort string, req ai.Re
 		return json.RawMessage(`{"scores":[` + strings.Join(sc, ",") + `]}`), u, nil
 	case managerSystem:
 		return json.RawMessage(`{"action":"MOVE_STOP","new_stop":2650,"reason":"lock in breakeven above the broken swing"}`), u, nil
+	case evaluationSystem:
+		return json.RawMessage(`{"groundedness":4,"instruction_following":5,"decision_correctness":4,"risk_compliance":4,
+			"no_hallucination":5,"explanation":"grounded"}`), u, nil
 	case reviewSystem:
 		return json.RawMessage(`{"summary":"gemini's breakout beat the short","findings":[],"recommendations":[{"action":"keep",
 			"team":"gemini","role":"discovery","detail":"","expected_effect":"","confidence":"low"}],"teams":[],
@@ -221,6 +224,9 @@ func TestRoundEndToEnd(t *testing.T) {
 	}
 	if len(pub.ups) == 0 {
 		t.Fatal("no round announcement")
+	}
+	if lb.Evaluated["gemini"] != 1 || lb.Evaluations["gemini"]["groundedness"] != 4 {
+		t.Fatalf("evaluations %v %v", lb.Evaluations, lb.Evaluated)
 	}
 	_ = st.PutSetting(ctx, user.ID, "autopilot_season", season)
 	rv, err := e.Review(ctx, user.ID, 7)

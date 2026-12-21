@@ -451,4 +451,23 @@ CREATE TABLE reviews (
     created_at   INTEGER NOT NULL
 );
 `,
+	// 14: model evaluations (rubric metrics per decision, by an evaluator
+	// model from a different provider than the one evaluated).
+	`
+CREATE TABLE evaluations (
+    id           TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL,
+    round_id     TEXT NOT NULL,
+    proposal_id  TEXT NOT NULL,
+    team         TEXT NOT NULL,
+    role         TEXT NOT NULL,
+    model        TEXT NOT NULL DEFAULT '',          -- the evaluated model
+    evaluator    TEXT NOT NULL,                     -- provider/model that graded
+    scores       TEXT NOT NULL,                     -- JSON metric -> score (1-5)
+    explanation  TEXT NOT NULL DEFAULT '',
+    cost_usd     REAL NOT NULL DEFAULT 0,
+    created_at   INTEGER NOT NULL
+);
+CREATE INDEX evaluations_round ON evaluations(round_id);
+`,
 }

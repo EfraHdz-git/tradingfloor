@@ -16,6 +16,7 @@ var ExportTables = map[string]string{
 	"executions":      "updated_at",
 	"risk_checks":     "created_at",
 	"reviews":         "created_at",
+	"evaluations":     "created_at",
 }
 
 // JSONColumns hold JSON text, per table.
@@ -26,6 +27,7 @@ var JSONColumns = map[string]map[string]bool{
 	"executions":      {"request": true},
 	"risk_checks":     {"verdict": true, "overrides": true},
 	"reviews":         {"output": true},
+	"evaluations":     {"scores": true},
 }
 
 // Column describes one exported column.

@@ -21,6 +21,8 @@ type Lineup struct {
 	Committee ai.Route `json:"committee"`
 	Scout     ai.Route `json:"scout"`
 	Reviewer  ai.Route `json:"reviewer"` // Performance Review Agent
+	// Evaluators grade decisions (a different provider than the team's).
+	Evaluators map[string]ai.Route `json:"evaluators"`
 	// Budgets are USD per calendar month per provider (0 = no cap).
 	Budgets map[string]float64 `json:"budgets"`
 }
@@ -42,7 +44,9 @@ func DefaultLineup() Lineup {
 		Committee: r("google", "gemini-3.5-flash", ai.EffortHigh),
 		Scout:     r("anthropic", "claude-haiku-5-5", ai.EffortLow),
 		Reviewer:  r("anthropic", "claude-opus-5-5", ai.EffortHigh),
-		Budgets:   map[string]float64{"google": 10, "openai": 10, "anthropic": 10},
+		Evaluators: map[string]ai.Route{"google": r("google", "gemini-3.5-flash", ai.EffortLow),
+			"openai": r("openai", "gpt-6-luna", ai.EffortLow), "anthropic": r("anthropic", "claude-haiku-5-5", ai.EffortLow)},
+		Budgets: map[string]float64{"google": 10, "openai": 10, "anthropic": 10},
 	}
 }
 
