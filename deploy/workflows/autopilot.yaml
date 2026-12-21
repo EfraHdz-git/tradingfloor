@@ -49,7 +49,10 @@ main:
                     steps:
                       - failed:
                           assign:
-                            - results: ${list.concat(results, {"epic": hit.epic, "error": e})}
+                            - failure:
+                                epic: ${hit.epic}
+                                error: ${json.encode_to_string(e)}
+                            - results: ${list.concat(results, failure)}
                       - next_hit:
                           next: continue
               - collect:
