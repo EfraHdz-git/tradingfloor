@@ -12,7 +12,7 @@ MCP, live at <https://tradingbud.codetrend.com>. It has two modes of use:
   live within a fixed risk policy, and every idea is paper-traded so the teams
   can be compared. The design is in [docs/autopilot.md](docs/autopilot.md).
 
-> An experiment on a small account. Not financial advice.
+> Not financial advice.
 
 ## Status (2026-12-21)
 
