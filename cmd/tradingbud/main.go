@@ -390,6 +390,48 @@ func run() error {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(autopilot.CheckProviders(r.Context(), uid))
 	}))
+	// Workflows steps (deploy/workflows/autopilot.yaml): plan, one round per
+	// picked market in parallel, then the analytics export.
+	mux.HandleFunc("POST /internal/autopilot/plan", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
+		rep, err := autopilot.Plan(r.Context())
+		if err != nil {
+			log.Warn("autopilot plan", "err", err)
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		log.Info("autopilot plan", "mode", rep.Mode, "skipped", rep.Skipped, "picked", len(rep.Picked), "errors", rep.Errors)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(rep)
+	}))
+	mux.HandleFunc("POST /internal/autopilot/round", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
+		var h auto.Hit
+		if err := json.NewDecoder(r.Body).Decode(&h); err != nil || h.Epic == "" {
+			http.Error(w, "a hit with an epic is required", http.StatusBadRequest)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 14*time.Minute)
+		defer cancel()
+		rd, err := autopilot.RunHit(ctx, h)
+		out := map[string]any{"epic": h.Epic}
+		if rd != nil {
+			out["round_id"], out["winner"], out["live"], out["cost_usd"] = rd.ID, rd.WinnerTeam, rd.LiveStatus, rd.CostUSD
+		}
+		if err != nil {
+			out["error"] = err.Error()
+			log.Warn("autopilot round", "epic", h.Epic, "err", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	mux.HandleFunc("POST /internal/analytics/export", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
+		var x analytics.Report
+		if exporter != nil {
+			x = exporter.Run(r.Context())
+			log.Info("analytics export", "rows", x.Rows, "errors", x.Errors)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(x)
+	}))
 	mux.HandleFunc("POST /internal/autopilot", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 14*time.Minute)
 		defer cancel()

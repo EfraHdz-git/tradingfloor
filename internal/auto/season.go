@@ -177,6 +177,8 @@ type TickReport struct {
 	Hits    []Hit    `json:"hits,omitempty"`
 	Rounds  []string `json:"rounds,omitempty"`
 	Managed int      `json:"positions_reviewed,omitempty"`
+	// Picked are the markets this pass runs rounds on (chat requests first).
+	Picked  []Hit    `json:"picked,omitempty"`
 	CostUSD float64  `json:"cost_usd"`
 	Errors  []string `json:"errors,omitempty"`
 }
@@ -189,10 +191,53 @@ func (e *Engine) Tick(ctx context.Context) (rep TickReport, err error) {
 			tracing.F("cost_usd", rep.CostUSD))
 		tracing.End(span, err)
 	}()
-	return e.tick(ctx)
+	rep, err = e.Plan(ctx)
+	if err != nil {
+		return rep, err
+	}
+	for _, h := range rep.Picked {
+		r, err := e.RunHit(ctx, h)
+		if r != nil {
+			rep.Rounds = append(rep.Rounds, r.ID)
+			rep.CostUSD += r.CostUSD
+		}
+		if err != nil {
+			rep.Errors = append(rep.Errors, h.Epic+": "+err.Error())
+		}
+	}
+	return rep, nil
 }
 
-func (e *Engine) tick(ctx context.Context) (TickReport, error) {
+// RunHit runs one round on a picked market (a Workflows step runs these in
+// parallel).
+func (e *Engine) RunHit(ctx context.Context, h Hit) (*store.Round, error) {
+	uid, b, err := e.owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pol, err := loadPolicy(ctx, e.Store, uid)
+	if err != nil {
+		return nil, err
+	}
+	st, err := loadState(ctx, e.Store, uid)
+	if err != nil {
+		return nil, err
+	}
+	if st.Mode == ModePaused {
+		return nil, errors.New("autopilot is paused")
+	}
+	lineup := e.prepare(ctx, uid)
+	season, err := e.season(ctx, uid, lineup)
+	if err != nil {
+		return nil, err
+	}
+	return e.RunRound(ctx, uid, b, pol, st, lineup, season, h)
+}
+
+// Plan is everything a pass does before its rounds: drawdown check, regime
+// view, position management, then which markets get a round (chat requests
+// and the screener's and scout's picks).
+func (e *Engine) Plan(ctx context.Context) (TickReport, error) {
 	var rep TickReport
 	if !e.mu.TryLock() {
 		rep.Skipped = "a previous pass is still running"
@@ -244,23 +289,7 @@ func (e *Engine) tick(ctx context.Context) (TickReport, error) {
 	// Rounds the user asked for from the chat run at the next pass during
 	// broker hours, even outside the entry window.
 	if TradingHours(now) {
-		if q := e.takeQueue(ctx, uid); len(q) > 0 {
-			lineup := e.prepare(ctx, uid)
-			season, err := e.season(ctx, uid, lineup)
-			if err != nil {
-				return rep, err
-			}
-			for _, h := range q {
-				r, err := e.RunRound(ctx, uid, b, pol, st, lineup, season, h)
-				if r != nil {
-					rep.Rounds = append(rep.Rounds, r.ID)
-					rep.CostUSD += r.CostUSD
-				}
-				if err != nil {
-					rep.Errors = append(rep.Errors, h.Epic+": "+err.Error())
-				}
-			}
-		}
+		rep.Picked = append(rep.Picked, e.takeQueue(ctx, uid)...)
 	}
 	// A scan requested from the chat runs at this pass, at any broker hour.
 	var force bool
@@ -280,8 +309,7 @@ func (e *Engine) tick(ctx context.Context) (TickReport, error) {
 		return rep, nil
 	}
 	lineup := e.prepare(ctx, uid)
-	season, err := e.season(ctx, uid, lineup)
-	if err != nil {
+	if _, err := e.season(ctx, uid, lineup); err != nil {
 		return rep, err
 	}
 	st.LastScreenAt = now
@@ -312,18 +340,8 @@ func (e *Engine) tick(ctx context.Context) (TickReport, error) {
 	picked, why := e.pick(ctx, uid, pol, hits, now)
 	if len(picked) == 0 {
 		rep.Skipped = why
-		return rep, nil
 	}
-	for _, h := range picked {
-		r, err := e.RunRound(ctx, uid, b, pol, st, lineup, season, h)
-		if r != nil {
-			rep.Rounds = append(rep.Rounds, r.ID)
-			rep.CostUSD += r.CostUSD
-		}
-		if err != nil {
-			rep.Errors = append(rep.Errors, h.Epic+": "+err.Error())
-		}
-	}
+	rep.Picked = append(rep.Picked, picked...)
 	return rep, nil
 }
 

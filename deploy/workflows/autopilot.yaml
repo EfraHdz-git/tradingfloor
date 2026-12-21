@@ -1,0 +1,80 @@
+# TradingBud autopilot pass (spec §3: agent orchestration with Cloud Workflows).
+# Cloud Scheduler starts it every 15 minutes. Steps call the main service's
+# internal endpoints with the monitor token from Secret Manager:
+#   1. plan   - drawdown check, regime view, position management, market picks
+#   2. rounds - one round per picked market, in parallel, each on its own
+#               (an error in one market doesn't stop the others; no retries:
+#               a round is not idempotent)
+#   3. export - analytics to BigQuery
+main:
+  steps:
+    - init:
+        assign:
+          - base: "https://tradingbud.codetrend.com"
+          - project: ${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}
+          - results: []
+    - token:
+        call: googleapis.secretmanager.v1.projects.secrets.versions.accessString
+        args:
+          secret_id: tradingbud-monitor-token
+          project_id: ${project}
+        result: token
+    - plan:
+        call: http.post
+        args:
+          url: ${base + "/internal/autopilot/plan"}
+          headers:
+            Authorization: ${"Bearer " + token}
+          timeout: 600
+        result: plan
+    - rounds:
+        parallel:
+          shared: [results]
+          for:
+            value: hit
+            in: ${default(map.get(plan.body, "picked"), [])}
+            steps:
+              - run:
+                  try:
+                    call: http.post
+                    args:
+                      url: ${base + "/internal/autopilot/round"}
+                      headers:
+                        Authorization: ${"Bearer " + token}
+                      body: ${hit}
+                      timeout: 1200
+                    result: round
+                  except:
+                    as: e
+                    steps:
+                      - failed:
+                          assign:
+                            - results: ${list.concat(results, {"epic": hit.epic, "error": e})}
+                      - next_hit:
+                          next: continue
+              - collect:
+                  assign:
+                    - results: ${list.concat(results, round.body)}
+    - export:
+        try:
+          call: http.post
+          args:
+            url: ${base + "/internal/analytics/export"}
+            headers:
+              Authorization: ${"Bearer " + token}
+            timeout: 600
+          result: exported
+        except:
+          as: e
+          steps:
+            - export_failed:
+                assign:
+                  - exported:
+                      body:
+                        error: "export failed"
+    - done:
+        return:
+          mode: ${map.get(plan.body, "mode")}
+          skipped: ${map.get(plan.body, "skipped")}
+          rounds: ${results}
+          export: ${exported.body}
