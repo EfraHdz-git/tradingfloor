@@ -38,6 +38,9 @@ type Verdict struct {
 	At           time.Time `json:"at"`
 }
 
+// ExceptionList is the limits only a passkey can waive (for the event log).
+func (v *Verdict) ExceptionList() []string { return v.Exceptions }
+
 func (v *Verdict) refuse(format string, a ...any) {
 	v.Reasons = append(v.Reasons, fmt.Sprintf(format, a...))
 }

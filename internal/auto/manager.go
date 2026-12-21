@@ -246,6 +246,12 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 			p.Triggers = strings.Trim(p.Triggers+","+trigKey, ",")
 		}
 		n++
+		if lvl := milestoneLevel(prog); lvl > p.Milestone {
+			e.emit(ctx, store.EvPositionMilestone, p.ID, uid, map[string]any{"round_id": p.RoundID, "team": p.Team,
+				"milestone_pct": int(milestones[lvl-1] * 100)})
+		}
+		e.emit(ctx, store.EvPositionReview, p.ID, uid, map[string]any{"round_id": p.RoundID, "team": p.Team, "trigger": trigWhy,
+			"weekend": weekend})
 		var live *store.Round
 		if p.Winner {
 			if r, err := e.Store.Round(ctx, p.RoundID); err == nil && r.LiveStatus == "open" {
@@ -367,9 +373,13 @@ func (e *Engine) applyManager(ctx context.Context, uid string, b brokers.Client,
 		}
 		line := fmt.Sprintf("%s: stop %s -> %s, target %s -> %s. %s", who, num(p.Stop), num(stop), num(p.Target), num(target),
 			clipText(anonymize(d.Reason), 200))
+		e.emit(ctx, store.EvPositionProtection, p.ID, uid, map[string]any{"round_id": p.RoundID, "team": p.Team, "live": live != nil,
+			"stop": stop, "target": target})
 		p.Stop, p.Target = stop, target
 		return line
 	case "CLOSE":
+		e.emit(ctx, store.EvPositionCloseRequested, p.ID, uid, map[string]any{"round_id": p.RoundID, "team": p.Team,
+			"live": live != nil, "reason": d.Reason})
 		if live != nil {
 			key := fmt.Sprintf("close:%s:manager:%d", live.ID, p.Reviews)
 			if _, err := e.Exec.Close(ctx, b, uid, key, live.Epic, live.LiveDealID); err != nil {

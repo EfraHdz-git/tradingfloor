@@ -248,6 +248,8 @@ func (e *Engine) trackLive(ctx context.Context, uid string, b brokers.Client, r 
 	if err := e.Store.SaveRound(ctx, r); err != nil {
 		return
 	}
+	e.emit(ctx, store.EvPositionClosed, r.ID, uid, map[string]any{"epic": r.Epic, "team": r.WinnerTeam, "deal_id": r.LiveDealID,
+		"pnl": r.LivePnL, "r": r.LiveR})
 	text := fmt.Sprintf("%s's %s position closed.", r.WinnerTeam, r.Epic)
 	if r.LivePnL != nil {
 		text += fmt.Sprintf(" Realized %.2f", *r.LivePnL)

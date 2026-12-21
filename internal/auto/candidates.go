@@ -175,6 +175,7 @@ func (e *Engine) processCandidate(ctx context.Context, c *store.Candidate, now t
 	}
 	if c.Status == CandWaitingPrice {
 		c.Log(now, CandUnderReview, "price entered the entry range")
+		e.emit(ctx, store.EvCandidateEntry, c.ID, c.UserID, map[string]any{"epic": c.Epic, "round_id": c.RoundID})
 	}
 	// Fresh confirmation by the role that owns it.
 	l := loadLineup(ctx, e.Store, c.UserID)

@@ -312,9 +312,22 @@ func (s *Store) SaveRiskCheck(ctx context.Context, c *RiskCheck) error {
 	c.CreatedAt = s.now().UTC()
 	v, _ := json.Marshal(c.Verdict)
 	o, _ := json.Marshal(c.Overrides)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO risk_checks (id, user_id, round_id, proposal_id, epic, direction, allowed, verdict,
+	err := s.inTx(ctx, func(t *tx) error {
+		if _, err := t.ExecContext(ctx, `INSERT INTO risk_checks (id, user_id, round_id, proposal_id, epic, direction, allowed, verdict,
 		overrides, latency_us, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.UserID, c.RoundID, c.ProposalID, c.Epic,
-		c.Direction, c.Allowed, string(v), string(o), c.LatencyUs, c.CreatedAt.Unix())
+			c.Direction, c.Allowed, string(v), string(o), c.LatencyUs, c.CreatedAt.Unix()); err != nil {
+			return err
+		}
+		if err := s.emit(ctx, t, EvRiskValidated, c.ID, c.UserID, map[string]any{"round_id": c.RoundID, "epic": c.Epic,
+			"allowed": c.Allowed, "overrides": c.Overrides}); err != nil {
+			return err
+		}
+		if v, ok := c.Verdict.(interface{ ExceptionList() []string }); ok && !c.Allowed && len(v.ExceptionList()) > 0 {
+			return s.emit(ctx, t, EvRiskException, c.ID, c.UserID, map[string]any{"round_id": c.RoundID,
+				"exceptions": v.ExceptionList()})
+		}
+		return nil
+	})
 	return err
 }
 
@@ -370,9 +383,15 @@ type Evaluation struct {
 func (s *Store) SaveEvaluation(ctx context.Context, e *Evaluation) error {
 	e.ID, e.CreatedAt = NewID("evl"), s.now().UTC()
 	sc, _ := json.Marshal(e.Scores)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO evaluations (id, user_id, round_id, proposal_id, team, role, model, evaluator,
+	err := s.inTx(ctx, func(t *tx) error {
+		if _, err := t.ExecContext(ctx, `INSERT INTO evaluations (id, user_id, round_id, proposal_id, team, role, model, evaluator,
 		scores, explanation, cost_usd, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, e.ID, e.UserID, e.RoundID,
-		e.ProposalID, e.Team, e.Role, e.Model, e.Evaluator, string(sc), e.Explanation, e.CostUSD, e.CreatedAt.Unix())
+			e.ProposalID, e.Team, e.Role, e.Model, e.Evaluator, string(sc), e.Explanation, e.CostUSD, e.CreatedAt.Unix()); err != nil {
+			return err
+		}
+		return s.emit(ctx, t, EvModelEvaluation, e.ID, e.UserID, map[string]any{"round_id": e.RoundID, "team": e.Team,
+			"evaluator": e.Evaluator, "scores": e.Scores})
+	})
 	return err
 }
 
@@ -427,10 +446,19 @@ func (s *Store) SaveSecurityEvent(ctx context.Context, e *SecurityEvent) error {
 	if e.Filters == nil {
 		f = []byte("[]")
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO security_events (id, trace_id, agent, provider, model, direction, verdict, filters,
+	err := s.inTx(ctx, func(t *tx) error {
+		if _, err := t.ExecContext(ctx, `INSERT INTO security_events (id, trace_id, agent, provider, model, direction, verdict, filters,
 		template, mode, blocked, latency_ms, chars, est_cost_usd, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.ID, e.TraceID, e.Agent, e.Provider, e.Model, e.Direction, e.Verdict, string(f), e.Template, e.Mode, e.Blocked, e.LatencyMs,
-		e.Chars, e.EstCostUSD, e.Error, e.CreatedAt.Unix())
+			e.ID, e.TraceID, e.Agent, e.Provider, e.Model, e.Direction, e.Verdict, string(f), e.Template, e.Mode, e.Blocked, e.LatencyMs,
+			e.Chars, e.EstCostUSD, e.Error, e.CreatedAt.Unix()); err != nil {
+			return err
+		}
+		if e.Verdict != "MATCH" {
+			return nil
+		}
+		return s.emit(ctx, t, EvSecurityViolation, e.ID, "", map[string]any{"trace_id": e.TraceID, "agent": e.Agent,
+			"provider": e.Provider, "model": e.Model, "direction": e.Direction, "filters": e.Filters, "blocked": e.Blocked})
+	})
 	return err
 }
 

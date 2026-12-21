@@ -68,13 +68,19 @@ func (s *Store) CreateCandidate(ctx context.Context, c *Candidate) error {
 		c.History = []Event{{At: now.UTC(), Status: c.Status, Note: c.LastReason}}
 	}
 	h, _ := json.Marshal(c.History)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO candidates (id, user_id, source, epic, direction, strategy, entry_min, entry_max,
+	err := s.inTx(ctx, func(t *tx) error {
+		if _, err := t.ExecContext(ctx, `INSERT INTO candidates (id, user_id, source, epic, direction, strategy, entry_min, entry_max,
 		stop, target, rationale, status, reviews, max_reviews, next_at, expires_at, last_reason, created_at, updated_at, version,
 		round_id, proposal_id, team, max_hold_min, history)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
-		c.ID, c.UserID, c.Source, c.Epic, c.Direction, c.Strategy, c.EntryMin, c.EntryMax, c.Stop, c.Target, c.Rationale,
-		c.Status, c.Reviews, c.MaxReviews, unix(c.NextAt), c.ExpiresAt.Unix(), c.LastReason, now.Unix(), now.Unix(),
-		c.RoundID, c.ProposalID, c.Team, c.MaxHoldMin, string(h))
+			c.ID, c.UserID, c.Source, c.Epic, c.Direction, c.Strategy, c.EntryMin, c.EntryMax, c.Stop, c.Target, c.Rationale,
+			c.Status, c.Reviews, c.MaxReviews, unix(c.NextAt), c.ExpiresAt.Unix(), c.LastReason, now.Unix(), now.Unix(),
+			c.RoundID, c.ProposalID, c.Team, c.MaxHoldMin, string(h)); err != nil {
+			return err
+		}
+		return s.emit(ctx, t, EvCandidateCreated, c.ID, c.UserID, map[string]any{"source": c.Source, "epic": c.Epic,
+			"direction": c.Direction, "status": c.Status, "round_id": c.RoundID, "team": c.Team})
+	})
 	return err
 }
 
@@ -82,12 +88,29 @@ func (s *Store) CreateCandidate(ctx context.Context, c *Candidate) error {
 func (s *Store) UpdateCandidate(ctx context.Context, c *Candidate) error {
 	now := s.now()
 	h, _ := json.Marshal(c.History)
-	res, err := s.db.ExecContext(ctx, `UPDATE candidates SET entry_min = ?, entry_max = ?, stop = ?, target = ?, status = ?,
+	var res sql.Result
+	err := s.inTx(ctx, func(t *tx) error {
+		var err error
+		res, err = t.ExecContext(ctx, `UPDATE candidates SET entry_min = ?, entry_max = ?, stop = ?, target = ?, status = ?,
 		reviews = ?, next_at = ?, expires_at = ?, last_reason = ?, size = ?, deal_id = ?, updated_at = ?, version = version + 1,
 		round_id = ?, proposal_id = ?, team = ?, max_hold_min = ?, history = ?, rationale = ?
 		WHERE id = ? AND version = ?`,
-		c.EntryMin, c.EntryMax, c.Stop, c.Target, c.Status, c.Reviews, unix(c.NextAt), c.ExpiresAt.Unix(), c.LastReason,
-		c.Size, nullable(c.DealID), now.Unix(), c.RoundID, c.ProposalID, c.Team, c.MaxHoldMin, string(h), c.Rationale, c.ID, c.Version)
+			c.EntryMin, c.EntryMax, c.Stop, c.Target, c.Status, c.Reviews, unix(c.NextAt), c.ExpiresAt.Unix(), c.LastReason,
+			c.Size, nullable(c.DealID), now.Unix(), c.RoundID, c.ProposalID, c.Team, c.MaxHoldMin, string(h), c.Rationale, c.ID, c.Version)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrConflict
+		}
+		typ := map[string]string{"under_review": EvCandidateReview, "open": EvCandidateConfirmed,
+			"invalidated": EvCandidateInvalidated, "expired": EvCandidateExpired}[c.Status]
+		if typ == "" {
+			typ = EvCandidateUpdated
+		}
+		return s.emit(ctx, t, typ, c.ID, c.UserID, map[string]any{"status": c.Status, "epic": c.Epic, "reason": c.LastReason,
+			"round_id": c.RoundID, "team": c.Team, "reviews": c.Reviews})
+	})
 	if err != nil {
 		return err
 	}
@@ -212,15 +235,22 @@ func (s *Store) SaveDecision(ctx context.Context, d *AgentDecision) error {
 	}
 	d.CreatedAt = s.now().UTC()
 	out, _ := json.Marshal(d.Output)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_decisions (id, user_id, candidate_id, agent, epic, provider, model,
+	err := s.inTx(ctx, func(t *tx) error {
+		if _, err := t.ExecContext(ctx, `INSERT INTO agent_decisions (id, user_id, candidate_id, agent, epic, provider, model,
 		prompt_version, verdict, output, in_tokens, out_tokens, cost_usd, latency_ms, status, error, created_at, team, role, effort,
 		cached_tokens, reasoning_tokens, schema_status, armor_in_ms, armor_out_ms, armor_cost_usd, security_verdict, retries,
 		fallback_used, primary_model)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ID, d.UserID, nullable(d.CandidateID), d.Agent, d.Epic, d.Provider, d.Model, d.PromptVersion, d.Verdict, string(out),
-		d.InTokens, d.OutTokens, d.CostUSD, d.LatencyMs, d.Status, d.Error, d.CreatedAt.Unix(), d.Team, d.Role, d.Effort,
-		d.CachedTokens, d.ReasonTokens, d.SchemaStatus, d.ArmorInMs, d.ArmorOutMs, d.ArmorCostUSD, d.Security, d.Retries,
-		d.FallbackUsed, d.PrimaryModel)
+			d.ID, d.UserID, nullable(d.CandidateID), d.Agent, d.Epic, d.Provider, d.Model, d.PromptVersion, d.Verdict, string(out),
+			d.InTokens, d.OutTokens, d.CostUSD, d.LatencyMs, d.Status, d.Error, d.CreatedAt.Unix(), d.Team, d.Role, d.Effort,
+			d.CachedTokens, d.ReasonTokens, d.SchemaStatus, d.ArmorInMs, d.ArmorOutMs, d.ArmorCostUSD, d.Security, d.Retries,
+			d.FallbackUsed, d.PrimaryModel); err != nil {
+			return err
+		}
+		return s.emit(ctx, t, EvModelInvocation, d.ID, d.UserID, map[string]any{"round_id": d.CandidateID, "team": d.Team,
+			"role": d.Role, "provider": d.Provider, "model": d.Model, "effort": d.Effort, "status": d.Status,
+			"cost_usd": d.CostUSD, "latency_ms": d.LatencyMs, "security": d.Security})
+	})
 	return err
 }
 
@@ -291,9 +321,14 @@ func (s *Store) StartExecution(ctx context.Context, e *Execution) error {
 	now := s.now()
 	e.ID, e.Status, e.CreatedAt, e.UpdatedAt = NewID("exec"), "sending", now.UTC(), now.UTC()
 	req, _ := json.Marshal(e.Request)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO executions (id, idempotency_key, user_id, candidate_id, action, epic, request,
+	err := s.inTx(ctx, func(t *tx) error {
+		if _, err := t.ExecContext(ctx, `INSERT INTO executions (id, idempotency_key, user_id, candidate_id, action, epic, request,
 		status, requested_price, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'sending', ?, ?, ?)`,
-		e.ID, e.Key, e.UserID, nullable(e.CandidateID), e.Action, e.Epic, string(req), e.RequestedPrice, now.Unix(), now.Unix())
+			e.ID, e.Key, e.UserID, nullable(e.CandidateID), e.Action, e.Epic, string(req), e.RequestedPrice, now.Unix(), now.Unix()); err != nil {
+			return err
+		}
+		return s.emit(ctx, t, EvExecutionStarted, e.ID, e.UserID, map[string]any{"key": e.Key, "action": e.Action, "epic": e.Epic})
+	})
 	if err != nil && isUnique(err) {
 		return ErrDuplicate
 	}
@@ -315,9 +350,19 @@ func contains(s, sub string) bool {
 
 func (s *Store) FinishExecution(ctx context.Context, e *Execution) error {
 	e.UpdatedAt = s.now().UTC()
-	_, err := s.db.ExecContext(ctx, `UPDATE executions SET status = ?, deal_id = ?, executed_price = ?, slippage = ?, broker_ms = ?,
+	err := s.inTx(ctx, func(t *tx) error {
+		if _, err := t.ExecContext(ctx, `UPDATE executions SET status = ?, deal_id = ?, executed_price = ?, slippage = ?, broker_ms = ?,
 		error = ?, updated_at = ? WHERE id = ?`, e.Status, nullable(e.DealID), e.ExecutedPrice, e.Slippage, e.BrokerMs, e.Error,
-		e.UpdatedAt.Unix(), e.ID)
+			e.UpdatedAt.Unix(), e.ID); err != nil {
+			return err
+		}
+		typ := map[string]string{"done": EvExecutionCompleted, "failed": EvExecutionFailed, "unknown": EvExecutionReconcile}[e.Status]
+		if typ == "" {
+			typ = EvExecutionCompleted
+		}
+		return s.emit(ctx, t, typ, e.ID, e.UserID, map[string]any{"key": e.Key, "action": e.Action, "epic": e.Epic,
+			"status": e.Status, "deal_id": e.DealID, "slippage": e.Slippage, "broker_ms": e.BrokerMs, "error": e.Error})
+	})
 	return err
 }
 

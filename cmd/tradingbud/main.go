@@ -37,6 +37,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/auto"
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
+	"github.com/EfraHdz-git/tradingbud/internal/eventbus"
 	"github.com/EfraHdz-git/tradingbud/internal/events"
 	"github.com/EfraHdz-git/tradingbud/internal/execsvc"
 	"github.com/EfraHdz-git/tradingbud/internal/health"
@@ -208,14 +209,6 @@ func run() error {
 				log.Warn("ai security", "verdict", ev.Verdict, "direction", ev.Direction, "agent", ev.Agent, "filters", ev.Filters,
 					"blocked", ev.Blocked, "err", ev.Error)
 			}
-			if ev.Verdict == "MATCH" {
-				owners, _ := st.Owners(ctx)
-				for _, o := range owners {
-					hub.Publish(ctx, o, events.Update{Kind: "security_violation", Title: "Model Armor flagged an AI call",
-						Text: fmt.Sprintf("%s %s of %s (%s/%s) matched %s; blocked: %v. Existing broker stops are unaffected.",
-							ev.Agent, ev.Direction, ev.Trace, ev.Route.Provider, ev.Route.Model, strings.Join(ev.Filters, ", "), ev.Blocked)})
-				}
-			}
 		}
 	}
 	executor := &auto.Executor{Store: st}
@@ -266,8 +259,61 @@ func run() error {
 		}
 		return nil
 	}
+	// Domain events: the outbox is published to Pub/Sub every minute; Pub/Sub
+	// pushes the event types that need async handling back to /internal/events.
+	var publisher *eventbus.Publisher
+	if os.Getenv("K_SERVICE") != "" {
+		if p, err := eventbus.NewPublisher(ctx, st, "projects/"+getenv("GCP_PROJECT", "codetrend-personal-tradelab")+
+			"/topics/"+getenv("EVENTS_TOPIC", "tradingbud-events")); err != nil {
+			log.Warn("event publishing disabled", "err", err)
+		} else {
+			publisher = p
+		}
+	}
+	notifyOwners := func(ctx context.Context, kind, title, text string) {
+		owners, _ := st.Owners(ctx)
+		for _, o := range owners {
+			hub.Publish(ctx, o, events.Update{Kind: kind, Title: title, Text: text})
+		}
+	}
+	payload := func(e store.OutboxEvent) map[string]any {
+		var m map[string]any
+		_ = json.Unmarshal(e.Payload, &m)
+		return m
+	}
+	mux.Handle("POST /internal/events", &eventbus.Consumer{Store: st, Token: monitorToken, Log: log,
+		Handlers: map[string]eventbus.Handler{
+			store.EvSecurityViolation: func(ctx context.Context, e store.OutboxEvent) error {
+				p := payload(e)
+				notifyOwners(ctx, "security_violation", "Model Armor flagged an AI call", fmt.Sprintf(
+					"%v %v of round %v (%v/%v) matched %v; blocked: %v. Existing broker stops are unaffected.",
+					p["agent"], p["direction"], p["trace_id"], p["provider"], p["model"], p["filters"], p["blocked"]))
+				return nil
+			},
+			store.EvExecutionReconcile: func(ctx context.Context, e store.OutboxEvent) error {
+				p := payload(e)
+				notifyOwners(ctx, "execution_unconfirmed", "A broker operation needs checking", fmt.Sprintf(
+					"The execution service sent %v on %v (key %v) but Capital.com didn't confirm it and the account check "+
+						"couldn't find the result: %v. Nothing will be resent; check the account.", p["action"], p["epic"], p["key"], p["error"]))
+				return nil
+			},
+			store.EvBudgetThreshold: func(ctx context.Context, e store.OutboxEvent) error {
+				p := payload(e)
+				notifyOwners(ctx, "budget_threshold", "AI budget at 80%", fmt.Sprintf(
+					"%v has spent $%v of its $%v budget for %v. At 100%% its team's discovery and evaluation stop until next month; "+
+						"position management continues.", p["provider"], p["spent_usd"], p["budget_usd"], p["month"]))
+				return nil
+			},
+		}})
 	tr.Routes(mux, monitorToken, func(ctx context.Context) error { _, err := watcher.Run(ctx); return err }, announce,
-		shadowTr.Track, autopilot.Track)
+		shadowTr.Track, autopilot.Track, func(ctx context.Context) error {
+			if n, err := publisher.Flush(ctx); err != nil {
+				return fmt.Errorf("publish events: %w", err)
+			} else if n > 0 {
+				log.Info("events published", "count", n)
+			}
+			return nil
+		})
 	// Owner console data (signed-in owner only).
 	mux.HandleFunc("GET /api/console", func(w http.ResponseWriter, r *http.Request) {
 		u, err := au.SessionUser(r)

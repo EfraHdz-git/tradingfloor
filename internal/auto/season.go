@@ -304,6 +304,8 @@ func (e *Engine) tick(ctx context.Context) (TickReport, error) {
 	}
 	_ = e.Store.PutSetting(ctx, uid, "autopilot_state", st)
 	rep.Hits = hits
+	e.emit(ctx, store.EvScanCompleted, "", uid, map[string]any{"hits": hits, "force": force})
+	e.budgetEvents(ctx, uid, lineup, now)
 	picked, why := e.pick(ctx, uid, pol, hits, now)
 	if len(picked) == 0 {
 		rep.Skipped = why
@@ -466,6 +468,13 @@ func (e *Engine) record(ctx context.Context, uid, roundID, agent, epic string, r
 	}
 	if serr := e.Store.SaveDecision(ctx, d); serr != nil && e.Log != nil {
 		e.Log.Warn("save decision", "err", serr)
+	}
+}
+
+// emit records a domain event (published to Pub/Sub by the outbox).
+func (e *Engine) emit(ctx context.Context, typ, aggregate, uid string, payload any) {
+	if err := e.Store.Emit(ctx, typ, aggregate, uid, payload); err != nil && e.Log != nil {
+		e.Log.Warn("emit event", "type", typ, "err", err)
 	}
 }
 
@@ -1051,6 +1060,8 @@ func (e *Engine) liveOpen(ctx context.Context, uid string, b brokers.Client, pol
 		return v, err
 	}
 	r.LiveStatus, r.LiveDealID, r.LiveSize, r.LiveRisk, r.LiveEntry = "open", x.DealID, v.Size, v.RiskAcct, x.ExecutedPrice
+	e.emit(ctx, store.EvPositionOpened, r.ID, uid, map[string]any{"epic": r.Epic, "team": w.Team, "deal_id": x.DealID,
+		"size": v.Size, "entry": x.ExecutedPrice, "stop": w.Stop, "target": w.Target, "risk_pct": v.RiskPct})
 	r.LiveNote = fmt.Sprintf("risking %.2f %s (%.2f%%), slippage %s", v.RiskAcct, v.Currency, v.RiskPct, num(x.Slippage))
 	if len(overrides) > 0 {
 		r.LiveNote += "; approved over " + strings.Join(overrides, " and ")
@@ -1154,4 +1165,31 @@ func (e *Engine) announce(ctx context.Context, uid string, r *store.Round, props
 		text += " (" + r.LiveNote + ")"
 	}
 	e.publish(ctx, uid, "autopilot_round", title, text, r.Epic)
+}
+
+// budgetEvents emits budget.threshold.reached once a month per provider
+// when its spend passes 80% of its monthly budget.
+func (e *Engine) budgetEvents(ctx context.Context, uid string, l Lineup, now time.Time) {
+	month := now.UTC().Format("2006-01")
+	var sent map[string]string
+	_, _ = e.Store.Setting(ctx, uid, "autopilot_budget_events", &sent)
+	if sent == nil {
+		sent = map[string]string{}
+	}
+	changed := false
+	for p, budget := range l.Budgets {
+		if budget <= 0 || sent[p] == month {
+			continue
+		}
+		spent, err := e.Store.ProviderCost(ctx, p, ai.MonthStart(now))
+		if err != nil || spent < 0.8*budget {
+			continue
+		}
+		e.emit(ctx, store.EvBudgetThreshold, p, uid, map[string]any{"provider": p, "spent_usd": round(spent, 2),
+			"budget_usd": budget, "month": month})
+		sent[p], changed = month, true
+	}
+	if changed {
+		_ = e.Store.PutSetting(ctx, uid, "autopilot_budget_events", sent)
+	}
 }

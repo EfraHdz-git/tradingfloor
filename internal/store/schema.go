@@ -525,4 +525,26 @@ ALTER TABLE proposals ADD COLUMN init_target REAL NOT NULL DEFAULT 0;
 ALTER TABLE proposals ADD COLUMN peak_progress REAL NOT NULL DEFAULT 0;
 ALTER TABLE proposals ADD COLUMN triggers TEXT NOT NULL DEFAULT '';
 `,
+	// 20: transactional outbox for domain events (published to Pub/Sub) and
+	// the record of events a consumer already handled (idempotency).
+	`
+CREATE TABLE outbox (
+    id           TEXT PRIMARY KEY,
+    type         TEXT NOT NULL,
+    aggregate_id TEXT NOT NULL DEFAULT '',
+    user_id      TEXT NOT NULL DEFAULT '',
+    payload      TEXT NOT NULL,                     -- JSON
+    created_at   INTEGER NOT NULL,
+    published_at INTEGER,
+    attempts     INTEGER NOT NULL DEFAULT 0,
+    last_error   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX outbox_pending ON outbox(published_at, created_at);
+
+CREATE TABLE processed_events (
+    event_id     TEXT PRIMARY KEY,
+    consumer     TEXT NOT NULL,
+    processed_at INTEGER NOT NULL
+);
+`,
 }
