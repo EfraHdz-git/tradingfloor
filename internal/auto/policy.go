@@ -37,6 +37,11 @@ type Policy struct {
 	AIMonthlyBudgetUSD    float64            `json:"ai_monthly_budget_usd"`
 	DiscoveryEveryMinutes int                `json:"discovery_every_minutes"` // screening cadence
 	Timezone              string             `json:"timezone"`
+	// New trades are looked for only inside this local window (it may wrap
+	// past midnight). Open positions are managed at any hour.
+	EntryWindowStart  string `json:"entry_window_start"`  // "22:00"
+	EntryWindowEnd    string `json:"entry_window_end"`    // "11:00"
+	ScoutEveryMinutes int    `json:"scout_every_minutes"` // cheap full scan of all markets
 }
 
 var DefaultMarkets = []string{"NATURALGAS", "OIL_CRUDE", "GOLD", "SILVER", "COPPER", "US100", "US500",
@@ -47,7 +52,8 @@ func DefaultPolicy() Policy {
 	return Policy{MaxMarginPct: 50, MaxDailyLossPct: 5, MaxRiskPerTradePct: 2, MaxAggregateRiskPct: 5,
 		MaxCorrelatedRiskPct: 3, MaxPilotDrawdownPct: 20, MinRewardRisk: 1.0, MaxSpreadOfStopPct: 25,
 		InstrumentSizes: map[string]float64{}, Markets: DefaultMarkets, AIMonthlyBudgetUSD: 15,
-		DiscoveryEveryMinutes: 15, Timezone: "America/Mexico_City"}
+		DiscoveryEveryMinutes: 15, Timezone: "America/Mexico_City",
+		EntryWindowStart: "22:00", EntryWindowEnd: "11:00", ScoutEveryMinutes: 60}
 }
 
 // State is the autopilot's switch and pilot bookkeeping.
@@ -114,4 +120,38 @@ func TradingHours(t time.Time) bool {
 		return t.Hour() < 19
 	}
 	return t.Hour() != 22
+}
+
+// InEntryWindow reports whether t is inside the policy's local entry window
+// (and inside broker trading hours). An empty window means always.
+func (p Policy) InEntryWindow(t time.Time) bool {
+	if !TradingHours(t) {
+		return false
+	}
+	if p.EntryWindowStart == "" || p.EntryWindowEnd == "" {
+		return true
+	}
+	loc, err := time.LoadLocation(p.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	start, e1 := minutesOfDay(p.EntryWindowStart)
+	end, e2 := minutesOfDay(p.EntryWindowEnd)
+	if e1 != nil || e2 != nil || start == end {
+		return true
+	}
+	lt := t.In(loc)
+	m := lt.Hour()*60 + lt.Minute()
+	if start < end {
+		return m >= start && m < end
+	}
+	return m >= start || m < end // wraps past midnight
+}
+
+func minutesOfDay(s string) (int, error) {
+	t, err := time.Parse("15:04", s)
+	if err != nil {
+		return 0, err
+	}
+	return t.Hour()*60 + t.Minute(), nil
 }

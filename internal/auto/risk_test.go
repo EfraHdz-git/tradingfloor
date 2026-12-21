@@ -204,3 +204,21 @@ func TestTradingHours(t *testing.T) {
 		}
 	}
 }
+
+func TestEntryWindow(t *testing.T) {
+	pol := DefaultPolicy() // 22:00-11:00 Mexico City (UTC-6)
+	cases := map[string]bool{
+		"2026-12-21T03:59:00Z": false, // Sun 21:59 MX
+		"2026-12-21T04:00:00Z": true,  // Sun 22:00 MX
+		"2026-12-21T14:30:00Z": true,  // Mon 08:30 MX, New York open
+		"2026-12-21T17:00:00Z": false, // Mon 11:00 MX
+		"2026-12-25T16:59:00Z": true,  // Fri 10:59 MX
+		"2026-12-26T05:00:00Z": false, // Fri 23:00 MX: broker closed (Saturday UTC)
+	}
+	for s, want := range cases {
+		tm, _ := time.Parse(time.RFC3339, s)
+		if got := pol.InEntryWindow(tm); got != want {
+			t.Errorf("%s: got %v want %v", s, got, want)
+		}
+	}
+}
