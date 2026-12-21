@@ -105,7 +105,8 @@ func (g *Gemini) bearer(ctx context.Context) (string, error) {
 	return tok, nil
 }
 
-func (g *Gemini) Decide(ctx context.Context, system, prompt string) (*Decision, Usage, error) {
+// GenerateJSON asks for JSON matching schema and returns the raw answer.
+func (g *Gemini) GenerateJSON(ctx context.Context, system, prompt string, schema map[string]any) (json.RawMessage, Usage, error) {
 	tok, err := g.bearer(ctx)
 	if err != nil {
 		return nil, Usage{}, err
@@ -113,7 +114,7 @@ func (g *Gemini) Decide(ctx context.Context, system, prompt string) (*Decision, 
 	body, _ := json.Marshal(map[string]any{
 		"systemInstruction": map[string]any{"parts": []map[string]string{{"text": system}}},
 		"contents":          []map[string]any{{"role": "user", "parts": []map[string]string{{"text": prompt}}}},
-		"generationConfig": map[string]any{"responseMimeType": "application/json", "responseSchema": responseSchema,
+		"generationConfig": map[string]any{"responseMimeType": "application/json", "responseSchema": schema,
 			"maxOutputTokens": 8192},
 	})
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, g.endpoint, bytes.NewReader(body))
@@ -160,8 +161,16 @@ func (g *Gemini) Decide(ctx context.Context, system, prompt string) (*Decision, 
 			text += p.Text
 		}
 	}
+	return json.RawMessage(text), u, nil
+}
+
+func (g *Gemini) Decide(ctx context.Context, system, prompt string) (*Decision, Usage, error) {
+	raw, u, err := g.GenerateJSON(ctx, system, prompt, responseSchema)
+	if err != nil {
+		return nil, u, err
+	}
 	var d Decision
-	if err := json.Unmarshal([]byte(text), &d); err != nil {
+	if err := json.Unmarshal(raw, &d); err != nil {
 		return nil, u, fmt.Errorf("gemini: answer is not the expected JSON: %w", err)
 	}
 	return &d, u, nil

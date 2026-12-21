@@ -209,3 +209,7 @@ func TestStopBeforeTargetAndTimeLimit(t *testing.T) {
 		t.Fatal("time limit not applied")
 	}
 }
+
+func (f *fakeBroker) Preferences(context.Context) (*capital.Preferences, error) {
+	return &capital.Preferences{Leverages: map[string]int{"COMMODITIES": 20}}, nil
+}

@@ -544,3 +544,7 @@ func TestLimitOverrideWithPasskey(t *testing.T) {
 		t.Fatalf("halt overridden: %v", err)
 	}
 }
+
+func (f *fakeBroker) Preferences(context.Context) (*capital.Preferences, error) {
+	return &capital.Preferences{Leverages: map[string]int{"COMMODITIES": 20}}, nil
+}

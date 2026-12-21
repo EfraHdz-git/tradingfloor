@@ -1,0 +1,168 @@
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
+)
+
+var schema = map[string]any{
+	"type":                 "object",
+	"properties":           map[string]any{"action": map[string]any{"type": "string"}},
+	"required":             []string{"action"},
+	"additionalProperties": false,
+}
+
+type fakeProvider struct {
+	name  string
+	raw   string
+	err   error
+	calls int
+}
+
+func (f *fakeProvider) Name() string { return f.name }
+func (f *fakeProvider) Generate(ctx context.Context, model, effort string, req Request) (json.RawMessage, Usage, error) {
+	f.calls++
+	return json.RawMessage(f.raw), Usage{In: 1000, Out: 500}, f.err
+}
+
+func TestCost(t *testing.T) {
+	got := Cost("claude-opus-5-5", Usage{In: 10000, CachedIn: 4000, Out: 2000})
+	want := (6000*4.0 + 4000*0.20 + 2000*20.0) / 1e6
+	if math.Abs(got-want) > 1e-12 {
+		t.Fatalf("cost %v want %v", got, want)
+	}
+}
+
+func TestGatewayBudgetAndValidation(t *testing.T) {
+	fp := &fakeProvider{name: "openai", raw: `{"action":"NONE"}`}
+	g := NewGateway(fp)
+	g.Budgets["openai"] = 10
+	spent := 9.99
+	g.Spend = func(ctx context.Context, p string, since time.Time) (float64, error) { return spent, nil }
+	r := Route{Provider: "openai", Model: "gpt-6.2-sol", Effort: EffortLow}
+
+	res, err := g.Call(context.Background(), r, Request{Schema: schema})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.CostUSD <= 0 || string(res.JSON) != `{"action":"NONE"}` {
+		t.Fatalf("bad result %+v", res)
+	}
+	spent = 10
+	if _, err := g.Call(context.Background(), r, Request{}); !errors.Is(err, ErrBudget) {
+		t.Fatalf("want budget error, got %v", err)
+	}
+	if fp.calls != 1 {
+		t.Fatalf("provider called %d times, want 1", fp.calls)
+	}
+	if _, err := g.Call(context.Background(), Route{Provider: "anthropic", Model: "claude-opus-5-5"}, Request{}); !errors.Is(err, ErrNoProvider) {
+		t.Fatalf("want no-provider error, got %v", err)
+	}
+	if _, err := g.Call(context.Background(), Route{Provider: "openai", Model: "mystery"}, Request{}); err == nil {
+		t.Fatal("unpriced model must be refused")
+	}
+	spent = 0
+	fp.raw = "not json"
+	res, err = g.Call(context.Background(), r, Request{})
+	if err == nil || res.CostUSD == 0 {
+		t.Fatalf("invalid JSON must fail but still report cost: %v %+v", err, res)
+	}
+}
+
+func TestOpenAI(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/responses" || r.Header.Get("Authorization") != "Bearer k" {
+			t.Errorf("bad request %s %q", r.URL.Path, r.Header.Get("Authorization"))
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		io.WriteString(w, `{"status":"completed","output":[{"type":"reasoning"},{"type":"message","content":[{"type":"output_text","text":"{\"action\":\"BUY\"}"}]}],
+		 "usage":{"input_tokens":1200,"output_tokens":300,"input_tokens_details":{"cached_tokens":200}}}`)
+	}))
+	defer srv.Close()
+	o := NewOpenAI("k")
+	o.BaseURL = srv.URL
+	raw, u, err := o.Generate(context.Background(), "gpt-6.3-astra", "high", Request{System: "s", Prompt: "p", Schema: schema, MaxTokens: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `{"action":"BUY"}` || u != (Usage{In: 1200, CachedIn: 200, Out: 300}) {
+		t.Fatalf("got %s %+v", raw, u)
+	}
+	if got["reasoning"].(map[string]any)["effort"] != "high" || got["instructions"] != "s" {
+		t.Fatalf("request %v", got)
+	}
+	f := got["text"].(map[string]any)["format"].(map[string]any)
+	if f["type"] != "json_schema" || f["strict"] != true {
+		t.Fatalf("format %v", f)
+	}
+}
+
+func TestGemini(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/models/gemini-3.5-flash:generateContent") {
+			t.Errorf("path %s", r.URL.Path)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		io.WriteString(w, `{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"hmm","thought":true},{"text":"{\"action\":\"SELL\"}"}]}}],
+		 "usageMetadata":{"promptTokenCount":800,"candidatesTokenCount":50,"thoughtsTokenCount":150}}`)
+	}))
+	defer srv.Close()
+	g := NewGemini("p")
+	g.Endpoint = srv.URL
+	g.TokenFn = func(context.Context) (string, time.Duration, error) { return "t", time.Hour, nil }
+	raw, u, err := g.Generate(context.Background(), "gemini-3.5-flash", "low", Request{Schema: schema, MaxTokens: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `{"action":"SELL"}` || u.Out != 200 || u.In != 800 {
+		t.Fatalf("got %s %+v", raw, u)
+	}
+	gc := got["generationConfig"].(map[string]any)
+	if gc["thinkingConfig"].(map[string]any)["thinkingLevel"] != "low" || gc["responseJsonSchema"] == nil {
+		t.Fatalf("config %v", gc)
+	}
+}
+
+func TestAnthropic(t *testing.T) {
+	var got map[string]any
+	var beta string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		beta = r.Header.Get("anthropic-beta")
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"claude-opus-5-5","stop_reason":"end_turn",
+		 "content":[{"type":"thinking","thinking":"","signature":"x"},{"type":"text","text":"{\"action\":\"NONE\"}"}],
+		 "usage":{"input_tokens":100,"cache_read_input_tokens":900,"cache_creation_input_tokens":0,"output_tokens":400}}`)
+	}))
+	defer srv.Close()
+	a := NewAnthropic("k", option.WithBaseURL(srv.URL), option.WithMaxRetries(0))
+	raw, u, err := a.Generate(context.Background(), "claude-opus-5-5", "medium", Request{System: "s", Prompt: "p", Schema: schema, MaxTokens: 2000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `{"action":"NONE"}` || u != (Usage{In: 1000, CachedIn: 900, Out: 400}) {
+		t.Fatalf("got %s %+v", raw, u)
+	}
+	oc := got["output_config"].(map[string]any)
+	if oc["effort"] != "medium" || oc["format"].(map[string]any)["type"] != "json_schema" {
+		t.Fatalf("output_config %v", oc)
+	}
+	if _, ok := got["thinking"]; ok {
+		t.Fatal("thinking must be left unset on Opus 5.5")
+	}
+	if got["fallbacks"] != "default" || !strings.Contains(beta, "server-side-fallback") {
+		t.Fatalf("fallbacks %v beta %q", got["fallbacks"], beta)
+	}
+}

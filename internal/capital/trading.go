@@ -26,6 +26,46 @@ type MarketRules struct {
 	MarketStatus     string  `json:"market_status"`
 	Decimals         int     `json:"price_decimals"`
 	TrailingAllowed  bool    `json:"trailing_stops_allowed"`
+	Type             string  `json:"type"` // COMMODITIES, CURRENCIES, INDICES, SHARES, CRYPTOCURRENCIES
+}
+
+// Preferences are the account's trading mode and leverage per asset class.
+type Preferences struct {
+	HedgingMode bool           `json:"hedging_mode"`
+	Leverages   map[string]int `json:"leverages"` // asset class -> current leverage, e.g. COMMODITIES: 20
+}
+
+// Preferences returns the account's current leverages (what Capital.com
+// actually uses for margin, rather than the market's default margin factor).
+func (c *Client) Preferences(ctx context.Context) (*Preferences, error) {
+	var r struct {
+		HedgingMode bool `json:"hedgingMode"`
+		Leverages   map[string]struct {
+			Current int `json:"current"`
+		} `json:"leverages"`
+	}
+	if err := c.get(ctx, "/api/v1/accounts/preferences", nil, &r); err != nil {
+		return nil, err
+	}
+	p := &Preferences{HedgingMode: r.HedgingMode, Leverages: map[string]int{}}
+	for k, v := range r.Leverages {
+		if v.Current > 0 {
+			p.Leverages[k] = v.Current
+		}
+	}
+	return p, nil
+}
+
+// MarginPct is the margin requirement in % of notional for this market on
+// this account: 100/leverage when the account sets one for the asset class,
+// otherwise the market's default margin factor.
+func MarginPct(m *MarketRules, p *Preferences) float64 {
+	if p != nil && m.Type != "" {
+		if lev := p.Leverages[m.Type]; lev > 0 {
+			return 100 / float64(lev)
+		}
+	}
+	return m.MarginFactor
 }
 
 type ruleValue struct {
@@ -36,9 +76,9 @@ type ruleValue struct {
 func (c *Client) Market(ctx context.Context, epic string) (*MarketRules, error) {
 	var r struct {
 		Instrument struct {
-			Epic, Name, Currency string
-			MarginFactor         float64 `json:"marginFactor"`
-			MarginFactorUnit     string  `json:"marginFactorUnit"`
+			Epic, Name, Currency, Type string
+			MarginFactor               float64 `json:"marginFactor"`
+			MarginFactorUnit           string  `json:"marginFactorUnit"`
 		} `json:"instrument"`
 		DealingRules struct {
 			MinDealSize             ruleValue `json:"minDealSize"`
@@ -62,7 +102,7 @@ func (c *Client) Market(ctx context.Context, epic string) (*MarketRules, error) 
 		MaxDealSize: r.DealingRules.MaxDealSize.Value, MinSizeIncrement: r.DealingRules.MinSizeIncrement.Value,
 		MinStopDistance: r.DealingRules.MinStopOrProfitDistance.Value, StopDistanceUnit: r.DealingRules.MinStopOrProfitDistance.Unit,
 		Bid: r.Snapshot.Bid, Offer: r.Snapshot.Offer, MarketStatus: r.Snapshot.MarketStatus, Decimals: r.Snapshot.DecimalPlacesFactor,
-		TrailingAllowed: r.DealingRules.TrailingStopsPreference != "NOT_AVAILABLE"}
+		TrailingAllowed: r.DealingRules.TrailingStopsPreference != "NOT_AVAILABLE", Type: r.Instrument.Type}
 	if r.Instrument.MarginFactorUnit != "" && r.Instrument.MarginFactorUnit != "PERCENTAGE" {
 		m.MarginFactor = 0 // unknown unit: margin is not estimated
 	}

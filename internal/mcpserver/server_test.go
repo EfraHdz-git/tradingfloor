@@ -220,3 +220,7 @@ func TestIndicatorsAndScanRun(t *testing.T) {
 func (f *fakeBroker) SetTrailing(context.Context, string, float64, *float64) (*capital.Confirmation, error) {
 	return nil, nil
 }
+
+func (f *fakeBroker) Preferences(context.Context) (*capital.Preferences, error) {
+	return &capital.Preferences{Leverages: map[string]int{"COMMODITIES": 20}}, nil
+}

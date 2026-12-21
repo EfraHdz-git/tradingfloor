@@ -165,3 +165,7 @@ func TestCurrencies(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func (f *fake) Preferences(context.Context) (*capital.Preferences, error) {
+	return &capital.Preferences{Leverages: map[string]int{"COMMODITIES": 20}}, nil
+}

@@ -1,0 +1,295 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// Candidate is one trade idea moving through the autopilot state machine.
+type Candidate struct {
+	ID         string     `json:"id"`
+	UserID     string     `json:"-"`
+	Source     string     `json:"source"`
+	Epic       string     `json:"epic"`
+	Direction  string     `json:"direction"`
+	Strategy   string     `json:"strategy"`
+	EntryMin   float64    `json:"entry_min"`
+	EntryMax   float64    `json:"entry_max"`
+	Stop       float64    `json:"stop"`
+	Target     float64    `json:"target"`
+	Rationale  string     `json:"rationale"`
+	Status     string     `json:"status"`
+	Reviews    int        `json:"reviews"`
+	MaxReviews int        `json:"max_reviews"`
+	NextAt     *time.Time `json:"next_at,omitempty"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	LastReason string     `json:"last_reason,omitempty"`
+	Size       *float64   `json:"size,omitempty"`
+	DealID     string     `json:"deal_id,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+	Version    int        `json:"-"`
+}
+
+var ErrConflict = errors.New("changed by someone else; reload")
+
+func (s *Store) CreateCandidate(ctx context.Context, c *Candidate) error {
+	now := s.now()
+	if c.ID == "" {
+		c.ID = NewID("tc")
+	}
+	c.CreatedAt, c.UpdatedAt, c.Version = now.UTC(), now.UTC(), 1
+	_, err := s.db.ExecContext(ctx, `INSERT INTO candidates (id, user_id, source, epic, direction, strategy, entry_min, entry_max,
+		stop, target, rationale, status, reviews, max_reviews, next_at, expires_at, last_reason, created_at, updated_at, version)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+		c.ID, c.UserID, c.Source, c.Epic, c.Direction, c.Strategy, c.EntryMin, c.EntryMax, c.Stop, c.Target, c.Rationale,
+		c.Status, c.Reviews, c.MaxReviews, unix(c.NextAt), c.ExpiresAt.Unix(), c.LastReason, now.Unix(), now.Unix())
+	return err
+}
+
+// UpdateCandidate saves c if nobody changed it since it was read (version check).
+func (s *Store) UpdateCandidate(ctx context.Context, c *Candidate) error {
+	now := s.now()
+	res, err := s.db.ExecContext(ctx, `UPDATE candidates SET entry_min = ?, entry_max = ?, stop = ?, target = ?, status = ?,
+		reviews = ?, next_at = ?, expires_at = ?, last_reason = ?, size = ?, deal_id = ?, updated_at = ?, version = version + 1
+		WHERE id = ? AND version = ?`,
+		c.EntryMin, c.EntryMax, c.Stop, c.Target, c.Status, c.Reviews, unix(c.NextAt), c.ExpiresAt.Unix(), c.LastReason,
+		c.Size, nullable(c.DealID), now.Unix(), c.ID, c.Version)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrConflict
+	}
+	c.Version++
+	c.UpdatedAt = now.UTC()
+	return nil
+}
+
+func scanCandidate(rs interface{ Scan(...any) error }) (*Candidate, error) {
+	var c Candidate
+	var next sql.NullInt64
+	var size sql.NullFloat64
+	var deal sql.NullString
+	var exp, created, updated int64
+	if err := rs.Scan(&c.ID, &c.UserID, &c.Source, &c.Epic, &c.Direction, &c.Strategy, &c.EntryMin, &c.EntryMax, &c.Stop,
+		&c.Target, &c.Rationale, &c.Status, &c.Reviews, &c.MaxReviews, &next, &exp, &c.LastReason, &size, &deal, &created,
+		&updated, &c.Version); err != nil {
+		return nil, err
+	}
+	if next.Valid {
+		t := time.Unix(next.Int64, 0).UTC()
+		c.NextAt = &t
+	}
+	if size.Valid {
+		c.Size = &size.Float64
+	}
+	c.DealID = deal.String
+	c.ExpiresAt, c.CreatedAt, c.UpdatedAt = time.Unix(exp, 0).UTC(), time.Unix(created, 0).UTC(), time.Unix(updated, 0).UTC()
+	return &c, nil
+}
+
+const candidateCols = `id, user_id, source, epic, direction, strategy, entry_min, entry_max, stop, target, rationale, status,
+	reviews, max_reviews, next_at, expires_at, last_reason, size, deal_id, created_at, updated_at, version`
+
+func (s *Store) Candidate(ctx context.Context, id string) (*Candidate, error) {
+	c, err := scanCandidate(s.db.QueryRowContext(ctx, `SELECT `+candidateCols+` FROM candidates WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return c, err
+}
+
+// Candidates lists a user's candidates; statuses empty means all. Newest first.
+func (s *Store) Candidates(ctx context.Context, userID string, statuses []string, limit int) ([]*Candidate, error) {
+	q := `SELECT ` + candidateCols + ` FROM candidates WHERE user_id = ?`
+	args := []any{userID}
+	if len(statuses) > 0 {
+		q += ` AND status IN (?` + repeat(",?", len(statuses)-1) + `)`
+		for _, st := range statuses {
+			args = append(args, st)
+		}
+	}
+	q += ` ORDER BY created_at DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Candidate
+	for rows.Next() {
+		c, err := scanCandidate(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func repeat(s string, n int) string {
+	out := ""
+	for i := 0; i < n; i++ {
+		out += s
+	}
+	return out
+}
+
+// AgentDecision is one model call (for audit, cost and evaluation).
+type AgentDecision struct {
+	ID            string    `json:"id"`
+	UserID        string    `json:"-"`
+	CandidateID   string    `json:"candidate_id,omitempty"`
+	Agent         string    `json:"agent"`
+	Epic          string    `json:"epic,omitempty"`
+	Provider      string    `json:"provider"`
+	Model         string    `json:"model"`
+	PromptVersion string    `json:"prompt_version"`
+	Verdict       string    `json:"verdict,omitempty"`
+	Output        any       `json:"output,omitempty"`
+	InTokens      int       `json:"in_tokens"`
+	OutTokens     int       `json:"out_tokens"`
+	CostUSD       float64   `json:"cost_usd"`
+	LatencyMs     int64     `json:"latency_ms"`
+	Status        string    `json:"status"`
+	Error         string    `json:"error,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+func (s *Store) SaveDecision(ctx context.Context, d *AgentDecision) error {
+	if d.ID == "" {
+		d.ID = NewID("dec")
+	}
+	d.CreatedAt = s.now().UTC()
+	out, _ := json.Marshal(d.Output)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_decisions (id, user_id, candidate_id, agent, epic, provider, model,
+		prompt_version, verdict, output, in_tokens, out_tokens, cost_usd, latency_ms, status, error, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.UserID, nullable(d.CandidateID), d.Agent, d.Epic, d.Provider, d.Model, d.PromptVersion, d.Verdict, string(out),
+		d.InTokens, d.OutTokens, d.CostUSD, d.LatencyMs, d.Status, d.Error, d.CreatedAt.Unix())
+	return err
+}
+
+// Decisions lists model calls since t, newest first.
+func (s *Store) Decisions(ctx context.Context, userID string, since time.Time, limit int) ([]AgentDecision, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, COALESCE(candidate_id, ''), agent, epic, provider, model, prompt_version,
+		verdict, output, in_tokens, out_tokens, cost_usd, latency_ms, status, error, created_at FROM agent_decisions
+		WHERE user_id = ? AND created_at >= ? ORDER BY created_at DESC LIMIT ?`, userID, since.Unix(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AgentDecision
+	for rows.Next() {
+		var d AgentDecision
+		var o string
+		var created int64
+		if err := rows.Scan(&d.ID, &d.CandidateID, &d.Agent, &d.Epic, &d.Provider, &d.Model, &d.PromptVersion, &d.Verdict, &o,
+			&d.InTokens, &d.OutTokens, &d.CostUSD, &d.LatencyMs, &d.Status, &d.Error, &created); err != nil {
+			return nil, err
+		}
+		var m map[string]any
+		_ = json.Unmarshal([]byte(o), &m)
+		d.Output, d.CreatedAt = m, time.Unix(created, 0).UTC()
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// AICost is the model spend since t.
+func (s *Store) AICost(ctx context.Context, userID string, since time.Time) (float64, int, error) {
+	var c sql.NullFloat64
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT SUM(cost_usd), COUNT(*) FROM agent_decisions WHERE user_id = ? AND created_at >= ?`,
+		userID, since.Unix()).Scan(&c, &n)
+	return c.Float64, n, err
+}
+
+// Execution is one broker operation by the execution service.
+type Execution struct {
+	ID             string    `json:"id"`
+	Key            string    `json:"idempotency_key"`
+	UserID         string    `json:"-"`
+	CandidateID    string    `json:"candidate_id,omitempty"`
+	Action         string    `json:"action"`
+	Epic           string    `json:"epic"`
+	Request        any       `json:"request"`
+	Status         string    `json:"status"`
+	DealID         string    `json:"deal_id,omitempty"`
+	RequestedPrice float64   `json:"requested_price,omitempty"`
+	ExecutedPrice  float64   `json:"executed_price,omitempty"`
+	Slippage       float64   `json:"slippage,omitempty"`
+	BrokerMs       int64     `json:"broker_ms,omitempty"`
+	Error          string    `json:"error,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+var ErrDuplicate = errors.New("this operation was already requested")
+
+// StartExecution records an operation before it is sent; the unique
+// idempotency key makes a second attempt fail instead of trading twice.
+func (s *Store) StartExecution(ctx context.Context, e *Execution) error {
+	now := s.now()
+	e.ID, e.Status, e.CreatedAt, e.UpdatedAt = NewID("exec"), "sending", now.UTC(), now.UTC()
+	req, _ := json.Marshal(e.Request)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO executions (id, idempotency_key, user_id, candidate_id, action, epic, request,
+		status, requested_price, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'sending', ?, ?, ?)`,
+		e.ID, e.Key, e.UserID, nullable(e.CandidateID), e.Action, e.Epic, string(req), e.RequestedPrice, now.Unix(), now.Unix())
+	if err != nil && isUnique(err) {
+		return ErrDuplicate
+	}
+	return err
+}
+
+func isUnique(err error) bool {
+	return err != nil && (contains(err.Error(), "UNIQUE") || contains(err.Error(), "constraint"))
+}
+
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) FinishExecution(ctx context.Context, e *Execution) error {
+	e.UpdatedAt = s.now().UTC()
+	_, err := s.db.ExecContext(ctx, `UPDATE executions SET status = ?, deal_id = ?, executed_price = ?, slippage = ?, broker_ms = ?,
+		error = ?, updated_at = ? WHERE id = ?`, e.Status, nullable(e.DealID), e.ExecutedPrice, e.Slippage, e.BrokerMs, e.Error,
+		e.UpdatedAt.Unix(), e.ID)
+	return err
+}
+
+// Executions lists recent broker operations, newest first.
+func (s *Store) Executions(ctx context.Context, userID string, limit int) ([]Execution, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, idempotency_key, COALESCE(candidate_id, ''), action, epic, request, status,
+		COALESCE(deal_id, ''), COALESCE(requested_price, 0), COALESCE(executed_price, 0), COALESCE(slippage, 0),
+		COALESCE(broker_ms, 0), error, created_at, updated_at FROM executions WHERE user_id = ? ORDER BY created_at DESC LIMIT ?`,
+		userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Execution
+	for rows.Next() {
+		var e Execution
+		var req string
+		var c, u int64
+		if err := rows.Scan(&e.ID, &e.Key, &e.CandidateID, &e.Action, &e.Epic, &req, &e.Status, &e.DealID, &e.RequestedPrice,
+			&e.ExecutedPrice, &e.Slippage, &e.BrokerMs, &e.Error, &c, &u); err != nil {
+			return nil, err
+		}
+		var m map[string]any
+		_ = json.Unmarshal([]byte(req), &m)
+		e.Request, e.CreatedAt, e.UpdatedAt = m, time.Unix(c, 0).UTC(), time.Unix(u, 0).UTC()
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

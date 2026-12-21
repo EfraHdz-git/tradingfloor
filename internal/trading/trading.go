@@ -376,8 +376,9 @@ func (s *Service) RequestTrade(ctx context.Context, userID, epic, direction stri
 	if fxErr != nil {
 		p.Warnings = append(p.Warnings, "Margin and risk could not be converted to "+acct.Currency+": "+fxErr.Error())
 	}
-	if m.MarginFactor > 0 {
-		margin := size * price * m.MarginFactor / 100
+	prefs, _ := b.Preferences(ctx) // the account's real leverage; falls back to the market default
+	if mp := capital.MarginPct(m, prefs); mp > 0 {
+		margin := size * price * mp / 100
 		line := fmt.Sprintf("Estimated margin: %.2f %s", margin, m.Currency)
 		if fxErr == nil {
 			marginAcct := margin * rate

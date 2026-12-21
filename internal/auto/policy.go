@@ -1,0 +1,117 @@
+// Package auto is TradingBud V2's autopilot: AI agents discover and confirm
+// trades, a deterministic Risk Engine sizes and authorizes them, and the
+// Execution Service (the only part of the autopilot that writes to the
+// broker) places them with a mandatory stop and target. Agents own market
+// intelligence, the Risk Engine owns financial limits, the Execution Service
+// owns broker operations.
+package auto
+
+import (
+	"context"
+	"time"
+
+	"github.com/EfraHdz-git/tradingbud/internal/store"
+)
+
+// Modes.
+const (
+	ModePaused = "PAUSED" // no new entries; existing protection stays at the broker
+	ModeLive   = "LIVE"   // automatic execution within the policy
+)
+
+// Policy is the user's risk budget. Agents can't change it; changing it
+// needs the passkey.
+type Policy struct {
+	MaxMarginPct          float64            `json:"max_margin_pct"`         // margin in use after the trade, % of equity
+	MaxDailyLossPct       float64            `json:"max_daily_loss_pct"`     // realized + unrealized today, % of balance
+	MaxRiskPerTradePct    float64            `json:"max_risk_per_trade_pct"` // loss at the stop, % of balance
+	MaxAggregateRiskPct   float64            `json:"max_aggregate_open_risk_pct"`
+	MaxCorrelatedRiskPct  float64            `json:"max_correlated_risk_pct"` // same-direction risk in one group
+	MaxPilotDrawdownPct   float64            `json:"max_pilot_drawdown_pct"`  // equity drop from the pilot start: pauses
+	MinRewardRisk         float64            `json:"min_reward_risk"`         // target distance / stop distance
+	MaxSpreadOfStopPct    float64            `json:"max_spread_of_stop_pct"`  // spread as % of the stop distance
+	MaxOpenPositions      int                `json:"max_open_positions"`      // 0 = no fixed limit
+	MaxTradesPerDay       int                `json:"max_trades_per_day"`      // 0 = unlimited
+	InstrumentSizes       map[string]float64 `json:"instrument_sizes"`        // user's size per market (a ceiling)
+	Markets               []string           `json:"markets"`
+	AIMonthlyBudgetUSD    float64            `json:"ai_monthly_budget_usd"`
+	DiscoveryEveryMinutes int                `json:"discovery_every_minutes"` // screening cadence
+	Timezone              string             `json:"timezone"`
+}
+
+var DefaultMarkets = []string{"NATURALGAS", "OIL_CRUDE", "GOLD", "SILVER", "COPPER", "US100", "US500",
+	"EURUSD", "GBPUSD", "USDJPY", "AUDUSD"}
+
+// DefaultPolicy is the user's V2 policy (2026-12-21).
+func DefaultPolicy() Policy {
+	return Policy{MaxMarginPct: 50, MaxDailyLossPct: 5, MaxRiskPerTradePct: 2, MaxAggregateRiskPct: 5,
+		MaxCorrelatedRiskPct: 3, MaxPilotDrawdownPct: 20, MinRewardRisk: 1.0, MaxSpreadOfStopPct: 25,
+		InstrumentSizes: map[string]float64{}, Markets: DefaultMarkets, AIMonthlyBudgetUSD: 15,
+		DiscoveryEveryMinutes: 15, Timezone: "America/Mexico_City"}
+}
+
+// State is the autopilot's switch and pilot bookkeeping.
+type State struct {
+	Mode         string    `json:"mode"`
+	Since        time.Time `json:"since"`
+	Reason       string    `json:"reason,omitempty"`
+	PilotEquity  float64   `json:"pilot_start_equity,omitempty"` // equity when LIVE was first switched on
+	LastScreenAt time.Time `json:"last_screen_at,omitempty"`
+}
+
+func loadPolicy(ctx context.Context, st *store.Store, uid string) (Policy, error) {
+	p := DefaultPolicy()
+	_, err := st.Setting(ctx, uid, "autopilot_policy", &p)
+	if p.InstrumentSizes == nil {
+		p.InstrumentSizes = map[string]float64{}
+	}
+	if len(p.Markets) == 0 {
+		p.Markets = DefaultMarkets
+	}
+	return p, err
+}
+
+func loadState(ctx context.Context, st *store.Store, uid string) (State, error) {
+	s := State{Mode: ModePaused}
+	_, err := st.Setting(ctx, uid, "autopilot_state", &s)
+	if s.Mode == "" {
+		s.Mode = ModePaused
+	}
+	return s, err
+}
+
+// Correlation groups: same-direction exposure inside a group is capped. For
+// USD pairs the direction is normalized to "long USD" or "short USD".
+var groups = map[string]string{
+	"US100": "us_indices", "US500": "us_indices",
+	"GOLD": "precious_metals", "SILVER": "precious_metals",
+	"EURUSD": "usd", "GBPUSD": "usd", "AUDUSD": "usd", "USDJPY": "usd",
+}
+
+// exposureSign is +1 or -1 for the group's common direction.
+func exposureSign(epic, direction string) float64 {
+	s := 1.0
+	if direction == "SELL" {
+		s = -1
+	}
+	if groups[epic] == "usd" && epic != "USDJPY" { // buying EURUSD is selling USD
+		s = -s
+	}
+	return s
+}
+
+// TradingHours is TradeLab's window for new entries: Sunday 23:00 UTC to
+// Friday 19:00 UTC (early Friday close: brokers raise weekend margins), with
+// the 22:00-23:00 UTC maintenance hour off on weekdays.
+func TradingHours(t time.Time) bool {
+	t = t.UTC()
+	switch t.Weekday() {
+	case time.Saturday:
+		return false
+	case time.Sunday:
+		return t.Hour() >= 23
+	case time.Friday:
+		return t.Hour() < 19
+	}
+	return t.Hour() != 22
+}

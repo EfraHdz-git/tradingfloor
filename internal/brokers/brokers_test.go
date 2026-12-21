@@ -110,3 +110,7 @@ func (f *fakeClient) UpdateLevels(context.Context, string, *float64, *float64) (
 func (f *fakeClient) SetTrailing(context.Context, string, float64, *float64) (*capital.Confirmation, error) {
 	return nil, nil
 }
+
+func (f *fakeClient) Preferences(context.Context) (*capital.Preferences, error) {
+	return &capital.Preferences{Leverages: map[string]int{"COMMODITIES": 20}}, nil
+}

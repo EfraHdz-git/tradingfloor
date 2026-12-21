@@ -261,4 +261,72 @@ CREATE TABLE shadow_trades (
 );
 CREATE INDEX shadow_open ON shadow_trades(status, epic);
 `,
+	// 9: V2 autopilot: trade candidates, every agent decision, every execution.
+	`
+CREATE TABLE candidates (
+    id           TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL REFERENCES users(id),
+    source       TEXT NOT NULL,                      -- discovery, chatgpt
+    epic         TEXT NOT NULL,
+    direction    TEXT NOT NULL CHECK (direction IN ('BUY', 'SELL')),
+    strategy     TEXT NOT NULL DEFAULT '',
+    entry_min    REAL NOT NULL,
+    entry_max    REAL NOT NULL,
+    stop         REAL NOT NULL,
+    target       REAL NOT NULL,
+    rationale    TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL,
+    reviews      INTEGER NOT NULL DEFAULT 0,
+    max_reviews  INTEGER NOT NULL DEFAULT 8,
+    next_at      INTEGER,                            -- next review or price check
+    expires_at   INTEGER NOT NULL,
+    last_reason  TEXT NOT NULL DEFAULT '',
+    size         REAL,
+    deal_id      TEXT,
+    created_at   INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    version      INTEGER NOT NULL DEFAULT 1           -- optimistic concurrency
+);
+CREATE INDEX candidates_status ON candidates(user_id, status, next_at);
+
+CREATE TABLE agent_decisions (
+    id             TEXT PRIMARY KEY,
+    user_id        TEXT NOT NULL,
+    candidate_id   TEXT,
+    agent          TEXT NOT NULL,                    -- discovery, confirmation, position_manager, review
+    epic           TEXT NOT NULL DEFAULT '',
+    provider       TEXT NOT NULL,
+    model          TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    verdict        TEXT NOT NULL DEFAULT '',
+    output         TEXT NOT NULL DEFAULT '{}',
+    in_tokens      INTEGER NOT NULL DEFAULT 0,
+    out_tokens     INTEGER NOT NULL DEFAULT 0,
+    cost_usd       REAL NOT NULL DEFAULT 0,
+    latency_ms     INTEGER NOT NULL DEFAULT 0,
+    status         TEXT NOT NULL,                    -- ok, invalid, error, blocked
+    error          TEXT NOT NULL DEFAULT '',
+    created_at     INTEGER NOT NULL
+);
+CREATE INDEX agent_decisions_time ON agent_decisions(user_id, created_at);
+
+CREATE TABLE executions (
+    id              TEXT PRIMARY KEY,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    user_id         TEXT NOT NULL,
+    candidate_id    TEXT,
+    action          TEXT NOT NULL,                   -- OPEN_POSITION, MODIFY_PROTECTION, CLOSE_POSITION
+    epic            TEXT NOT NULL,
+    request         TEXT NOT NULL,                   -- JSON
+    status          TEXT NOT NULL,                   -- sending, done, failed, reconciling, unknown
+    deal_id         TEXT,
+    requested_price REAL,
+    executed_price  REAL,
+    slippage        REAL,
+    broker_ms       INTEGER,
+    error           TEXT NOT NULL DEFAULT '',
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER NOT NULL
+);
+`,
 }
