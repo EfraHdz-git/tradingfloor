@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TradingBud console</title>
+<link rel="icon" href="/assets/logo.svg">
+<style>
+  :root { --bg: #F7F5F0; --panel: #FFFFFF; --line: #E4E0D8; --text: #161513; --muted: #6B6760; --accent: #2E5E4E; --soft: #EFEBE3; --neg: #9A3B2E; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
+  .brand img { width: 30px; height: 30px; }
+  .mode { font-weight: 650; padding: 3px 10px; border-radius: 99px; background: var(--soft); border: 1px solid var(--line); }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 24px; }
+  nav button { border: 1px solid var(--line); background: var(--panel); border-radius: 99px; padding: 6px 12px; cursor: pointer; font: inherit; color: var(--muted); }
+  nav button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+  main { padding: 0 24px 40px; }
+  section { display: none; } section.on { display: block; }
+  h2 { font-size: 20px; margin: 18px 0 6px; } h3 { font-size: 15px; margin: 18px 0 6px; color: var(--muted); font-weight: 600; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; margin-bottom: 10px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; position: sticky; top: 0; background: var(--panel); }
+  tr:last-child td { border-bottom: 0; }
+  td.n { text-align: right; } .pos { color: var(--accent); } .neg { color: var(--neg); }
+  .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  .kv div { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .kv b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .empty { padding: 12px; color: var(--muted); }
+  .err { padding: 40px 24px; }
+</style>
+</head>
+<body>
+<header><a class="brand" href="/"><img src="/assets/logo.svg" alt="">TradingBud console</a><span><span class="mode" id="mode">…</span> <small id="at"></small></span></header>
+<nav id="nav"></nav>
+<main id="main"><p class="empty">Loading…</p></main>
+<script>
+const SECTIONS = [
+  ["discovery", "Market discovery"], ["candidates", "Candidate pipeline"], ["executions", "Execution center"],
+  ["positions", "Live positions"], ["activity", "Agent activity"], ["evaluation", "Model evaluation"],
+  ["security", "AI security"], ["finops", "FinOps"], ["observability", "Observability"], ["risk", "Risk governance"]];
+
+function fmt(v) {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "number") return Number.isInteger(v) ? String(v) : (Math.abs(v) < 1 ? v.toFixed(4) : v.toFixed(2));
+  if (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v)) return v.startsWith("0001") ? "" : new Date(v).toLocaleString();
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+function table(rows, title) {
+  const wrap = document.createElement("div");
+  if (title) { const h = document.createElement("h3"); h.textContent = title; wrap.appendChild(h); }
+  const card = document.createElement("div"); card.className = "card";
+  if (!rows || !rows.length) { card.innerHTML = '<div class="empty">Nothing yet.</div>'; wrap.appendChild(card); return wrap; }
+  const cols = [...new Set(rows.flatMap(r => Object.keys(r)))].slice(0, 16);
+  const t = document.createElement("table"), hr = document.createElement("tr");
+  cols.forEach(c => { const th = document.createElement("th"); th.textContent = c.replaceAll("_", " "); hr.appendChild(th); });
+  const thead = document.createElement("thead"); thead.appendChild(hr); t.appendChild(thead);
+  const tb = document.createElement("tbody");
+  rows.forEach(r => {
+    const tr = document.createElement("tr");
+    cols.forEach(c => {
+      const td = document.createElement("td"), v = r[c];
+      td.textContent = fmt(v); td.title = td.textContent;
+      if (typeof v === "number") { td.className = "n"; if (/(^|_)r$|_r$|value/.test(c)) td.classList.add(v > 0 ? "pos" : v < 0 ? "neg" : ""); }
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  });
+  t.appendChild(tb); card.appendChild(t); wrap.appendChild(card); return wrap;
+}
+function kv(obj, title) {
+  const wrap = document.createElement("div");
+  if (title) { const h = document.createElement("h3"); h.textContent = title; wrap.appendChild(h); }
+  const g = document.createElement("div"); g.className = "kv";
+  Object.entries(obj || {}).forEach(([k, v]) => {
+    if (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length > 6) return;
+    const d = document.createElement("div"), b = document.createElement("b"); b.textContent = k.replaceAll("_", " ");
+    d.appendChild(b); d.appendChild(document.createTextNode(fmt(v))); g.appendChild(d);
+  });
+  wrap.appendChild(g); return wrap;
+}
+function render(d) {
+  document.getElementById("mode").textContent = d.mode;
+  document.getElementById("at").textContent = "updated " + new Date(d.generated_at).toLocaleTimeString();
+  const main = document.getElementById("main"); main.innerHTML = "";
+  const nav = document.getElementById("nav"); nav.innerHTML = "";
+  const show = id => { document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === id));
+    document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.id === id)); location.hash = id; };
+  SECTIONS.forEach(([id, name]) => {
+    const b = document.createElement("button"); b.textContent = name; b.dataset.id = id; b.onclick = () => show(id); nav.appendChild(b);
+    const s = document.createElement("section"); s.id = id; const h = document.createElement("h2"); h.textContent = name; s.appendChild(h);
+    const x = d[id];
+    switch (id) {
+      case "discovery":
+        s.appendChild(kv({regime_view_at: x.regime_at, last_screen_at: x.last_screen_at}));
+        s.appendChild(table(x.regimes, "Regime and bias (4-hourly)"));
+        s.appendChild(table(x.queued, "Queued rounds"));
+        s.appendChild(table(x.recent_rounds, "Recent rounds")); break;
+      case "positions": s.appendChild(table(x.live, "Live autopilot positions")); s.appendChild(table(x.paper, "Open paper positions")); break;
+      case "evaluation":
+        if (!x) { s.appendChild(table([], "")); break; }
+        s.appendChild(kv({season: x.season, historical_champion: x.historical_champion, seed: x.seed_champion, rounds: x.rounds, cost_usd: x.cost_usd}));
+        s.appendChild(table(x.teams, "Teams (paper, R after costs)"));
+        s.appendChild(table(x.baselines, "Non-AI baselines"));
+        s.appendChild(kv(x.committee, "Committee vs alternatives"));
+        s.appendChild(table(x.roles, "Per role and model"));
+        s.appendChild(table(Object.entries(x.evaluations || {}).map(([team, m]) => ({team, ...m, evaluated: (x.evaluated_decisions || {})[team]})), "Rubric scores (1-5)"));
+        break;
+      case "security": s.appendChild(kv({...x.verdicts_7d, estimated_cost_usd: x.estimated_cost_usd, max_latency_ms: x.max_latency_ms}, "Last 7 days"));
+        s.appendChild(table(x.flagged, "Flagged calls")); break;
+      case "finops": if (x) { s.appendChild(kv({total_ai_usd: x.total_ai_usd, model_armor_usd: x.model_armor_usd, rounds: x.rounds, cost_per_round_usd: x.cost_per_round_usd, cost_per_closed_trade_usd: x.cost_per_closed_trade_usd, cost_per_live_trade_usd: x.cost_per_live_trade_usd}, "Last 30 days"));
+        s.appendChild(table(x.month_to_date, "Month to date vs budget")); s.appendChild(table(x.by_provider, "By provider"));
+        s.appendChild(table(x.by_role, "By role")); s.appendChild(table(x.by_model, "By model")); s.appendChild(table(x.by_market, "By market")); } break;
+      case "observability": if (x) { s.appendChild(kv({model_error_or_timeout_pct: x.model_error_or_timeout_pct}, "Last 7 days")); s.appendChild(table(x.components, "Latency by component")); } break;
+      case "risk": s.appendChild(kv({mode: x.mode, since: x.since, reason: x.reason, pilot_start_equity: x.pilot_start_equity}));
+        s.appendChild(kv(x.policy, "Policy")); s.appendChild(table(x.awaiting_approval, "Waiting for your passkey"));
+        s.appendChild(table(x.refused_7d, "Risk Engine refusals (7 days)")); s.appendChild(table(x.spend, "AI spend vs budgets")); break;
+      default: s.appendChild(table(x, ""));
+    }
+    main.appendChild(s);
+  });
+  show((location.hash || "#discovery").slice(1));
+}
+fetch("/api/console", {credentials: "same-origin"}).then(r => {
+  if (r.status === 401) { location.href = "/signin?next=/console"; throw 0; }
+  if (r.status === 403) throw "Only the owner can see the console.";
+  return r.json();
+}).then(render).catch(e => { if (e) document.getElementById("main").innerHTML = '<p class="err">' + (typeof e === "string" ? e : "Could not load the console.") + "</p>"; });
+</script>
+</body>
+</html>

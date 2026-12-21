@@ -214,3 +214,55 @@ func (e *Engine) Dashboard(ctx context.Context, uid string) (*Dashboard, error) 
 	d.Week.PaperR, d.Week.LiveR, d.Week.CostUSD = round(d.Week.PaperR, 3), round(d.Week.LiveR, 3), round(d.Week.CostUSD, 4)
 	return d, nil
 }
+
+// Console is the owner's web dashboard data (spec §19), one section per area.
+func (e *Engine) Console(ctx context.Context, uid string) (map[string]any, error) {
+	st, err := e.Status(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"generated_at": e.now().UTC(), "mode": st.Mode}
+	var reg Regimes
+	_, _ = e.Store.Setting(ctx, uid, "autopilot_regime", &reg)
+	d, _ := e.Dashboard(ctx, uid)
+	recent := []map[string]any{}
+	if d != nil {
+		recent = d.Recent
+	}
+	out["discovery"] = map[string]any{"regimes": reg.Markets, "regime_at": reg.At, "last_screen_at": st.LastScreenAt,
+		"queued": st.Queued, "recent_rounds": recent}
+	cands, _ := e.Store.Candidates(ctx, uid, nil, 30)
+	out["candidates"] = cands
+	execs, _ := e.Store.Executions(ctx, uid, 30)
+	out["executions"] = execs
+	open, _ := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, PaperStatus: "open", Kind: store.KindTeam})
+	var paper []map[string]any
+	for _, p := range open {
+		paper = append(paper, map[string]any{"team": p.Team, "epic": p.Epic, "action": p.Action, "entry": p.Entry, "stop": p.Stop,
+			"target": p.Target, "winner": p.Winner, "reviews": p.Reviews, "milestone": p.Milestone, "opened": p.CreatedAt})
+	}
+	out["positions"] = map[string]any{"live": st.OpenLive, "paper": paper}
+	decs, _ := e.Store.Decisions(ctx, uid, e.now().Add(-48*time.Hour), 40)
+	var activity []map[string]any
+	for _, x := range decs {
+		activity = append(activity, map[string]any{"at": x.CreatedAt, "agent": x.Agent, "model": x.Provider + "/" + x.Model,
+			"effort": x.Effort, "status": x.Status, "schema": x.SchemaStatus, "security": x.Security, "cost_usd": x.CostUSD,
+			"latency_ms": x.LatencyMs, "retries": x.Retries, "fallback": x.FallbackUsed})
+	}
+	out["activity"] = activity
+	if lb, err := e.Leaderboard(ctx, uid); err == nil {
+		out["evaluation"] = lb
+	}
+	since := e.now().Add(-7 * 24 * time.Hour)
+	counts, armorCost, maxLat, _ := e.Store.SecurityStats(ctx, since)
+	flagged, _ := e.Store.SecurityEvents(ctx, since, true, 30)
+	out["security"] = map[string]any{"verdicts_7d": counts, "estimated_cost_usd": armorCost, "max_latency_ms": maxLat,
+		"flagged": flagged}
+	out["finops"], _ = e.Costs(ctx, uid, 30)
+	out["observability"], _ = e.Latency(ctx, uid, 7)
+	pending, _ := e.Store.Rounds(ctx, uid, time.Time{}, "awaiting_approval", 20)
+	refused, _ := e.Store.RiskChecks(ctx, uid, since, true, 30)
+	out["risk"] = map[string]any{"policy": st.Policy, "mode": st.Mode, "since": st.Since, "reason": st.Reason,
+		"pilot_start_equity": st.PilotEquity, "awaiting_approval": pending, "refused_7d": refused, "spend": st.Spend}
+	return out, nil
+}

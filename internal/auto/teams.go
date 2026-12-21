@@ -24,6 +24,7 @@ type Lineup struct {
 	// ChatGPT confirms ChatGPT's own submissions (a different provider than
 	// ChatGPT's, so it isn't graded by itself).
 	ChatGPT ai.Route `json:"chatgpt_confirmation"`
+	Regime  ai.Route `json:"regime"` // 4-hourly market regime and bias
 	// Evaluators grade decisions (a different provider than the team's).
 	Evaluators map[string]ai.Route `json:"evaluators"`
 	// Budgets are USD per calendar month per provider (0 = no cap);
@@ -59,6 +60,7 @@ func DefaultLineup() Lineup {
 		Scout:     r("anthropic", "claude-haiku-5-5", ai.EffortLow),
 		Reviewer:  r("anthropic", "claude-opus-5-5", ai.EffortHigh),
 		ChatGPT:   r("google", "gemini-3.5-flash", ai.EffortHigh),
+		Regime:    r("google", "gemini-3.5-flash", ai.EffortMedium),
 		Evaluators: map[string]ai.Route{"google": r("google", "gemini-3.5-flash", ai.EffortLow),
 			"openai": r("openai", "gpt-6-luna", ai.EffortLow), "anthropic": r("anthropic", "claude-haiku-5-5", ai.EffortLow)},
 		Budgets:      map[string]float64{"google": 10, "openai": 10, "anthropic": 10},

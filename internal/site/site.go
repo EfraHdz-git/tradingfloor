@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-//go:embed landing.html scoreboard.html assets
+//go:embed landing.html scoreboard.html console.html assets
 var files embed.FS
 
 // Routes adds / (landing) and /assets/*.
@@ -30,6 +30,15 @@ func Routes(mux *http.ServeMux, publicURL string) {
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'")
 		_, _ = w.Write(board)
+	})
+	console, _ := files.ReadFile("console.html")
+	mux.HandleFunc("GET /console", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'")
+		_, _ = w.Write(console)
 	})
 	mux.Handle("GET /assets/", http.FileServerFS(files))
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {

@@ -116,6 +116,9 @@ func loadLineup(ctx context.Context, st *store.Store, uid string) Lineup {
 	if l.ChatGPT.Model == "" {
 		l.ChatGPT = DefaultLineup().ChatGPT
 	}
+	if l.Regime.Model == "" {
+		l.Regime = DefaultLineup().Regime
+	}
 	if len(l.Evaluators) == 0 {
 		l.Evaluators = DefaultLineup().Evaluators
 	}
@@ -222,7 +225,14 @@ func (e *Engine) tick(ctx context.Context) (TickReport, error) {
 			return rep, nil
 		}
 	}
-	// Open positions are managed at any broker hour, inside the window or not.
+	// The 4-hourly regime view, then open positions (any broker hour).
+	if TradingHours(now) {
+		cost, err := e.UpdateRegimes(ctx, uid, b, pol, e.prepare(ctx, uid))
+		rep.CostUSD += cost
+		if err != nil {
+			rep.Errors = append(rep.Errors, "regime: "+err.Error())
+		}
+	}
 	if TradingHours(now) {
 		n, cost, errs := e.Manage(ctx, uid, b, e.prepare(ctx, uid))
 		rep.Managed, rep.CostUSD = n, rep.CostUSD+cost
@@ -708,7 +718,8 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		return nil, err
 	}
 	now := e.now()
-	snap := shadow.MarketSnapshot(ctx, b, e.Intel, m, now) + "\nWhy this market now: " + h.Reason + "\n"
+	snap := shadow.MarketSnapshot(ctx, b, e.Intel, m, now) + "\n" + e.regimeLine(ctx, uid, h.Epic) +
+		"Why this market now: " + h.Reason + "\n"
 	r := &store.Round{UserID: uid, Season: s.Number, Epic: h.Epic, Trigger: h.Trigger, Status: "running", Snapshot: snap,
 		Labels: map[string]string{}, TraceID: tracing.TraceID(ctx)}
 	var teams []Team

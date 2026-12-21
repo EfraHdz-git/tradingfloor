@@ -251,6 +251,26 @@ func run() error {
 	}
 	tr.Routes(mux, monitorToken, func(ctx context.Context) error { _, err := watcher.Run(ctx); return err }, announce,
 		shadowTr.Track, autopilot.Track)
+	// Owner console data (signed-in owner only).
+	mux.HandleFunc("GET /api/console", func(w http.ResponseWriter, r *http.Request) {
+		u, err := au.SessionUser(r)
+		if err != nil {
+			http.Error(w, "sign in", http.StatusUnauthorized)
+			return
+		}
+		if u.Role != "owner" {
+			http.Error(w, "owner only", http.StatusForbidden)
+			return
+		}
+		c, err := autopilot.Console(r.Context(), u.ID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(c)
+	})
 	// Public scoreboard data: results in R only, no personal or account details.
 	mux.HandleFunc("GET /scoreboard.json", func(w http.ResponseWriter, r *http.Request) {
 		b, err := autopilot.Public(r.Context())
