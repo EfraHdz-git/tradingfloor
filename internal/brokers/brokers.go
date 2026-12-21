@@ -43,6 +43,10 @@ type Registry struct {
 
 	mu      sync.Mutex
 	clients map[string]Client // account id -> client (keeps the broker session)
+
+	// Wrap, when set, decorates every client handed out (the main service
+	// routes broker writes through the execution service this way).
+	Wrap func(userID string, c Client) Client
 }
 
 func New(st *store.Store, s *sealer.Sealer, publicURL string) *Registry {
@@ -78,7 +82,7 @@ func (r *Registry) For(ctx context.Context, userID string) (Client, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if c, ok := r.clients[acc.ID]; ok {
-		return c, nil
+		return r.wrap(userID, c), nil
 	}
 	plain, err := r.sealer.Open(acc.Sealed, acc.Purpose())
 	if err != nil {
@@ -90,7 +94,14 @@ func (r *Registry) For(ctx context.Context, userID string) (Client, error) {
 	}
 	c := r.newClient(r.baseURL[acc.Environment], capital.Credentials{APIKey: sc.APIKey, Identifier: sc.Identifier, Password: sc.Password})
 	r.clients[acc.ID] = c
-	return c, nil
+	return r.wrap(userID, c), nil
+}
+
+func (r *Registry) wrap(userID string, c Client) Client {
+	if r.Wrap == nil {
+		return c
+	}
+	return r.Wrap(userID, c)
 }
 
 // Connect checks the credentials against Capital.com, then stores them

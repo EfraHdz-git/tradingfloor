@@ -38,6 +38,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/events"
+	"github.com/EfraHdz-git/tradingbud/internal/execsvc"
 	"github.com/EfraHdz-git/tradingbud/internal/health"
 	"github.com/EfraHdz-git/tradingbud/internal/httpserver"
 	"github.com/EfraHdz-git/tradingbud/internal/intel"
@@ -130,6 +131,17 @@ func run() error {
 		}
 	}
 	reg := brokers.New(st, seal, publicURL)
+	// The execution service: the only component that writes to Capital.com.
+	if os.Getenv("MODE") == "execution" {
+		return serveExecution(ctx, st, reg, host, port, log)
+	}
+	// Everything else sends broker writes to it (when configured).
+	var execClient *execsvc.Client
+	if u := os.Getenv("EXECUTION_URL"); u != "" {
+		execClient = execsvc.NewClient(u)
+		reg.Wrap = func(userID string, c brokers.Client) brokers.Client { return execsvc.Wrap(c, execClient, userID) }
+		log.Info("broker writes go through the execution service", "url", u)
+	}
 	hub := events.New(st, seal, log, false)
 	tr := trading.New(st, reg, hub, publicURL, log)
 	au.SetExecutor(tr.ExecuteAndReport)
@@ -206,7 +218,11 @@ func run() error {
 			}
 		}
 	}
-	autopilot := &auto.Engine{Store: st, Brokers: reg, Intel: in, Pub: hub, AI: gateway, Exec: &auto.Executor{Store: st}, Log: log}
+	executor := &auto.Executor{Store: st}
+	if execClient != nil {
+		executor.Remote = execClient
+	}
+	autopilot := &auto.Engine{Store: st, Brokers: reg, Intel: in, Pub: hub, AI: gateway, Exec: executor, Log: log}
 	autopilot.Approve = tr
 	// Normal autopilot trades never ask; only a margin or daily-loss override needs the passkey.
 	tr.Handle(auto.OverrideAction, autopilot.ApproveOverride)
@@ -470,4 +486,27 @@ func openStore(ctx context.Context, log *slog.Logger) (*store.Store, error) {
 		log.Info("database move: copied SQLite into PostgreSQL", "rows", counts)
 	}
 	return st, nil
+}
+
+// serveExecution runs the execution service: POST /v1/execute plus health.
+// Cloud Run IAM admits only the main service's identity.
+func serveExecution(ctx context.Context, st *store.Store, reg *brokers.Registry, host, port string, log *slog.Logger) error {
+	mux := httpserver.NewMux("tradingbud-execution", map[string]httpserver.ReadyCheck{
+		"db": func(ctx context.Context) error { return st.DB().PingContext(ctx) },
+	})
+	mux.Handle("POST /v1/execute", execsvc.Handler(&auto.Executor{Store: st}, reg))
+	srv := &http.Server{Addr: fmt.Sprintf("%s:%s", host, port), Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	errc := make(chan error, 1)
+	go func() {
+		log.Info("execution service listening", "addr", srv.Addr, "version", httpserver.Version)
+		errc <- srv.ListenAndServe()
+	}()
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return srv.Shutdown(sctx)
 }

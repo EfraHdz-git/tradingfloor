@@ -279,6 +279,8 @@ type Execution struct {
 	Error          string    `json:"error,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+	// Confirmation is the broker's answer (returned to the caller, not stored).
+	Confirmation any `json:"confirmation,omitempty"`
 }
 
 var ErrDuplicate = errors.New("this operation was already requested")
