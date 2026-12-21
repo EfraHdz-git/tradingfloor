@@ -235,3 +235,63 @@ func TestGatewaySecurityScreening(t *testing.T) {
 		t.Fatalf("inspect mode records but doesn't block: %v %+v", err, res)
 	}
 }
+
+type flaky struct {
+	name  string
+	errs  []error
+	calls int
+}
+
+func (f *flaky) Name() string { return f.name }
+func (f *flaky) Generate(ctx context.Context, model, effort string, req Request) (json.RawMessage, Usage, error) {
+	f.calls++
+	if len(f.errs) > 0 {
+		e := f.errs[0]
+		f.errs = f.errs[1:]
+		return nil, Usage{In: 10}, e
+	}
+	return json.RawMessage(`{"ok":true}`), Usage{In: 10, Out: 5}, nil
+}
+
+func TestRetryFallbackBreakerAndDailyBudget(t *testing.T) {
+	ctx := context.Background()
+	a := &flaky{name: "anthropic", errs: []error{errors.New("HTTP 529 overloaded")}}
+	g := NewGateway(a)
+	r := Route{Provider: "anthropic", Model: "claude-opus-5-5", Effort: EffortLow}
+	res, err := g.Call(ctx, r, Request{})
+	if err != nil || res.Retries != 1 || a.calls != 2 {
+		t.Fatalf("transient error is retried: %v %+v calls=%d", err, res, a.calls)
+	}
+
+	// A hard failure moves to the fallback route, and the result says so.
+	a.errs = []error{errors.New("HTTP 400 bad model")}
+	r.Fallback = &Fallback{Provider: "anthropic", Model: "claude-sonnet-5-5", Effort: EffortLow}
+	res, err = g.Call(ctx, r, Request{})
+	if err != nil || !res.FallbackUsed || res.Route.Model != "claude-sonnet-5-5" || res.Primary.Model != "claude-opus-5-5" {
+		t.Fatalf("fallback: %v %+v", err, res)
+	}
+
+	// Five failures in a row open the circuit for that provider.
+	r.Fallback = nil
+	for i := 0; i < 5; i++ {
+		a.errs = []error{errors.New("HTTP 400 x")}
+		_, _ = g.Call(ctx, r, Request{})
+	}
+	if _, err := g.Call(ctx, r, Request{}); !errors.Is(err, ErrCircuitOpen) {
+		t.Fatalf("want circuit open, got %v", err)
+	}
+	g.Now = func() time.Time { return time.Now().Add(3 * time.Minute) }
+	if _, err := g.Call(ctx, r, Request{}); err != nil {
+		t.Fatalf("after the rest a trial call goes through: %v", err)
+	}
+
+	// Daily budget blocks discovery but never essential calls.
+	g.SetDailyBudget("anthropic", 1)
+	g.Spend = func(ctx context.Context, p string, since time.Time) (float64, error) { return 2, nil }
+	if _, err := g.Call(ctx, r, Request{}); !errors.Is(err, ErrBudget) {
+		t.Fatalf("daily budget: %v", err)
+	}
+	if _, err := g.Call(ctx, r, Request{Essential: true}); err != nil {
+		t.Fatalf("essential call must pass: %v", err)
+	}
+}

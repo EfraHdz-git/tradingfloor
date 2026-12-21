@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -28,6 +29,15 @@ type Route struct {
 	Provider string `json:"provider"` // google, anthropic, openai
 	Model    string `json:"model"`
 	Effort   string `json:"effort"`
+	// Fallback is tried when this route fails (not for security or budget).
+	Fallback *Fallback `json:"fallback,omitempty"`
+}
+
+// Fallback is a route's backup model (it has no fallback of its own).
+type Fallback struct {
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Effort   string `json:"effort"`
 }
 
 func (r Route) String() string { return r.Provider + "/" + r.Model + "@" + r.Effort }
@@ -41,6 +51,9 @@ type Request struct {
 	Timeout   time.Duration // 0 = 120 s
 	Agent     string        // who is calling (team:role), for the record
 	Trace     string        // correlation id (round id)
+	// Essential calls (position management) skip budgets: running out of
+	// budget suspends discovery and evaluation, never position protection.
+	Essential bool
 }
 
 // Usage counts tokens; Out includes reasoning tokens (billed as output).
@@ -60,6 +73,10 @@ type Result struct {
 	ArmorInMs, ArmorOutMs int64
 	ArmorCostUSD          float64
 	Security              string // PASS, MATCH, ERROR, or empty when not screened
+	Retries               int
+	FallbackUsed          bool
+	Primary               *Route // the route that failed when FallbackUsed
+	PrimaryError          string
 }
 
 // Provider is one model vendor.
@@ -103,11 +120,14 @@ type SpendFunc func(ctx context.Context, provider string, since time.Time) (floa
 
 // Gateway routes calls and guards the per-provider monthly budget.
 type Gateway struct {
-	mu        sync.RWMutex
-	providers map[string]Provider
-	Budgets   map[string]float64 // USD per calendar month; 0 or missing = no cap
-	Spend     SpendFunc
-	Now       func() time.Time
+	mu           sync.RWMutex
+	providers    map[string]Provider
+	Budgets      map[string]float64 // USD per calendar month; 0 or missing = no cap
+	DailyBudgets map[string]float64 // USD per day (Location's midnight); 0 or missing = no cap
+	Location     *time.Location
+	breakers     map[string]*breaker
+	Spend        SpendFunc
+	Now          func() time.Time
 	// Guard screens inputs and outputs (Model Armor); GuardMode is block
 	// (default) or inspect (record only).
 	Guard      Screen
@@ -116,7 +136,8 @@ type Gateway struct {
 }
 
 func NewGateway(ps ...Provider) *Gateway {
-	g := &Gateway{providers: map[string]Provider{}, Budgets: map[string]float64{}, Now: time.Now}
+	g := &Gateway{providers: map[string]Provider{}, Budgets: map[string]float64{}, DailyBudgets: map[string]float64{},
+		Now: time.Now, breakers: map[string]*breaker{}}
 	for _, p := range ps {
 		if p != nil {
 			g.providers[p.Name()] = p
@@ -130,6 +151,13 @@ func (g *Gateway) SetBudget(provider string, usd float64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.Budgets[provider] = usd
+}
+
+// SetDailyBudget sets a provider's daily cap (0 = none).
+func (g *Gateway) SetDailyBudget(provider string, usd float64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.DailyBudgets[provider] = usd
 }
 
 // Has reports whether a provider is configured.
@@ -146,30 +174,118 @@ func MonthStart(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
 }
 
-// Call runs one request on a route. The returned Result carries usage and
-// latency even when the call fails after reaching the provider.
+// ErrCircuitOpen means the provider failed repeatedly and is being rested.
+var ErrCircuitOpen = errors.New("ai: provider circuit open after repeated failures")
+
+// breaker is a per-provider circuit breaker: after 5 consecutive failures
+// the provider is skipped for 2 minutes, then one trial call is let through.
+type breaker struct {
+	fails     int
+	openUntil time.Time
+}
+
+const (
+	breakerFailures = 5
+	breakerRest     = 2 * time.Minute
+)
+
+func (g *Gateway) breakerAllows(provider string, now time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	b := g.breakers[provider]
+	return b == nil || b.fails < breakerFailures || !now.Before(b.openUntil)
+}
+
+func (g *Gateway) breakerResult(provider string, ok bool, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.breakers == nil {
+		g.breakers = map[string]*breaker{}
+	}
+	b := g.breakers[provider]
+	if b == nil {
+		b = &breaker{}
+		g.breakers[provider] = b
+	}
+	if ok {
+		b.fails = 0
+		return
+	}
+	b.fails++
+	if b.fails >= breakerFailures {
+		b.openUntil = now.Add(breakerRest)
+	}
+}
+
+// transient errors are worth one more try.
+func transient(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	for _, k := range []string{"http 429", "http 500", "http 502", "http 503", "http 504", "529", "overloaded", "timeout",
+		"deadline exceeded", "connection reset", "eof", "temporarily"} {
+		if strings.Contains(s, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// Call runs one request on a route, with retries on transient errors, the
+// provider's circuit breaker, and the route's fallback when the primary
+// fails. Security blocks and budgets are never bypassed by a fallback.
 func (g *Gateway) Call(ctx context.Context, r Route, req Request) (*Result, error) {
+	res, err := g.callOnce(ctx, r, req)
+	if err == nil || r.Fallback == nil || errors.Is(err, ErrSecurity) || errors.Is(err, ErrBudget) ||
+		errors.Is(err, ErrNoProvider) {
+		return res, err
+	}
+	fr, ferr := g.callOnce(ctx, Route{Provider: r.Fallback.Provider, Model: r.Fallback.Model, Effort: r.Fallback.Effort}, req)
+	primary := r
+	primary.Fallback = nil
+	fr.FallbackUsed, fr.Primary, fr.PrimaryError = true, &primary, clip(err.Error(), 300)
+	fr.CostUSD += res.CostUSD
+	fr.Retries += res.Retries
+	return fr, ferr
+}
+
+func (g *Gateway) callOnce(ctx context.Context, r Route, req Request) (*Result, error) {
 	g.mu.RLock()
 	p, ok := g.providers[r.Provider]
 	g.mu.RUnlock()
 	res := &Result{Route: r}
+	res.Route.Fallback = nil
 	if !ok {
 		return res, fmt.Errorf("%w: %s", ErrNoProvider, r.Provider)
 	}
 	if _, known := Prices[r.Model]; !known {
 		return res, fmt.Errorf("ai: no price for model %q; add it to ai.Prices first", r.Model)
 	}
-	g.mu.RLock()
-	b := g.Budgets[r.Provider]
-	g.mu.RUnlock()
-	if b > 0 && g.Spend != nil {
-		spent, err := g.Spend(ctx, r.Provider, MonthStart(g.Now()))
-		if err != nil {
-			return res, fmt.Errorf("ai: budget check: %w", err)
+	now := g.Now()
+	if !req.Essential && g.Spend != nil {
+		g.mu.RLock()
+		month, day := g.Budgets[r.Provider], g.DailyBudgets[r.Provider]
+		g.mu.RUnlock()
+		for _, lim := range []struct {
+			usd   float64
+			since time.Time
+			name  string
+		}{{month, MonthStart(now), "monthly"}, {day, DayStart(now, g.Location), "daily"}} {
+			if lim.usd <= 0 {
+				continue
+			}
+			spent, err := g.Spend(ctx, r.Provider, lim.since)
+			if err != nil {
+				return res, fmt.Errorf("ai: budget check: %w", err)
+			}
+			if spent >= lim.usd {
+				return res, fmt.Errorf("%w (%s %s: $%.2f of $%.2f)", ErrBudget, r.Provider, lim.name, spent, lim.usd)
+			}
 		}
-		if spent >= b {
-			return res, fmt.Errorf("%w (%s: $%.2f of $%.2f)", ErrBudget, r.Provider, spent, b)
-		}
+	}
+	if !g.breakerAllows(r.Provider, now) {
+		return res, fmt.Errorf("%w: %s", ErrCircuitOpen, r.Provider)
 	}
 	if req.MaxTokens == 0 {
 		req.MaxTokens = 8192
@@ -187,11 +303,26 @@ func (g *Gateway) Call(ctx context.Context, r Route, req Request) (*Result, erro
 		return res, err
 	}
 	res.ArmorInMs = time.Since(t0).Milliseconds()
-	start := time.Now()
-	raw, u, err := p.Generate(cctx, r.Model, r.Effort, req)
-	res.Latency = time.Since(start)
-	res.Usage = u
-	res.CostUSD = Cost(r.Model, u)
+	var raw json.RawMessage
+	var err error
+	for attempt := 0; ; attempt++ {
+		start := time.Now()
+		var u Usage
+		raw, u, err = p.Generate(cctx, r.Model, r.Effort, req)
+		res.Latency = time.Since(start)
+		res.Usage.In, res.Usage.CachedIn = res.Usage.In+u.In, res.Usage.CachedIn+u.CachedIn
+		res.Usage.Out, res.Usage.Reasoning = res.Usage.Out+u.Out, res.Usage.Reasoning+u.Reasoning
+		if err == nil || attempt >= 2 || !transient(err) || cctx.Err() != nil {
+			break
+		}
+		res.Retries++
+		select {
+		case <-time.After(time.Duration(1+2*attempt) * time.Second):
+		case <-cctx.Done():
+		}
+	}
+	res.CostUSD = Cost(r.Model, res.Usage)
+	g.breakerResult(r.Provider, err == nil, g.Now())
 	if err != nil {
 		return res, err
 	}
@@ -206,6 +337,15 @@ func (g *Gateway) Call(ctx context.Context, r Route, req Request) (*Result, erro
 	}
 	res.JSON = raw
 	return res, nil
+}
+
+// DayStart is local midnight (loc, default UTC) of the day containing t.
+func DayStart(t time.Time, loc *time.Location) time.Time {
+	if loc == nil {
+		loc = time.UTC
+	}
+	lt := t.In(loc)
+	return time.Date(lt.Year(), lt.Month(), lt.Day(), 0, 0, 0, 0, loc)
 }
 
 // screenInto screens and folds the verdict and its cost into the result.

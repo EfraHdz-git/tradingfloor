@@ -101,6 +101,9 @@ func loadLineup(ctx context.Context, st *store.Store, uid string) Lineup {
 	if l.Budgets == nil {
 		l.Budgets = map[string]float64{}
 	}
+	if l.DailyBudgets == nil {
+		l.DailyBudgets = DefaultLineup().DailyBudgets
+	}
 	// Roles added after a lineup was saved get their defaults.
 	def := map[string]Team{}
 	for _, t := range DefaultLineup().Teams {
@@ -304,6 +307,9 @@ func (e *Engine) prepare(ctx context.Context, uid string) Lineup {
 	for p, v := range l.Budgets {
 		e.AI.SetBudget(p, v)
 	}
+	for p, v := range l.DailyBudgets {
+		e.AI.SetDailyBudget(p, v)
+	}
 	return l
 }
 
@@ -412,7 +418,10 @@ func (e *Engine) record(ctx context.Context, uid, roundID, agent, epic string, r
 		Model: res.Route.Model, PromptVersion: PromptVersion, InTokens: res.Usage.In, OutTokens: res.Usage.Out,
 		CostUSD: res.CostUSD, LatencyMs: res.Latency.Milliseconds(), Status: "ok", Effort: res.Route.Effort,
 		CachedTokens: res.Usage.CachedIn, ReasonTokens: res.Usage.Reasoning, ArmorInMs: res.ArmorInMs, ArmorOutMs: res.ArmorOutMs,
-		ArmorCostUSD: res.ArmorCostUSD, Security: res.Security}
+		ArmorCostUSD: res.ArmorCostUSD, Security: res.Security, Retries: res.Retries, FallbackUsed: res.FallbackUsed}
+	if res.Primary != nil {
+		d.PrimaryModel = res.Primary.Provider + "/" + res.Primary.Model
+	}
 	d.Team, d.Role = agent, agent
 	if i := strings.Index(agent, ":"); i >= 0 {
 		d.Team, d.Role = agent[:i], agent[i+1:]

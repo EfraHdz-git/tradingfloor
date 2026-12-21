@@ -26,23 +26,34 @@ type Lineup struct {
 	ChatGPT ai.Route `json:"chatgpt_confirmation"`
 	// Evaluators grade decisions (a different provider than the team's).
 	Evaluators map[string]ai.Route `json:"evaluators"`
-	// Budgets are USD per calendar month per provider (0 = no cap).
-	Budgets map[string]float64 `json:"budgets"`
+	// Budgets are USD per calendar month per provider (0 = no cap);
+	// DailyBudgets per day. Running out suspends discovery and evaluation,
+	// never position management.
+	Budgets      map[string]float64 `json:"budgets"`
+	DailyBudgets map[string]float64 `json:"daily_budgets"`
 }
 
 func DefaultLineup() Lineup {
 	r := func(p, m, e string) ai.Route { return ai.Route{Provider: p, Model: m, Effort: e} }
+	// fb: the same route with a fallback inside the same provider, so a
+	// provider hiccup doesn't change which team made the decision.
+	fb := func(primary, fallback ai.Route) ai.Route {
+		primary.Fallback = &ai.Fallback{Provider: fallback.Provider, Model: fallback.Model, Effort: fallback.Effort}
+		return primary
+	}
 	return Lineup{
 		Teams: []Team{
 			{Name: "gemini", Discovery: r("google", "gemini-3.5-flash", ai.EffortLow),
 				Confirmation: r("google", "gemini-3.5-flash", ai.EffortHigh), Judge: r("google", "gemini-3.5-flash", ai.EffortLow),
 				Manager: r("google", "gemini-3.5-flash", ai.EffortLow)},
 			{Name: "openai", Discovery: r("openai", "gpt-6.2-sol", ai.EffortLow),
-				Confirmation: r("openai", "gpt-6.3-astra", ai.EffortMedium), Judge: r("openai", "gpt-6-luna", ai.EffortLow),
-				Manager: r("openai", "gpt-6.2-sol", ai.EffortLow)},
-			{Name: "anthropic", Discovery: r("anthropic", "claude-opus-5-5", ai.EffortLow),
-				Confirmation: r("anthropic", "claude-opus-5-5", ai.EffortMedium), Judge: r("anthropic", "claude-haiku-5-5", ai.EffortLow),
-				Manager: r("anthropic", "claude-opus-5-5", ai.EffortLow)},
+				Confirmation: fb(r("openai", "gpt-6.3-astra", ai.EffortMedium), r("openai", "gpt-6.2-sol", ai.EffortMedium)),
+				Judge:        r("openai", "gpt-6-luna", ai.EffortLow),
+				Manager:      r("openai", "gpt-6.2-sol", ai.EffortLow)},
+			{Name: "anthropic", Discovery: fb(r("anthropic", "claude-opus-5-5", ai.EffortLow), r("anthropic", "claude-sonnet-5-5", ai.EffortLow)),
+				Confirmation: fb(r("anthropic", "claude-opus-5-5", ai.EffortMedium), r("anthropic", "claude-sonnet-5-5", ai.EffortMedium)),
+				Judge:        r("anthropic", "claude-haiku-5-5", ai.EffortLow),
+				Manager:      r("anthropic", "claude-opus-5-5", ai.EffortLow)},
 		},
 		Committee: r("google", "gemini-3.5-flash", ai.EffortHigh),
 		Scout:     r("anthropic", "claude-haiku-5-5", ai.EffortLow),
@@ -50,7 +61,8 @@ func DefaultLineup() Lineup {
 		ChatGPT:   r("google", "gemini-3.5-flash", ai.EffortHigh),
 		Evaluators: map[string]ai.Route{"google": r("google", "gemini-3.5-flash", ai.EffortLow),
 			"openai": r("openai", "gpt-6-luna", ai.EffortLow), "anthropic": r("anthropic", "claude-haiku-5-5", ai.EffortLow)},
-		Budgets: map[string]float64{"google": 10, "openai": 10, "anthropic": 10},
+		Budgets:      map[string]float64{"google": 10, "openai": 10, "anthropic": 10},
+		DailyBudgets: map[string]float64{"google": 1.5, "openai": 1.5, "anthropic": 1.5},
 	}
 }
 

@@ -201,6 +201,9 @@ type AgentDecision struct {
 	ArmorOutMs    int64     `json:"armor_output_ms"`
 	ArmorCostUSD  float64   `json:"armor_cost_usd"`
 	Security      string    `json:"security_verdict,omitempty"`
+	Retries       int       `json:"retries"`
+	FallbackUsed  bool      `json:"fallback_used"`
+	PrimaryModel  string    `json:"primary_model,omitempty"`
 }
 
 func (s *Store) SaveDecision(ctx context.Context, d *AgentDecision) error {
@@ -211,11 +214,13 @@ func (s *Store) SaveDecision(ctx context.Context, d *AgentDecision) error {
 	out, _ := json.Marshal(d.Output)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_decisions (id, user_id, candidate_id, agent, epic, provider, model,
 		prompt_version, verdict, output, in_tokens, out_tokens, cost_usd, latency_ms, status, error, created_at, team, role, effort,
-		cached_tokens, reasoning_tokens, schema_status, armor_in_ms, armor_out_ms, armor_cost_usd, security_verdict)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		cached_tokens, reasoning_tokens, schema_status, armor_in_ms, armor_out_ms, armor_cost_usd, security_verdict, retries,
+		fallback_used, primary_model)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.ID, d.UserID, nullable(d.CandidateID), d.Agent, d.Epic, d.Provider, d.Model, d.PromptVersion, d.Verdict, string(out),
 		d.InTokens, d.OutTokens, d.CostUSD, d.LatencyMs, d.Status, d.Error, d.CreatedAt.Unix(), d.Team, d.Role, d.Effort,
-		d.CachedTokens, d.ReasonTokens, d.SchemaStatus, d.ArmorInMs, d.ArmorOutMs, d.ArmorCostUSD, d.Security)
+		d.CachedTokens, d.ReasonTokens, d.SchemaStatus, d.ArmorInMs, d.ArmorOutMs, d.ArmorCostUSD, d.Security, d.Retries,
+		d.FallbackUsed, d.PrimaryModel)
 	return err
 }
 

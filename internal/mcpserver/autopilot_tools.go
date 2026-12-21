@@ -57,7 +57,8 @@ type modelIn struct {
 
 type budgetIn struct {
 	Provider string  `json:"provider" jsonschema:"google, openai or anthropic"`
-	USD      float64 `json:"usd_per_month" jsonschema:"monthly cap in US dollars (0 = no cap)"`
+	USD      float64 `json:"usd" jsonschema:"cap in US dollars (0 = no cap)"`
+	Period   string  `json:"period,omitempty" jsonschema:"monthly (default) or daily"`
 }
 
 type roundIn struct {
@@ -303,14 +304,14 @@ func (s *Server) addAutopilotTools(srv *mcp.Server) {
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "autopilot_set_budget", Annotations: change,
-		Description: "Owner only: monthly AI spending cap per provider in USD. When a provider reaches it, its team sits out " +
-			"until next month."},
+		Description: "Owner only: AI spending cap per provider in USD, monthly or daily. When a provider reaches it, its " +
+			"team's discovery and evaluation calls stop until the period resets; position management keeps running."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in budgetIn) (*mcp.CallToolResult, *lineupOut, error) {
 			uid, err := s.owner(ctx, req)
 			if err != nil {
 				return toolErr(err), nil, nil
 			}
-			l, err := e.SetBudget(ctx, uid, strings.ToLower(in.Provider), in.USD)
+			l, err := e.SetBudget(ctx, uid, strings.ToLower(in.Provider), in.USD, strings.EqualFold(in.Period, "daily"))
 			if err != nil {
 				return toolErr(err), nil, nil
 			}

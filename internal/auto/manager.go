@@ -229,7 +229,7 @@ func (e *Engine) askManager(ctx context.Context, uid string, r ai.Route, b broke
 			FridayClose(e.now()).Sub(e.now()).Round(time.Minute))
 	}
 	snap := shadow.MarketSnapshot(ctx, b, e.Intel, m, e.now())
-	res, err := e.AI.Call(ctx, r, ai.Request{Agent: p.Team + ":manager", Trace: p.RoundID, System: managerSystem, Prompt: snap + pos, Schema: managerSchema, MaxTokens: 4000,
+	res, err := e.AI.Call(ctx, r, ai.Request{Essential: true, Agent: p.Team + ":manager", Trace: p.RoundID, System: managerSystem, Prompt: snap + pos, Schema: managerSchema, MaxTokens: 4000,
 		Timeout: 90 * time.Second})
 	e.record(ctx, uid, p.RoundID, p.Team+":manager", p.Epic, res, err)
 	if err != nil {

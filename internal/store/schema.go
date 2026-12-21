@@ -507,4 +507,10 @@ ALTER TABLE candidates ADD COLUMN max_hold_min INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE candidates ADD COLUMN history TEXT NOT NULL DEFAULT '[]';
 CREATE INDEX candidates_updated ON candidates(updated_at);
 `,
+	// 17: gateway reliability on each model call.
+	`
+ALTER TABLE agent_decisions ADD COLUMN retries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_decisions ADD COLUMN fallback_used INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_decisions ADD COLUMN primary_model TEXT NOT NULL DEFAULT '';
+`,
 }

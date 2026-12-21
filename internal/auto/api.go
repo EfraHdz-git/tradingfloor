@@ -225,11 +225,15 @@ func (e *Engine) SetRoute(ctx context.Context, uid, team, role string, r ai.Rout
 	return l, fmt.Errorf("no team %q (teams: %s, or committee, scout)", team, teamNames(l.Teams))
 }
 
-// SetBudget sets a provider's monthly cap in USD (0 = no cap).
-func (e *Engine) SetBudget(ctx context.Context, uid, provider string, usd float64) (Lineup, error) {
+// SetBudget sets a provider's monthly or daily cap in USD (0 = no cap).
+func (e *Engine) SetBudget(ctx context.Context, uid, provider string, usd float64, daily bool) (Lineup, error) {
 	l := loadLineup(ctx, e.Store, uid)
 	if usd < 0 {
 		return l, errors.New("budget can't be negative")
+	}
+	if daily {
+		l.DailyBudgets[provider] = usd
+		return l, e.Store.PutSetting(ctx, uid, "autopilot_lineup", l)
 	}
 	l.Budgets[provider] = usd
 	return l, e.Store.PutSetting(ctx, uid, "autopilot_lineup", l)
