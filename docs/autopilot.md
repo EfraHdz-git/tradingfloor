@@ -161,14 +161,30 @@ manager answers HOLD, MODIFY_PROTECTION (stop only in the trade's favour;
 take-profit may move or extend) or CLOSE. Partial close is not offered:
 Capital.com's API closes whole positions.
 
+## Infrastructure (spec §3, §8, §17)
+
+| Piece | What it does |
+|---|---|
+| Cloud SQL PostgreSQL 16 (`tradingbud-pg`) | the transactional store (moved from SQLite on 2026-12-21; daily backups, point-in-time recovery) |
+| `tradingbud-execution` (Cloud Run, private) | the only component that writes to Capital.com: manual approved trades, monitor rules and the autopilot all send it execution requests |
+| Transactional outbox -> Pub/Sub `tradingbud-events` | domain events (§17) written with the state change, published every minute |
+| BigQuery subscriptions | every event archived in `tradingbud.events`; dead letters in `tradingbud.events_dlq` |
+| Push subscription -> `/internal/events` | idempotent consumer (security violations, unconfirmed executions, budget thresholds); dead-letter topic after 5 attempts |
+| Cloud Tasks `tradingbud-reviews` | a WAIT schedules the candidate's next review at that time |
+| Cloud Workflows `tradingbud-autopilot` | every 15 minutes: plan, one round per picked market in parallel, analytics export |
+| Cloud Trace (OTLP) | spans for passes, rounds, teams, model calls, Model Armor, risk, execution |
+| Terraform (`infra/terraform`) | the whole stack, parameterized by environment (prod only exists today) |
+
 ## Status against the spec
 
-Built: everything in sections 4-20 except the items below.
+Built: sections 3-20 of the V2 spec, with these exceptions:
 
-Pending (Phase F, infrastructure): Cloud SQL PostgreSQL as the
-transactional store, Pub/Sub with a transactional outbox, dead-letter
-queues and idempotent consumers, Cloud Tasks for delayed reviews, Cloud
-Workflows for round orchestration, the separate `tradingbud-execution-service`,
-Terraform for all resources, a staging environment, and Billing Export
-reconciliation (Billing Export is enabled in the Cloud console by a billing
-admin). Out of scope by decision: historical replay.
+- Historical replay: out of scope by decision.
+- Vertex AI's managed Gen AI Evaluation Service: blocked by the
+  organization's location policy (its judge models are global-only); the
+  same rubric runs through the gateway with cross-provider evaluators.
+- Partial close: Capital.com's API closes whole positions.
+- Billing Export reconciliation: needs Billing Export enabled in the Cloud
+  console by a billing admin.
+- Environments: production only, by decision; Terraform creates dev or
+  staging when needed.

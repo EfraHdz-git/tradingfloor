@@ -29,7 +29,7 @@ MCP, live at <https://tradingbud.codetrend.com>. It has two modes of use:
 | V2 evaluation: BigQuery export and views, baselines, counterfactuals, unmanaged twins, per-role leaderboards, rubric evaluation, Performance Review Agent | live |
 | V2 Model Armor on every model call, gateway retries, circuit breakers, fallbacks, daily budgets, Cloud Trace | live |
 | V2 candidate pipeline (WAIT, delayed reviews, ChatGPT `propose_trade`), spec §16 tools, regime view, owner `/console` | live |
-| V2 infrastructure: Cloud SQL, Pub/Sub, Cloud Tasks, Workflows, separate execution service, Terraform, staging | pending (Phase F) |
+| V2 infrastructure: Cloud SQL PostgreSQL, separate execution service, outbox + Pub/Sub + dead letters, Cloud Tasks, Workflows, Terraform | live (production only; Terraform can create dev/staging) |
 | Strategy research rounds 1–18 | closed: no systematic edge after CFD costs ([docs/training-protocol.md](docs/training-protocol.md)) |
 
 ## Layout
@@ -47,7 +47,10 @@ internal/events     MCP events hub (updates to ChatGPT/Claude)
 internal/intel      news, calendar, EIA storage, weather, Model Armor
 internal/watch      market watcher and weekly summary
 internal/shadow     round 17 shadow trader (paused); market snapshot builder
-internal/store      SQLite (migrations 1–11), replicated by Litestream to GCS
+internal/store      PostgreSQL (Cloud SQL) in production, SQLite in tests and locally (migrations 1–20)
+internal/execsvc    the execution service boundary (the only broker writer)
+internal/eventbus   outbox publisher and idempotent Pub/Sub consumer
+internal/tasks      Cloud Tasks scheduling; internal/analytics BigQuery export; internal/tracing OTLP
 internal/site       landing page and /scoreboard
 ml/                 Python research: backtests, ML and LLM experiments
 deploy/             monitoring setup; .github/workflows CI and deploy
@@ -56,8 +59,9 @@ deploy/             monitoring setup; .github/workflows CI and deploy
 ## Running
 
 Deploys happen by pushing to `main`. The pipeline runs gofmt, vet,
-`go test -race`, ruff and pytest, builds the image, deploys to Cloud Run,
-smoke-tests the new revision and rolls back if it fails. Docs-only commits
+`go test -race` on SQLite and the suite again on PostgreSQL 16, ruff and
+pytest, builds the image, deploys the execution service and then the main
+service, smoke-tests and rolls both back if it fails. Docs-only commits
 don't deploy.
 
 Locally, with a Capital.com key in `ml/.env` (git-ignored):
@@ -68,15 +72,19 @@ go build -o tradingbud ./cmd/tradingbud
 ENV_FILE=ml/.env ./tradingbud          # http://127.0.0.1:8080/mcp
 ```
 
-Cloud configuration: Cloud Run `tradingbud` (us-central1, 1 instance,
-15-minute request timeout), runtime service account `tradingbud-run`.
+Cloud configuration (also in `infra/terraform`): Cloud Run `tradingbud`
+(us-central1, 1 instance, 15-minute request timeout) and the private
+`tradingbud-execution`, runtime service account `tradingbud-run`, Cloud SQL
+`tradingbud-pg`, Pub/Sub `tradingbud-events`, Cloud Tasks
+`tradingbud-reviews`, Workflows `tradingbud-autopilot`.
 - **Secrets (Secret Manager):** `tradingbud-master-key`,
   `tradingbud-monitor-token`, `tradingbud-bootstrap-invite`,
-  `tradingbud-openai-key`.
+  `tradingbud-openai-key`, `tradingbud-db-password`.
 - **Claude:** signs in without a key, by workload identity federation
   (`ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`; not secrets).
-- **Cloud Scheduler:** `tradingbud-monitor` every minute, `tradingbud-autopilot`
-  every 15 minutes, `tradingbud-weekly` on Sundays.
+- **Cloud Scheduler:** `tradingbud-monitor` and `tradingbud-candidates` every
+  minute, `tradingbud-autopilot` (starts the workflow) every 15 minutes,
+  `tradingbud-weekly` on Sundays.
 
 ## Research
 
