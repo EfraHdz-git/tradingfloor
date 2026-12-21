@@ -6,21 +6,33 @@ package tracing
 import (
 	"context"
 
-	texporter "github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/trace"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
+	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/google"
 )
 
-// Setup exports every span to Cloud Trace; call the returned function on shutdown.
-func Setup(ctx context.Context, project string) (func(context.Context) error, error) {
-	exp, err := texporter.New(texporter.WithProjectID(project))
+// Setup exports every span over OTLP to Google Cloud's Telemetry API (Cloud
+// Trace), authenticated as the service account; call the returned function
+// on shutdown.
+func Setup(ctx context.Context, project, service string) (func(context.Context) error, error) {
+	ts, err := google.DefaultTokenSource(ctx, "https://www.googleapis.com/auth/cloud-platform")
 	if err != nil {
 		return nil, err
 	}
-	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp), sdktrace.WithSampler(sdktrace.AlwaysSample()))
+	exp, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpoint("telemetry.googleapis.com"),
+		otlptracehttp.WithURLPath("/v1/traces"), otlptracehttp.WithHTTPClient(oauth2.NewClient(ctx, ts)))
+	if err != nil {
+		return nil, err
+	}
+	res := resource.NewSchemaless(attribute.String("gcp.project_id", project), attribute.String("service.name", service))
+	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp), sdktrace.WithResource(res),
+		sdktrace.WithSampler(sdktrace.AlwaysSample()))
 	otel.SetTracerProvider(tp)
 	return tp.Shutdown, nil
 }

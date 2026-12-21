@@ -121,7 +121,8 @@ func run() error {
 	}
 	// Distributed tracing to Cloud Trace (on Cloud Run).
 	if os.Getenv("K_SERVICE") != "" {
-		if shutdown, err := tracing.Setup(ctx, getenv("GCP_PROJECT", "codetrend-personal-tradelab")); err != nil {
+		if shutdown, err := tracing.Setup(ctx, getenv("GCP_PROJECT", "codetrend-personal-tradelab"),
+			getenv("K_SERVICE", "tradingbud")); err != nil {
 			log.Warn("tracing disabled", "err", err)
 		} else {
 			defer func() { _ = shutdown(context.Background()) }()
