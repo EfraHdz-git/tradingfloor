@@ -1,0 +1,11 @@
+# A staging copy in the same project: copy to staging.tfvars and fill in.
+project_id        = "codetrend-personal-tradelab"
+env               = "staging"
+manage_foundation = false # the project foundation belongs to prod's state
+image             = "us-central1-docker.pkg.dev/codetrend-personal-tradelab/tradingbud/tradingbud:latest"
+public_url        = "https://staging.tradingbud.codetrend.com"
+domain            = "staging.tradingbud.codetrend.com"
+min_instances     = 0
+db_tier           = "db-f1-micro"
+# Leave the AI keys empty to run without those teams, or point at staging secrets.
+openai_key_secret = ""
