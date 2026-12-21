@@ -1,6 +1,8 @@
 package auto
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,5 +53,46 @@ func TestGroundingFlagsInventedPrices(t *testing.T) {
 	g := grounding(d, snap, 2650)
 	if g.PriceClaims != 4 || g.Unverified != 1 || g.Values[0] != 2655.9 {
 		t.Fatalf("%+v", g)
+	}
+}
+
+func TestManagerEventTriggers(t *testing.T) {
+	e := &Engine{}
+	now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+	p := &store.Proposal{Action: "BUY", Epic: "GOLD", Entry: 2650, Stop: 2640, InitStop: 2640, Target: 2670, InitTarget: 2670}
+
+	// Giveback: peaked at 60% of the way, now back to 30%.
+	p.PeakProgress = 0.6
+	k, why := e.eventTrigger(context.Background(), p, nil, 0.3, now)
+	if k != "giveback:0.6" || !strings.Contains(why, "giveback") {
+		t.Fatalf("giveback: %q %q", k, why)
+	}
+	p.Triggers = k
+	if k, _ := e.eventTrigger(context.Background(), p, nil, 0.3, now); k != "" {
+		t.Fatalf("a trigger is reviewed once, got %q", k)
+	}
+
+	// Structure break against a long, and a volatility shock.
+	v := &marketView{Bid: 2644, Offer: 2644.3, SwingLo: 2645, ATR15: 2, LastRange: 1}
+	if k, _ := e.eventTrigger(context.Background(), p, v, 0.1, now); k != "structure:2645" {
+		t.Fatalf("structure: %q", k)
+	}
+	p.Triggers += ",structure:2645"
+	v.LastRange = 6
+	if k, _ := e.eventTrigger(context.Background(), p, v, 0.1, now); k != "volatility:2026122215" {
+		t.Fatalf("volatility: %q", k)
+	}
+
+	// Milestones keep measuring against the original target after a TP change.
+	p.Target = 2700
+	if prog := progress(p, 2660); prog != 0.5 {
+		t.Fatalf("progress %v want 0.5 of the original target", prog)
+	}
+	m := &capital.MarketRules{Bid: 2660, Offer: 2660.3, MinStopDistance: 1}
+	if err := checkTarget(p, m, 2660.5, 2660); err == nil {
+		t.Fatal("a target inside the minimum distance must be refused")
+	}
+	if err := checkTarget(p, m, 2690, 2660); err != nil {
+		t.Fatalf("extending the target must pass: %v", err)
 	}
 }

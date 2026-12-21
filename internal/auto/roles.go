@@ -124,7 +124,7 @@ func (e *Engine) roleStats(ctx context.Context, uid string, s Season, props []*s
 			if d.Role == "manager" {
 				a.Reviews++
 				switch out["action"] {
-				case "MOVE_STOP":
+				case "MOVE_STOP", "MODIFY_PROTECTION":
 					a.StopMoves++
 				case "CLOSE":
 					a.Closes++

@@ -77,6 +77,10 @@ type Proposal struct {
 	// (baselines), unmanaged (a team trade's twin the manager never touches).
 	Kind      string    `json:"kind"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Position management.
+	InitTarget   float64 `json:"initial_target,omitempty"`
+	PeakProgress float64 `json:"peak_progress,omitempty"`
+	Triggers     string  `json:"triggers,omitempty"` // comma-separated, already reviewed
 }
 
 // Proposal kinds.
@@ -203,8 +207,8 @@ func (s *Store) SaveProposal(ctx context.Context, p *Proposal) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO proposals (id, round_id, user_id, season, team, label, epic, action, entry,
 		entry_min, entry_max, stop, target, max_hold_min, confidence, thesis, detail, judge_score, committee_score, winner, valid,
 		cost_usd, latency_ms, paper_status, hold_until, checked_until, exit, exit_reason, r, closed_at, created_at,
-		init_stop, milestone, reviews, last_review_at, kind, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		init_stop, milestone, reviews, last_review_at, kind, updated_at, init_target, peak_progress, triggers)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET label = excluded.label, action = excluded.action, entry = excluded.entry,
 		entry_min = excluded.entry_min, entry_max = excluded.entry_max, stop = excluded.stop, target = excluded.target,
 		max_hold_min = excluded.max_hold_min, confidence = excluded.confidence, thesis = excluded.thesis, detail = excluded.detail,
@@ -213,18 +217,20 @@ func (s *Store) SaveProposal(ctx context.Context, p *Proposal) error {
 		paper_status = excluded.paper_status, hold_until = excluded.hold_until, checked_until = excluded.checked_until,
 		exit = excluded.exit, exit_reason = excluded.exit_reason, r = excluded.r, closed_at = excluded.closed_at,
 		init_stop = excluded.init_stop, milestone = excluded.milestone, reviews = excluded.reviews,
-		last_review_at = excluded.last_review_at, updated_at = excluded.updated_at`,
+		last_review_at = excluded.last_review_at, updated_at = excluded.updated_at, init_target = excluded.init_target,
+		peak_progress = excluded.peak_progress, triggers = excluded.triggers`,
 		p.ID, p.RoundID, p.UserID, p.Season, p.Team, p.Label, p.Epic, p.Action, p.Entry, p.EntryMin, p.EntryMax, p.Stop,
 		p.Target, p.MaxHoldMin, p.Confidence, p.Thesis, jsonOr(p.Detail, "{}"), p.JudgeScore, p.CommitteeScore, p.Winner,
 		p.Valid, p.CostUSD, p.LatencyMs, p.PaperStatus, unix(p.HoldUntil), unix(p.CheckedUntil), p.Exit, p.ExitReason, p.R,
-		unix(p.ClosedAt), p.CreatedAt.Unix(), p.InitStop, p.Milestone, p.Reviews, unix(p.LastReviewAt), p.Kind, now.Unix())
+		unix(p.ClosedAt), p.CreatedAt.Unix(), p.InitStop, p.Milestone, p.Reviews, unix(p.LastReviewAt), p.Kind, now.Unix(),
+		p.InitTarget, p.PeakProgress, p.Triggers)
 	return err
 }
 
 const proposalCols = `id, round_id, user_id, season, team, label, epic, action, entry, entry_min, entry_max, stop, target,
 	max_hold_min, confidence, thesis, detail, judge_score, committee_score, winner, valid, cost_usd, latency_ms, paper_status,
 	hold_until, checked_until, exit, exit_reason, r, closed_at, created_at, init_stop, milestone, reviews, last_review_at, kind,
-	updated_at`
+	updated_at, init_target, peak_progress, triggers`
 
 // ProposalFilter selects proposals; empty fields match everything.
 type ProposalFilter struct {
@@ -268,7 +274,8 @@ func (s *Store) Proposals(ctx context.Context, f ProposalFilter) ([]*Proposal, e
 		if err := rows.Scan(&p.ID, &p.RoundID, &p.UserID, &p.Season, &p.Team, &p.Label, &p.Epic, &p.Action, &p.Entry, &p.EntryMin,
 			&p.EntryMax, &p.Stop, &p.Target, &p.MaxHoldMin, &p.Confidence, &p.Thesis, &detail, &js, &cs, &p.Winner, &p.Valid,
 			&p.CostUSD, &p.LatencyMs, &p.PaperStatus, &hold, &checked, &exit, &p.ExitReason, &r, &closed, &created,
-			&p.InitStop, &p.Milestone, &p.Reviews, &reviewed, &p.Kind, &updated); err != nil {
+			&p.InitStop, &p.Milestone, &p.Reviews, &reviewed, &p.Kind, &updated, &p.InitTarget, &p.PeakProgress,
+			&p.Triggers); err != nil {
 			return nil, err
 		}
 		p.Detail = json.RawMessage(detail)

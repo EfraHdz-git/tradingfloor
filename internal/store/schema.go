@@ -517,4 +517,12 @@ ALTER TABLE agent_decisions ADD COLUMN primary_model TEXT NOT NULL DEFAULT '';
 	`
 ALTER TABLE rounds ADD COLUMN trace_id TEXT NOT NULL DEFAULT '';
 `,
+	// 19: position-management triggers. The original target keeps milestones
+	// honest after a take-profit change; the peak progress detects giveback;
+	// triggers lists the one-time triggers already reviewed.
+	`
+ALTER TABLE proposals ADD COLUMN init_target REAL NOT NULL DEFAULT 0;
+ALTER TABLE proposals ADD COLUMN peak_progress REAL NOT NULL DEFAULT 0;
+ALTER TABLE proposals ADD COLUMN triggers TEXT NOT NULL DEFAULT '';
+`,
 }

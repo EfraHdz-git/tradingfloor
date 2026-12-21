@@ -33,9 +33,10 @@ const (
 )
 
 type managerDecision struct {
-	Action  string  `json:"action"`
-	NewStop float64 `json:"new_stop"`
-	Reason  string  `json:"reason"`
+	Action    string  `json:"action"` // HOLD, MODIFY_PROTECTION, CLOSE
+	NewStop   float64 `json:"new_stop"`
+	NewTarget float64 `json:"new_target"`
+	Reason    string  `json:"reason"`
 }
 
 // progress is how far price has moved toward the target (1 = at the target).
@@ -44,11 +45,64 @@ func progress(p *store.Proposal, exitPx float64) float64 {
 	if p.Action == "SELL" {
 		sign = -1
 	}
-	d := (p.Target - p.Entry) * sign
+	target := p.Target
+	if p.InitTarget != 0 {
+		target = p.InitTarget // milestones measure against the original target
+	}
+	d := (target - p.Entry) * sign
 	if d <= 0 {
 		return 0
 	}
 	return (exitPx - p.Entry) * sign / d
+}
+
+// eventTrigger returns a one-time trigger key and its description when a
+// meaningful event calls for a review (spec §10): profit giveback, a break
+// of the hourly structure behind the trade, a high-impact release within the
+// hour, or a volatility shock. Triggers already reviewed are skipped.
+func (e *Engine) eventTrigger(ctx context.Context, p *store.Proposal, v *marketView, prog float64, now time.Time) (string, string) {
+	seen := func(k string) bool { return strings.Contains(","+p.Triggers+",", ","+k+",") }
+	if p.PeakProgress >= 0.4 && prog <= p.PeakProgress-0.25 {
+		k := fmt.Sprintf("giveback:%.1f", p.PeakProgress)
+		if !seen(k) {
+			return k, fmt.Sprintf("profit giveback: it reached %.0f%% of the target and is back to %.0f%%", p.PeakProgress*100, prog*100)
+		}
+	}
+	if v != nil {
+		mid := (v.Bid + v.Offer) / 2
+		if p.Action == "BUY" && v.SwingLo > 0 && mid < v.SwingLo {
+			if k := "structure:" + num(v.SwingLo); !seen(k) {
+				return k, "market structure break: price fell below the last hourly swing low " + num(v.SwingLo)
+			}
+		}
+		if p.Action == "SELL" && v.SwingHi > 0 && mid > v.SwingHi {
+			if k := "structure:" + num(v.SwingHi); !seen(k) {
+				return k, "market structure break: price rose above the last hourly swing high " + num(v.SwingHi)
+			}
+		}
+		if v.ATR15 > 0 && v.LastRange >= 2.5*v.ATR15 {
+			if k := "volatility:" + now.UTC().Format("2006010215"); !seen(k) {
+				return k, fmt.Sprintf("volatility shock: the last 15-minute bar was %.1fx its average range", v.LastRange/v.ATR15)
+			}
+		}
+	}
+	if e.Intel != nil {
+		cur := []string{"USD"}
+		if len(p.Epic) == 6 && !strings.Contains(p.Epic, "_") {
+			cur = []string{p.Epic[:3], p.Epic[3:]}
+		}
+		if cal, err := e.Intel.EconomicCalendar(ctx, cur, "high"); err == nil {
+			for _, ev := range cal.Events {
+				if d := ev.Time.Sub(now); d > 0 && d <= time.Hour {
+					if k := "event:" + ev.Time.UTC().Format("200601021504"); !seen(k) {
+						return k, fmt.Sprintf("economic event approaching: %s %s at %s UTC", ev.Currency, ev.Title,
+							ev.Time.UTC().Format("15:04"))
+					}
+				}
+			}
+		}
+	}
+	return "", ""
 }
 
 func milestoneLevel(prog float64) int {
@@ -93,6 +147,24 @@ func fundingLine(f *float64) string {
 	return fmt.Sprintf("Overnight funding for this side: %+.4f%% of the position value per night (%s).\n", *f, what)
 }
 
+// checkTarget: a new take-profit must stay beyond the price, by at least the
+// broker's minimum distance, in the trade's favour.
+func checkTarget(p *store.Proposal, m *capital.MarketRules, newTarget, exitPx float64) error {
+	sign := 1.0
+	if p.Action == "SELL" {
+		sign = -1
+	}
+	room := (newTarget - exitPx) * sign
+	min := m.Offer - m.Bid
+	if m.MinStopDistance > 0 && (m.StopDistanceUnit == "" || m.StopDistanceUnit == "POINTS") {
+		min = math.Max(min, m.MinStopDistance)
+	}
+	if room < min {
+		return fmt.Errorf("target %s is not beyond the price %s by the minimum %s", num(newTarget), num(exitPx), num(min))
+	}
+	return nil
+}
+
 // checkStop applies the risk rule for a stop move.
 func checkStop(p *store.Proposal, m *capital.MarketRules, newStop, exitPx float64) error {
 	sign := 1.0
@@ -129,6 +201,7 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 	var n int
 	var cost float64
 	var errs, notes []string
+	views := map[string]*marketView{}
 	var asked []string // reviews requested from the chat
 	_, _ = e.Store.Setting(ctx, uid, "autopilot_review_queue", &asked)
 	requested := map[string]bool{}
@@ -155,9 +228,22 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 			exitPx = m.Offer
 		}
 		prog := progress(p, exitPx)
+		if prog > p.PeakProgress {
+			p.PeakProgress = prog
+		}
 		weekend := weekendDue(p, now)
-		if !weekend && !requested[p.ID] && !requested[p.RoundID] && !reviewDue(p, prog, now) {
+		v, ok := views[p.Epic]
+		if !ok {
+			v, _ = view(ctx, b, p.Epic)
+			views[p.Epic] = v
+		}
+		trigKey, trigWhy := e.eventTrigger(ctx, p, v, prog, now)
+		if !weekend && trigKey == "" && !requested[p.ID] && !requested[p.RoundID] && !reviewDue(p, prog, now) {
+			_ = e.Store.SaveProposal(ctx, p) // keeps the peak
 			continue
+		}
+		if trigKey != "" {
+			p.Triggers = strings.Trim(p.Triggers+","+trigKey, ",")
 		}
 		n++
 		var live *store.Round
@@ -166,7 +252,7 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 				live = r
 			}
 		}
-		res, d, err := e.askManager(ctx, uid, t.Manager, b, m, p, exitPx, prog, live != nil, weekend)
+		res, d, err := e.askManager(ctx, uid, t.Manager, b, m, p, exitPx, prog, live != nil, weekend, trigWhy)
 		cost += res.CostUSD
 		p.Reviews++
 		p.LastReviewAt = &now
@@ -200,7 +286,7 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 }
 
 func (e *Engine) askManager(ctx context.Context, uid string, r ai.Route, b brokers.Client, m *capital.MarketRules,
-	p *store.Proposal, exitPx, prog float64, live, weekend bool) (*ai.Result, managerDecision, error) {
+	p *store.Proposal, exitPx, prog float64, live, weekend bool, trigger string) (*ai.Result, managerDecision, error) {
 	var d managerDecision
 	held := e.now().Sub(p.CreatedAt).Round(time.Minute)
 	left := "no time limit"
@@ -224,6 +310,9 @@ func (e *Engine) askManager(ctx context.Context, uid string, r ai.Route, b broke
 		funding = m.FundingShortPct
 	}
 	pos += fundingLine(funding)
+	if trigger != "" {
+		pos += "\nWHY YOU ARE ASKED NOW: " + trigger + ".\n"
+	}
 	if weekend {
 		pos += fmt.Sprintf("\nWEEKEND REVIEW: the market closes in %s (Friday 19:00 UTC) and reopens Sunday 23:00 UTC. "+
 			"Decide whether this position is worth holding over the weekend: weigh the outlook, the funding above (charged for "+
@@ -253,20 +342,33 @@ func (e *Engine) applyManager(ctx context.Context, uid string, b brokers.Client,
 		who += " (live)"
 	}
 	switch d.Action {
-	case "MOVE_STOP":
-		if err := checkStop(p, m, d.NewStop, exitPx); err != nil {
-			return fmt.Sprintf("%s: stop move to %s refused (%s).", who, num(d.NewStop), err.Error())
+	case "MODIFY_PROTECTION", "MOVE_STOP":
+		stop, target := p.Stop, p.Target
+		if d.NewStop != 0 && d.NewStop != p.Stop {
+			if err := checkStop(p, m, d.NewStop, exitPx); err != nil {
+				return fmt.Sprintf("%s: stop move to %s refused (%s).", who, num(d.NewStop), err.Error())
+			}
+			stop = d.NewStop
+		}
+		if d.NewTarget != 0 && d.NewTarget != p.Target {
+			if err := checkTarget(p, m, d.NewTarget, exitPx); err != nil {
+				return fmt.Sprintf("%s: target move to %s refused (%s).", who, num(d.NewTarget), err.Error())
+			}
+			target = d.NewTarget
+		}
+		if stop == p.Stop && target == p.Target {
+			return ""
 		}
 		if live != nil {
-			stop, target := d.NewStop, p.Target
 			key := fmt.Sprintf("manage:%s:%d", p.ID, p.Reviews)
 			if _, err := e.Exec.Protect(ctx, b, uid, key, live.Epic, live.LiveDealID, &stop, &target); err != nil {
-				return fmt.Sprintf("%s: stop move to %s failed at the broker (%s); paper unchanged.", who, num(stop), err.Error())
+				return fmt.Sprintf("%s: protection change failed at the broker (%s); paper unchanged.", who, err.Error())
 			}
 		}
-		old := p.Stop
-		p.Stop = d.NewStop
-		return fmt.Sprintf("%s: stop %s -> %s. %s", who, num(old), num(d.NewStop), clipText(anonymize(d.Reason), 200))
+		line := fmt.Sprintf("%s: stop %s -> %s, target %s -> %s. %s", who, num(p.Stop), num(stop), num(p.Target), num(target),
+			clipText(anonymize(d.Reason), 200))
+		p.Stop, p.Target = stop, target
+		return line
 	case "CLOSE":
 		if live != nil {
 			key := fmt.Sprintf("close:%s:manager:%d", live.ID, p.Reviews)

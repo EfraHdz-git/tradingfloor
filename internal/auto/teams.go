@@ -67,7 +67,7 @@ func DefaultLineup() Lineup {
 }
 
 // PromptVersion is recorded with every decision so results stay comparable.
-const PromptVersion = "v2.2"
+const PromptVersion = "v2.3"
 
 func strict(props map[string]any) map[string]any {
 	req := make([]string, 0, len(props))
@@ -193,18 +193,20 @@ Answer CONFIRM (enter now, with the entry range, stop and target to use), WAIT (
 - Use only the snapshot. reason: at most 300 characters. For INVALIDATE set prices to 0.`
 
 var managerSchema = strict(map[string]any{
-	"action":   enumS("HOLD", "MOVE_STOP", "CLOSE"),
-	"new_stop": numS,
-	"reason":   strS,
+	"action":     enumS("HOLD", "MODIFY_PROTECTION", "CLOSE"),
+	"new_stop":   numS,
+	"new_target": numS,
+	"reason":     strS,
 })
 
 const managerSystem = `You manage one open CFD position your desk opened. You get the fresh market snapshot, the position and why it was opened.
-Decide now: HOLD (leave it), MOVE_STOP (move the stop loss in the trade's favour to protect profit or cut risk) or CLOSE (exit at market now).
+Decide now: HOLD (leave it), MODIFY_PROTECTION (move the stop loss in the trade's favour to protect profit or cut risk, and/or move the take-profit: extend it when the move has room, or bring it closer) or CLOSE (exit at market now).
 - A stop may only move in the trade's favour (up for a long, down for a short) and must stay on the losing side of the current price with room for normal noise.
 - Do not micromanage: moving a stop too close turns good trades into small losses. Act only on what the snapshot shows (structure, momentum, levels, news).
-- The target stays where it is.
+- new_stop and new_target: 0 keeps the current level. A new target must stay beyond the current price.
+- Partial closes are not available at this broker.
 - On a weekend review, closing is not the default: keep the position if the outlook, funding and gap risk justify it.
-- For HOLD and CLOSE set new_stop to 0. reason: at most 300 characters.`
+- For HOLD and CLOSE set new_stop and new_target to 0. reason: at most 300 characters.`
 
 const scoutSystem = `You scan a compact summary of several markets once an hour. List only the markets where something worth a trader's closer look is happening now (a break, a test of a level, an unusual move, a high-impact release soon). An empty list is fine. Reason: at most 120 characters each.`
 

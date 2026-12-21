@@ -98,7 +98,7 @@ func (s *scripted) Generate(ctx context.Context, model, effort string, req ai.Re
 		}
 		return json.RawMessage(`{"scores":[` + strings.Join(sc, ",") + `]}`), u, nil
 	case managerSystem:
-		return json.RawMessage(`{"action":"MOVE_STOP","new_stop":2650,"reason":"lock in breakeven above the broken swing"}`), u, nil
+		return json.RawMessage(`{"action":"MODIFY_PROTECTION","new_stop":2650,"new_target":0,"reason":"lock in breakeven above the broken swing"}`), u, nil
 	case evaluationSystem:
 		return json.RawMessage(`{"groundedness":4,"instruction_following":5,"decision_correctness":4,"risk_compliance":4,
 			"no_hallucination":5,"explanation":"grounded"}`), u, nil

@@ -632,7 +632,7 @@ func openPaper(p *store.Proposal, q *capital.Quote, qerr error, now time.Time) {
 	}
 	hold := now.UTC().Add(time.Duration(p.MaxHoldMin) * time.Minute)
 	opened := now.UTC()
-	p.Entry, p.PaperStatus, p.HoldUntil, p.CheckedUntil, p.InitStop = px, "open", &hold, &opened, p.Stop
+	p.Entry, p.PaperStatus, p.HoldUntil, p.CheckedUntil, p.InitStop, p.InitTarget = px, "open", &hold, &opened, p.Stop, p.Target
 }
 
 // Baseline names on the leaderboard.
