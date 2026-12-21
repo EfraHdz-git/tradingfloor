@@ -108,3 +108,67 @@ leaderboard leader and only breaks committee ties.
 
 The committee is gemini-3.5-flash at high effort and the scout is
 claude-haiku-5-5 at low effort.
+
+## Evaluation (spec §12, §20)
+
+| Question | Evidence |
+|---|---|
+| Does a team beat no AI? | Non-AI baselines trade every round: the screener rule's own direction and a coin flip (1 ATR(1h) stop, 1.5 ATR target, 4 h hold). |
+| Was confirmation right? | When confirmation rejects or changes a discovery idea, the original idea is paper-traded as a counterfactual; value = final R minus the original's R, plus the correct-rejection rate. |
+| Does the Position Manager add value? | Every team trade has an unmanaged twin (original stop and target, never touched); value = managed R minus the twin's R. |
+| Do judges and the committee know quality? | Correlation of judge grades, committee scores and stated confidence with paper R; committee vs a random pick and vs following the champion. |
+| Do agents invent data? | A deterministic grounding check (price claims vs the snapshot) and cross-provider rubric evaluation of every decision (groundedness, instruction following, decision correctness, risk compliance, no hallucination), graded before outcomes are known. |
+| Which model per role? | Per role x model x effort: calls, schema pass rate, errors, cost, latency p50/p95/p99, reasoning tokens, and the role's outcome measure. |
+| Why? | The weekly Performance Review Agent explains results from all of the above and recommends actions (the owner decides). |
+
+Everything is in BigQuery (dataset `tradingbud`, exported after every pass;
+views in `deploy/bigquery/views.sql`, applied with `deploy/bigquery/apply.py`).
+Vertex AI's managed Gen AI Evaluation Service can't run here: its judge
+models are only served on the global endpoint, which the organization's
+location policy blocks. The same rubric runs through the gateway instead.
+
+## Candidate pipeline (spec §7)
+
+A round winner that can't enter yet (price outside its entry range, or its
+confirmation said WAIT) becomes a candidate: `waiting_for_price` ->
+`under_review` (fresh CONFIRM / WAIT / INVALIDATE by the owning team's
+confirmation agent) -> Risk Engine -> Execution Service. Candidates expire
+after 4 hours or 8 reviews; every state change is kept in the candidate's
+history. ChatGPT's `propose_trade` enters as the `chatgpt` contender of the
+next round and follows the same path; it is never executed directly.
+Paper trades wait for their entry range the same way.
+
+## Gateway (spec §6, §11, §13–15)
+
+- Strict JSON-schema output on every provider, effort per role, timeouts.
+- Retries on transient errors; per-provider circuit breaker (5 failures ->
+  2 minutes' rest); fallback models within the same provider.
+- Model Armor (`tradingbud-gateway-v1`) screens every call's untrusted
+  input and its output, in block mode; a match or unavailable screening
+  stops the call. Every verdict is stored and exported.
+- Monthly and daily budgets per provider; exhaustion stops discovery and
+  evaluation, never position management.
+- Every call records tokens (incl. cached and reasoning), cost, latency,
+  screening latency and cost, retries, fallback, schema and security
+  verdicts, and links to its round; spans go to Cloud Trace (OTLP).
+
+## Position Manager triggers (spec §10)
+
+Milestones (50/70/90% of the original target), hourly, the Friday-close
+weekend review, profit giveback, a break of the hourly structure behind the
+trade, a high-impact release within the hour and volatility shocks. The
+manager answers HOLD, MODIFY_PROTECTION (stop only in the trade's favour;
+take-profit may move or extend) or CLOSE. Partial close is not offered:
+Capital.com's API closes whole positions.
+
+## Status against the spec
+
+Built: everything in sections 4-20 except the items below.
+
+Pending (Phase F, infrastructure): Cloud SQL PostgreSQL as the
+transactional store, Pub/Sub with a transactional outbox, dead-letter
+queues and idempotent consumers, Cloud Tasks for delayed reviews, Cloud
+Workflows for round orchestration, the separate `tradingbud-execution-service`,
+Terraform for all resources, a staging environment, and Billing Export
+reconciliation (Billing Export is enabled in the Cloud console by a billing
+admin). Out of scope by decision: historical replay.

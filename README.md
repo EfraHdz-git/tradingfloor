@@ -26,6 +26,10 @@ MCP, live at <https://tradingbud.codetrend.com>. It has two modes of use:
 | CI/CD: GitHub Actions → Artifact Registry → Cloud Run, smoke test, auto-rollback | live |
 | V2 model gateway (Vertex Gemini, Claude via workload identity federation, OpenAI) | live, all three providers checked |
 | V2 Risk Engine, Execution Service, season engine, Position Manager, scoreboard | live, **PAUSED** until switched on by passkey |
+| V2 evaluation: BigQuery export and views, baselines, counterfactuals, unmanaged twins, per-role leaderboards, rubric evaluation, Performance Review Agent | live |
+| V2 Model Armor on every model call, gateway retries, circuit breakers, fallbacks, daily budgets, Cloud Trace | live |
+| V2 candidate pipeline (WAIT, delayed reviews, ChatGPT `propose_trade`), spec §16 tools, regime view, owner `/console` | live |
+| V2 infrastructure: Cloud SQL, Pub/Sub, Cloud Tasks, Workflows, separate execution service, Terraform, staging | pending (Phase F) |
 | Strategy research rounds 1–18 | closed: no systematic edge after CFD costs ([docs/training-protocol.md](docs/training-protocol.md)) |
 
 ## Layout
