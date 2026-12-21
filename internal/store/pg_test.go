@@ -83,6 +83,11 @@ func TestCopyFromSQLiteToPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	tok, _ := src.NewSession(ctx, u.ID, time.Hour)
+	// Litestream's bookkeeping tables are in the replicated file, not in our schema.
+	if _, err := src.ExecSQL(ctx, `CREATE TABLE _litestream_seq (id INTEGER PRIMARY KEY, seq INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = src.ExecSQL(ctx, `INSERT INTO _litestream_seq VALUES (1, 5)`)
 	for i := 0; i < 3; i++ {
 		_ = src.Audit(ctx, u.ID, "user", "test", map[string]int{"i": i})
 	}

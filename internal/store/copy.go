@@ -22,9 +22,21 @@ func (s *Store) CopyFrom(ctx context.Context, src *Store) (map[string]int, error
 	if users > 0 {
 		return nil, errors.New("the PostgreSQL database already has users: not copying over it")
 	}
-	tables, err := sqliteTables(ctx, src)
+	all, err := sqliteTables(ctx, src)
 	if err != nil {
 		return nil, err
+	}
+	// Only TradingBud's own tables (Litestream adds bookkeeping tables).
+	var tables []string
+	for _, t := range all {
+		var n int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema()
+			AND table_name = ?`, t).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 1 {
+			tables = append(tables, t)
+		}
 	}
 	order, err := fkOrder(ctx, src, tables)
 	if err != nil {
