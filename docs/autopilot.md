@@ -26,7 +26,7 @@ risk budget.
 | Pilot drawdown from the LIVE start | 20%: pauses the autopilot |
 | Minimum reward/risk | 1.0; spread at most 25% of the stop distance |
 | Stop loss and target | mandatory on every trade |
-| Instrument sizes | the owner's ceiling per market |
+| Instrument sizes (ceiling per market) | NATURALGAS 300, OIL_CRUDE 30, GOLD 1, SILVER 50, COPPER 400, US100 0.2, US500 0.6, EURUSD 5000, GBPUSD 4000, USDJPY 5000, AUDUSD 8000 |
 | Entry window | 22:00–11:00 Mexico City, Sunday to Friday; positions are managed at any broker hour |
 | Hedging | must be on in the account, checked before every live trade |
 

@@ -51,11 +51,18 @@ type Policy struct {
 var DefaultMarkets = []string{"NATURALGAS", "OIL_CRUDE", "GOLD", "SILVER", "COPPER", "US100", "US500",
 	"EURUSD", "GBPUSD", "USDJPY", "AUDUSD"}
 
+// DefaultSizes are the owner's default ceilings per market (2026-12-21);
+// the owner changes them with autopilot_set_sizes (passkey).
+func DefaultSizes() map[string]float64 {
+	return map[string]float64{"NATURALGAS": 300, "OIL_CRUDE": 30, "GOLD": 1, "SILVER": 50, "COPPER": 400,
+		"US100": 0.2, "US500": 0.6, "EURUSD": 5000, "GBPUSD": 4000, "USDJPY": 5000, "AUDUSD": 8000}
+}
+
 // DefaultPolicy is the user's V2 policy (2026-12-21).
 func DefaultPolicy() Policy {
 	return Policy{MaxMarginPct: 50, MaxDailyLossPct: 5, MaxRiskPerTradePct: 2, MaxAggregateRiskPct: 5,
 		MaxCorrelatedRiskPct: 3, MaxPilotDrawdownPct: 20, MinRewardRisk: 1.0, MaxSpreadOfStopPct: 25,
-		InstrumentSizes: map[string]float64{}, Markets: DefaultMarkets, AIMonthlyBudgetUSD: 15,
+		InstrumentSizes: DefaultSizes(), Markets: DefaultMarkets, AIMonthlyBudgetUSD: 15,
 		DiscoveryEveryMinutes: 15, Timezone: "America/Mexico_City",
 		EntryWindowStart: "22:00", EntryWindowEnd: "11:00", ScoutEveryMinutes: 60,
 		MaxRoundsPerDay: 10, MaxRoundsPerScan: 2, RoundCooldownMin: 90}
@@ -73,7 +80,13 @@ type State struct {
 
 func loadPolicy(ctx context.Context, st *store.Store, uid string) (Policy, error) {
 	p := DefaultPolicy()
-	_, err := st.Setting(ctx, uid, "autopilot_policy", &p)
+	// A stored policy carries its own sizes (a removed size must stay removed).
+	defaults := p.InstrumentSizes
+	p.InstrumentSizes = nil
+	found, err := st.Setting(ctx, uid, "autopilot_policy", &p)
+	if !found {
+		p.InstrumentSizes = defaults
+	}
 	if p.InstrumentSizes == nil {
 		p.InstrumentSizes = map[string]float64{}
 	}
