@@ -1,5 +1,8 @@
 # Autopilot (TradingBud V2)
 
+How the system is built and orchestrated (services, schedules, workflow,
+data, security) is in [architecture.md](architecture.md).
+
 Competing AI teams trade a small Capital.com account on their own, inside a
 risk budget that only the owner can change. The principle is to give the
 agents freedom over trading decisions but no freedom to redefine their own
@@ -44,7 +47,7 @@ re-checked with only those limits waived.
    It looks for range expansion and for tests or breaks of hourly swings,
    with a spread filter. A cheap scout model scans all 11 markets once an
    hour. The owner can also ask for a round from the chat. Limits: 2 rounds
-   per pass, 10 per day, and a 90-minute cooldown per market.
+   per pass and a 90-minute cooldown per market; no daily round cap.
 2. **Teams think independently** on one identical snapshot (candles on four
    timeframes, indicators, swings, calendar, screened news). Discovery
    proposes, then Confirmation confirms, adjusts or rejects.
@@ -114,10 +117,13 @@ leaderboard leader and only breaks committee ties.
 |---|---|---|---|---|
 | gemini | gemini-3.5-flash low | gemini-3.5-flash high | gemini-3.5-flash low | gemini-3.5-flash low |
 | openai | gpt-6.2-sol low | gpt-6.3-astra medium | gpt-6-luna low | gpt-6.2-sol low |
-| anthropic | claude-opus-5-5 low | claude-opus-5-5 medium | claude-haiku-5-5 low | claude-opus-5-5 low |
+| anthropic | claude-opus-5-5 low (fallback sonnet-5-5) | claude-opus-5-5 medium (fallback sonnet-5-5) | claude-haiku-5-5 low | claude-opus-5-5 low |
 
-The committee is gemini-3.5-flash at high effort and the scout is
-claude-haiku-5-5 at low effort.
+The committee panel is gemini-3.5-flash (high), claude-sonnet-5-5 (medium)
+and gpt-6.2-sol (medium); the deciding one rotates by round. ChatGPT's setups
+are confirmed by gemini-3.5-flash or claude-sonnet-5-5 (rotating), the scout
+is claude-haiku-5-5 (low) and the Performance Review Agent claude-opus-5-5
+(high).
 
 ## Evaluation (spec §12, §20)
 
@@ -205,7 +211,7 @@ Built: sections 3-20 of the V2 spec, with these exceptions:
 
 - Historical replay: out of scope by decision.
 - Partial close: Capital.com's API closes whole positions.
-- Billing Export reconciliation: needs Billing Export enabled in the Cloud
-  console by a billing admin.
+- Billing Export reconciliation: waits for the Billing Export's first data
+  in BigQuery.
 - Environments: production only, by decision; Terraform creates dev or
   staging when needed.

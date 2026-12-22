@@ -13,8 +13,18 @@ MCP, live at <https://tradingbud.codetrend.com>. It has two modes of use:
   out. The pick trades live within a fixed risk policy, and every idea is
   paper-traded so the teams can be compared. Rounds run all through the entry
   window (22:00–11:00 Mexico City, Sunday to Friday) with no daily round cap;
-  per-provider AI budgets bound the cost. The design is in
-  [docs/autopilot.md](docs/autopilot.md).
+  per-provider AI budgets bound the cost.
+
+## Documentation
+
+- [docs/architecture.md](docs/architecture.md): services, code map,
+  orchestration (schedules, the autopilot workflow, rounds, candidates,
+  position management), the model gateway, the execution path, data and
+  events, security, delivery.
+- [docs/autopilot.md](docs/autopilot.md): what the autopilot decides and
+  why: risk policy, rounds, champion, cost control, evaluation.
+- [infra/terraform/README.md](infra/terraform/README.md): infrastructure as
+  code, production state, new environments.
 
 > Not financial advice.
 
