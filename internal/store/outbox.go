@@ -55,9 +55,27 @@ type execer interface {
 
 func (s *Store) emit(ctx context.Context, ex execer, typ, aggregate, userID string, payload any) error {
 	b, _ := json.Marshal(payload)
+	ev := OutboxEvent{ID: NewID("evt"), Type: typ, AggregateID: aggregate, UserID: userID, Payload: b, CreatedAt: s.now().UTC()}
 	_, err := ex.ExecContext(ctx, `INSERT INTO outbox (id, type, aggregate_id, user_id, payload, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)`, NewID("evt"), typ, aggregate, userID, string(b), s.now().Unix())
-	return err
+		VALUES (?, ?, ?, ?, ?, ?)`, ev.ID, typ, aggregate, userID, string(b), ev.CreatedAt.Unix())
+	if err != nil {
+		return err
+	}
+	if t, ok := ex.(*tx); ok {
+		t.events = append(t.events, ev)
+	} else {
+		s.announce(ev)
+	}
+	return nil
+}
+
+func (s *Store) announce(evs ...OutboxEvent) {
+	if s.OnEvent == nil {
+		return
+	}
+	for _, e := range evs {
+		s.OnEvent(e)
+	}
 }
 
 // Emit records an event on its own (for changes not written by the store).
@@ -75,7 +93,11 @@ func (s *Store) inTx(ctx context.Context, fn func(t *tx) error) error {
 		t.Rollback()
 		return err
 	}
-	return t.Commit()
+	if err := t.Commit(); err != nil {
+		return err
+	}
+	s.announce(t.events...)
+	return nil
 }
 
 // PendingEvents are unpublished events, oldest first.

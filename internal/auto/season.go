@@ -72,6 +72,9 @@ type Engine struct {
 	// Managed, when set, also grades each round's winning decision with
 	// Vertex AI's managed evaluation service.
 	Managed ManagedEvaluator
+	// Live, when set, is told each round's stages as they happen (for the
+	// UI's floor). Its data is public: no money, sizes or reasoning.
+	Live func(typ string, data map[string]any)
 	// Later, when set, schedules a candidate's delayed review (Cloud Tasks);
 	// the per-minute sweep still catches anything it misses.
 	Later func(ctx context.Context, at time.Time, path string) error
@@ -89,6 +92,12 @@ func (e *Engine) now() time.Time {
 }
 
 // owner is whose account the autopilot runs on.
+// OwnerBroker is the owner's broker connection (for the account cache).
+func (e *Engine) OwnerBroker(ctx context.Context) (brokers.Client, error) {
+	_, b, err := e.owner(ctx)
+	return b, err
+}
+
 func (e *Engine) owner(ctx context.Context) (string, brokers.Client, error) {
 	owners, err := e.Store.Owners(ctx)
 	if err != nil {
@@ -735,6 +744,36 @@ func (e *Engine) baselines(ctx context.Context, b brokers.Client, r *store.Round
 }
 
 // rotation picks a stable index from a round id.
+func (e *Engine) live(typ string, data map[string]any) {
+	if e.Live != nil {
+		e.Live(typ, data)
+	}
+}
+
+// entryKind is "now", "wait" (a conditional entry) or "" for no trade.
+func entryKind(p *store.Proposal, bid, offer float64) string {
+	if p.Action == "NONE" {
+		return ""
+	}
+	if strings.Contains(readiness(p, bid, offer), "EXECUTE now") {
+		return "now"
+	}
+	return "wait"
+}
+
+// decisionKind is a round's outcome as the floor stamps it.
+func decisionKind(winner *store.Proposal, r *store.Round) string {
+	switch {
+	case winner == nil:
+		return "NONE"
+	case winner.Action == "NONE":
+		return "NO_TRADE"
+	case r.LiveStatus == "candidate":
+		return "WAIT"
+	}
+	return "EXECUTE"
+}
+
 func rotation(id string, n int) int {
 	if n <= 1 {
 		return 0
@@ -850,6 +889,7 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	if err := e.Store.SaveRound(ctx, r); err != nil {
 		return nil, err
 	}
+	e.live("round.started", map[string]any{"round_id": r.ID, "epic": r.Epic, "trigger": r.Trigger, "teams": contenders})
 
 	// Teams think independently, in parallel, on the same snapshot.
 	props := make([]*store.Proposal, len(teams))
@@ -874,12 +914,16 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	}
 	sort.Slice(props, func(i, j int) bool { return props[i].Label < props[j].Label })
 	var trading []*store.Proposal
+	teamActions := []map[string]any{}
 	for _, p := range props {
 		r.CostUSD += p.CostUSD
 		if p.Action != "NONE" {
 			trading = append(trading, p)
 		}
+		teamActions = append(teamActions, map[string]any{"team": p.Team, "action": p.Action, "valid": p.Valid,
+			"entry": entryKind(p, m.Bid, m.Offer)})
 	}
+	e.live("round.proposals", map[string]any{"round_id": r.ID, "epic": r.Epic, "proposals": teamActions})
 
 	// Contenders: every valid answer, trade or abstention. "No trade" is a
 	// decision that competes: it can be graded, chosen and credited.
@@ -960,6 +1004,7 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	// on the same blind proposals; which one's decision counts rotates by
 	// round, the others are recorded as shadow committees for comparison.
 	var winner *store.Proposal
+	deciderProvider := ""
 	panel := l.Committees
 	if len(trading) > 0 && len(panel) > 0 {
 		labels := make([]string, len(answers))
@@ -1013,6 +1058,7 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 			}
 		}
 		picks[decider].Decides = true
+		deciderProvider = panel[decider].Provider
 		r.Committee, _ = json.Marshal(map[string]any{"decider": panel[decider].Provider, "panel": picks})
 		var out struct {
 			Winner  string `json:"winner"`
@@ -1073,6 +1119,19 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 			twin.ID, twin.Kind, twin.Label, twin.Winner, twin.Detail = "", store.KindUnmanaged, "", false, nil
 			twin.JudgeScore, twin.CommitteeScore, twin.CostUSD, twin.LatencyMs = nil, nil, 0, 0
 			extra = append(extra, &twin)
+		}
+	}
+	// What each paper trade would have risked at the Risk Engine's size, so
+	// its result can be shown in money.
+	if rb, err := newRiskBasis(ctx, b, m); err == nil {
+		for _, p := range append(append([]*store.Proposal{}, trading...), extra...) {
+			if p.PaperStatus == "open" || p.PaperStatus == "waiting" {
+				entry := p.Entry
+				if entry == 0 {
+					entry = (p.EntryMin + p.EntryMax) / 2
+				}
+				setRisk(p, rb.risk(pol, p.Epic, entry, p.Stop), rb.ccy)
+			}
 		}
 	}
 	detail, _ := json.Marshal(map[string]any{"judges": judgeDetail})
@@ -1150,6 +1209,12 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	if err := e.Store.SaveRound(ctx, r); err != nil {
 		return r, err
 	}
+	decided := map[string]any{"round_id": r.ID, "epic": r.Epic, "decision": decisionKind(winner, r), "committee": deciderProvider,
+		"labels": r.Labels}
+	if winner != nil {
+		decided["winner_team"], decided["winner_label"] = winner.Team, winner.Label
+	}
+	e.live("round.decided", decided)
 	e.announce(ctx, uid, r, props, winner)
 	return r, nil
 }

@@ -140,6 +140,17 @@ func TestRoundEndToEnd(t *testing.T) {
 	e := &Engine{Store: st, Brokers: oneBroker{b}, Pub: pub, AI: ai.NewGateway(g, o, a), Exec: x}
 	managed := &fakeManaged{}
 	e.Managed = managed
+	var liveMu sync.Mutex
+	var liveTypes []string
+	var liveDecided map[string]any
+	e.Live = func(typ string, d map[string]any) {
+		liveMu.Lock()
+		defer liveMu.Unlock()
+		liveTypes = append(liveTypes, typ)
+		if typ == "round.decided" {
+			liveDecided = d
+		}
+	}
 	lineup := DefaultLineup()
 	season := Season{Number: 1, StartedAt: time.Now().Add(-time.Hour), Seed: "openai"}
 	r, err := e.RunRound(ctx, user.ID, b, testPolicy(), State{Mode: ModeLive}, lineup, season,
@@ -155,6 +166,13 @@ func TestRoundEndToEnd(t *testing.T) {
 	}
 	if len(r.Labels) != 3 {
 		t.Fatalf("labels %v", r.Labels)
+	}
+	// The floor heard the round's stages in order, with no money in them.
+	if strings.Join(liveTypes, ",") != "round.started,round.proposals,round.decided" {
+		t.Fatalf("live stages %v", liveTypes)
+	}
+	if liveDecided["decision"] != "EXECUTE" || liveDecided["winner_team"] != "gemini" || liveDecided["committee"] == "" {
+		t.Fatalf("decided %v", liveDecided)
 	}
 	// Vertex's managed evaluation graded the winner once, and it is stored.
 	if managed.calls != 1 || !strings.Contains(managed.last["response"], "Reasoning:") || managed.last["prompt"] != r.Snapshot {

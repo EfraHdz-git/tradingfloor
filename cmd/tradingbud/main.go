@@ -44,6 +44,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/health"
 	"github.com/EfraHdz-git/tradingbud/internal/httpserver"
 	"github.com/EfraHdz-git/tradingbud/internal/intel"
+	"github.com/EfraHdz-git/tradingbud/internal/live"
 	"github.com/EfraHdz-git/tradingbud/internal/logging"
 	"github.com/EfraHdz-git/tradingbud/internal/mcpserver"
 	"github.com/EfraHdz-git/tradingbud/internal/sealer"
@@ -54,6 +55,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/tracing"
 	"github.com/EfraHdz-git/tradingbud/internal/trading"
 	"github.com/EfraHdz-git/tradingbud/internal/watch"
+	"github.com/EfraHdz-git/tradingbud/internal/webapi"
 )
 
 func main() {
@@ -225,6 +227,50 @@ func run() error {
 	if os.Getenv("TRADINGBUD_ENV") == "cloud" && getenv("VERTEX_EVAL", "on") != "off" {
 		autopilot.Managed = ai.NewVertexEval(gemini)
 	}
+	// Live UI: committed domain events and each round's stages go to open
+	// pages at once; the owner's account is read from Capital.com by one
+	// cache (fast while a trade is open, refreshed at once after any trade).
+	liveHub := live.NewHub()
+	account := &live.AccountCache{Hub: liveHub, Fetch: func(ctx context.Context) (capital.Account, []capital.Position, error) {
+		b, err := autopilot.OwnerBroker(ctx)
+		if err != nil {
+			return capital.Account{}, nil, err
+		}
+		accts, err := b.Accounts(ctx)
+		if err != nil {
+			return capital.Account{}, nil, err
+		}
+		var a capital.Account
+		for _, x := range accts {
+			if x.Preferred || a.ID == "" {
+				a = x
+			}
+		}
+		ps, err := b.Positions(ctx)
+		return a, ps, err
+	}}
+	st.OnEvent = func(e store.OutboxEvent) {
+		evs, refresh := live.FromStore(e)
+		for _, ev := range evs {
+			liveHub.Publish(ev)
+		}
+		if refresh {
+			account.Invalidate()
+		}
+	}
+	autopilot.Live = func(typ string, data map[string]any) {
+		liveHub.Publish(live.Event{Type: typ, Public: true, Data: data})
+	}
+	webAPI := &webapi.API{Engine: autopilot, Account: account, Hub: liveHub, Session: au.SessionUser}
+	go account.Run(ctx)
+	go webAPI.Watch(ctx)
+	go func() {
+		if n, err := autopilot.BackfillPaperRisk(ctx); err != nil {
+			log.Warn("paper risk backfill", "err", err)
+		} else if n > 0 {
+			log.Info("paper risk backfilled", "proposals", n)
+		}
+	}()
 	// Normal autopilot trades never ask; only a margin or daily-loss override needs the passkey.
 	tr.Handle(auto.OverrideAction, autopilot.ApproveOverride)
 	mcpSrv.SetAutopilot(autopilot)
@@ -511,6 +557,7 @@ func run() error {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	mux.Handle("/mcp", au.RequireBearer(hub.Wrap(mcpSrv.Handler())))
+	webAPI.Routes(mux)
 
 	srv := &http.Server{Addr: fmt.Sprintf("%s:%s", host, port), Handler: mux,
 		ReadHeaderTimeout: 10 * time.Second}

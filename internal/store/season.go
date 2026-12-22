@@ -199,6 +199,14 @@ func (s *Store) Rounds(ctx context.Context, userID string, since time.Time, live
 }
 
 // SaveProposal inserts or updates a proposal.
+// SetProposalDetail replaces only a proposal's detail (so it can't overwrite
+// a paper result written at the same time).
+func (s *Store) SetProposalDetail(ctx context.Context, id string, detail []byte) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE proposals SET detail = ?, updated_at = ? WHERE id = ?`, string(detail),
+		s.now().UTC().Unix(), id)
+	return err
+}
+
 func (s *Store) SaveProposal(ctx context.Context, p *Proposal) error {
 	now := s.now().UTC()
 	if p.ID == "" {

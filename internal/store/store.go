@@ -25,6 +25,9 @@ import (
 type Store struct {
 	db  *db
 	now func() time.Time
+	// OnEvent, when set, is told about every domain event as soon as it is
+	// committed (in-process, for the live UI); Pub/Sub publishing is separate.
+	OnEvent func(OutboxEvent)
 }
 
 // Dialect is the database in use (SQLite or Postgres).

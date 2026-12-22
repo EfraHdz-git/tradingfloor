@@ -26,6 +26,7 @@ type db struct {
 type tx struct {
 	*sql.Tx
 	dialect string
+	events  []OutboxEvent // emitted in this transaction, announced after commit
 }
 
 // rebind turns ? into $n outside quoted strings (PostgreSQL only).
