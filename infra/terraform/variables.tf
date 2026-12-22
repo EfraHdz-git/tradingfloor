@@ -72,3 +72,15 @@ variable "alert_email" {
   type    = string
   default = ""
 }
+
+variable "generate_secrets" {
+  description = "Generate the monitor token and DB password (new environments). false: use the values already in Secret Manager (production)."
+  type        = bool
+  default     = true
+}
+
+variable "extra_env" {
+  description = "Extra environment variables for the main service."
+  type        = map(string)
+  default     = {}
+}

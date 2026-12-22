@@ -5,12 +5,12 @@
 
 resource "google_service_account" "run" {
   account_id   = local.run_sa
-  display_name = "TradingBud ${var.env} runtime"
+  display_name = var.env == "prod" ? "TradingBud Cloud Run" : "TradingBud ${var.env} runtime"
 }
 
 resource "google_service_account" "workflows" {
   account_id   = "${local.name}-workflows"
-  display_name = "TradingBud ${var.env} autopilot workflow"
+  display_name = var.env == "prod" ? "TradingBud autopilot workflow" : "TradingBud ${var.env} autopilot workflow"
 }
 
 resource "google_project_iam_member" "run_roles" {
@@ -45,14 +45,28 @@ resource "google_service_account_iam_member" "deployer_acts_as_run" {
 
 # --- Secrets (values for the master key and invite are added by hand) ---
 
+# A new environment generates its monitor token and DB password; production
+# keeps the values it already has (generate_secrets = false reads them).
 resource "random_password" "monitor_token" {
+  count   = var.generate_secrets ? 1 : 0
   length  = 48
   special = false
 }
 
 resource "random_password" "db" {
+  count   = var.generate_secrets ? 1 : 0
   length  = 40
   special = false
+}
+
+data "google_secret_manager_secret_version" "existing" {
+  for_each = var.generate_secrets ? toset([]) : toset(["monitor-token", "db-password"])
+  secret   = "${local.name}-${each.value}"
+}
+
+locals {
+  monitor_token = var.generate_secrets ? random_password.monitor_token[0].result : trimspace(data.google_secret_manager_secret_version.existing["monitor-token"].secret_data)
+  db_password   = var.generate_secrets ? random_password.db[0].result : trimspace(data.google_secret_manager_secret_version.existing["db-password"].secret_data)
 }
 
 resource "google_secret_manager_secret" "s" {
@@ -68,13 +82,15 @@ resource "google_secret_manager_secret" "s" {
 }
 
 resource "google_secret_manager_secret_version" "monitor_token" {
+  count       = var.generate_secrets ? 1 : 0
   secret      = google_secret_manager_secret.s["monitor-token"].id
-  secret_data = random_password.monitor_token.result
+  secret_data = local.monitor_token
 }
 
 resource "google_secret_manager_secret_version" "db_password" {
+  count       = var.generate_secrets ? 1 : 0
   secret      = google_secret_manager_secret.s["db-password"].id
-  secret_data = random_password.db.result
+  secret_data = local.db_password
 }
 
 resource "google_secret_manager_secret_iam_member" "run_reads" {
@@ -104,12 +120,13 @@ resource "google_sql_database_instance" "pg" {
   database_version = "POSTGRES_16"
   region           = var.region
   settings {
-    edition           = "ENTERPRISE"
-    tier              = var.db_tier
-    disk_type         = "PD_SSD"
-    disk_size         = 10
-    disk_autoresize   = true
-    availability_type = "ZONAL"
+    edition                     = "ENTERPRISE"
+    enable_dataplex_integration = true
+    tier                        = var.db_tier
+    disk_type                   = "PD_SSD"
+    disk_size                   = 10
+    disk_autoresize             = true
+    availability_type           = "ZONAL"
     backup_configuration {
       enabled                        = true
       start_time                     = "08:00"
@@ -138,7 +155,10 @@ resource "google_sql_database" "app" {
 resource "google_sql_user" "app" {
   name     = "tradingbud"
   instance = google_sql_database_instance.pg.name
-  password = random_password.db.result
+  password = local.db_password
+  lifecycle {
+    ignore_changes = [password]
+  }
 }
 
 # --- Analytics: BigQuery (the app creates its tables; Pub/Sub archives events) ---
@@ -146,7 +166,7 @@ resource "google_sql_user" "app" {
 resource "google_bigquery_dataset" "analytics" {
   dataset_id  = local.dataset
   location    = var.region
-  description = "TradingBud ${var.env} analytics: model calls, rounds, proposals, executions, risk checks, events"
+  description = "TradingBud analytics: model calls, rounds, proposals, executions, risk checks (append-only versions)"
 }
 
 resource "google_bigquery_dataset_iam_member" "run_writes" {
@@ -165,7 +185,7 @@ resource "google_bigquery_table" "events" {
   for_each            = toset(["events", "events_dlq"])
   dataset_id          = google_bigquery_dataset.analytics.dataset_id
   table_id            = each.value
-  deletion_protection = false
+  deletion_protection = true
   time_partitioning {
     type  = "DAY"
     field = "publish_time"
@@ -207,7 +227,7 @@ resource "google_pubsub_subscription" "archive" {
   name  = "${local.name}-events-bq"
   topic = google_pubsub_topic.events.id
   bigquery_config {
-    table          = "${var.project_id}.${google_bigquery_dataset.analytics.dataset_id}.${google_bigquery_table.events["events"].table_id}"
+    table          = "${var.project_id}:${google_bigquery_dataset.analytics.dataset_id}.${google_bigquery_table.events["events"].table_id}"
     write_metadata = true
   }
   depends_on = [google_bigquery_dataset_iam_member.pubsub_writes]
@@ -217,7 +237,7 @@ resource "google_pubsub_subscription" "dlq_archive" {
   name  = "${local.name}-events-dlq-bq"
   topic = google_pubsub_topic.dlq.id
   bigquery_config {
-    table          = "${var.project_id}.${google_bigquery_dataset.analytics.dataset_id}.${google_bigquery_table.events["events_dlq"].table_id}"
+    table          = "${var.project_id}:${google_bigquery_dataset.analytics.dataset_id}.${google_bigquery_table.events["events_dlq"].table_id}"
     write_metadata = true
   }
   depends_on = [google_bigquery_dataset_iam_member.pubsub_writes]
@@ -229,7 +249,7 @@ resource "google_pubsub_subscription" "push" {
   ack_deadline_seconds = 60
   filter               = "attributes.type = \"security.violation.detected\" OR attributes.type = \"trade.execution.reconciliation_required\" OR attributes.type = \"budget.threshold.reached\""
   push_config {
-    push_endpoint = "${var.public_url}/internal/events?token=${random_password.monitor_token.result}"
+    push_endpoint = "${var.public_url}/internal/events?token=${local.monitor_token}"
   }
   dead_letter_policy {
     dead_letter_topic     = google_pubsub_topic.dlq.id
@@ -298,9 +318,20 @@ resource "google_model_armor_template" "gateway" {
       }
     }
   }
-  template_metadata {
-    multi_language_detection {
-      enable_multi_language_detection = false
+}
+
+# Model Armor template for untrusted outside text (news, web pages) before
+# it reaches a model.
+resource "google_model_armor_template" "untrusted" {
+  location    = var.region
+  template_id = "${local.name}-untrusted"
+  filter_config {
+    pi_and_jailbreak_filter_settings {
+      filter_enforcement = "ENABLED"
+      confidence_level   = "LOW_AND_ABOVE"
+    }
+    malicious_uri_filter_settings {
+      filter_enforcement = "ENABLED"
     }
   }
 }

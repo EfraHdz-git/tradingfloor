@@ -36,21 +36,28 @@ by `deploy/monitoring.py`. The BigQuery views come from
    `<name>-execution`), connect a Capital.com demo account at
    `<public_url>/connect`, and point the BigQuery views at the dataset.
 
-## Importing production
+## Production
 
-Production was created with gcloud before this code existed. To manage it with
-Terraform, import each resource into the prod state before the first apply,
-for example:
+Production is managed by this code. Its state is in
+`gs://codetrend-personal-tradelab-tfstate` (prefix `tradingbud/prod`,
+versioned). It was imported on 2026-12-22, and `terraform plan` shows no
+changes.
 
 ```
-terraform import -var-file=envs/prod.tfvars google_sql_database_instance.pg projects/codetrend-personal-tradelab/instances/tradingbud-pg
-terraform import -var-file=envs/prod.tfvars google_cloud_run_v2_service.main projects/codetrend-personal-tradelab/locations/us-central1/services/tradingbud
-terraform import -var-file=envs/prod.tfvars google_cloud_run_v2_service.execution projects/codetrend-personal-tradelab/locations/us-central1/services/tradingbud-execution
-terraform import -var-file=envs/prod.tfvars google_pubsub_topic.events projects/codetrend-personal-tradelab/topics/tradingbud-events
-…
+terraform init -backend-config="bucket=codetrend-personal-tradelab-tfstate" -backend-config="prefix=tradingbud/prod"
+terraform plan -var-file=envs/prod.tfvars
 ```
 
-then `terraform plan` must show no destructive changes before applying. The
-generated secrets (monitor token, DB password) differ from production's
-existing ones, so for prod import their secret containers and leave the
-versions out of the plan (or `terraform state rm` the version resources).
+Without application-default credentials, pass a gcloud token:
+`GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token)`.
+
+Notes for production:
+
+- `generate_secrets = false`: the monitor token and DB password are read
+  from Secret Manager, not generated, and the state holds them. The bucket
+  is private.
+- The app's built-in defaults are production's resource names, so only
+  other environments set them as environment variables.
+- The deploy pipeline changes the images; Terraform ignores them.
+- Cloud Workflows can't be imported. The workflow was re-created by
+  Terraform from `deploy/workflows/autopilot.yaml`.

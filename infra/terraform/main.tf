@@ -69,6 +69,7 @@ resource "google_artifact_registry_repository" "images" {
   repository_id = "tradingbud"
   format        = "DOCKER"
   location      = var.region
+  description   = "TradingBud images"
   depends_on    = [google_project_service.apis]
 }
 
@@ -82,6 +83,7 @@ resource "google_service_account" "deployer" {
 resource "google_iam_workload_identity_pool" "github" {
   count                     = var.manage_foundation ? 1 : 0
   workload_identity_pool_id = "github"
+  display_name              = "GitHub"
 }
 
 resource "google_iam_workload_identity_pool_provider" "github" {
@@ -94,7 +96,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.ref"        = "assertion.ref"
   }
   # Only this repository's main branch can assume the deployer.
-  attribute_condition = "assertion.repository == '${var.github_repo}' && assertion.ref == 'refs/heads/main'"
+  attribute_condition = "assertion.repository=='${var.github_repo}' && assertion.ref=='refs/heads/main'"
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
   }
@@ -108,10 +110,19 @@ resource "google_service_account_iam_member" "github_impersonation" {
 }
 
 resource "google_project_iam_member" "deployer_roles" {
-  for_each = var.manage_foundation ? toset(["roles/run.developer", "roles/artifactregistry.writer"]) : toset([])
+  for_each = var.manage_foundation ? toset(["roles/run.developer"]) : toset([])
   project  = var.project_id
   role     = each.value
   member   = "serviceAccount:${google_service_account.deployer[0].email}"
+}
+
+# The deployer pushes images to this repository only.
+resource "google_artifact_registry_repository_iam_member" "deployer_pushes" {
+  count      = var.manage_foundation ? 1 : 0
+  location   = var.region
+  repository = google_artifact_registry_repository.images[0].name
+  role       = "roles/artifactregistry.writer"
+  member     = "serviceAccount:${google_service_account.deployer[0].email}"
 }
 
 output "github_variables" {

@@ -12,3 +12,6 @@ anthropic_federation = {
   workspace_id    = "wrkspc_01H4obGFN2JRMAN89kCEuKNm"
 }
 openai_key_secret = "tradingbud-openai-key"
+generate_secrets  = false
+# Kept from the SQLite days (read only for a one-time restore).
+extra_env = { LITESTREAM_BUCKET = "codetrend-personal-tradelab-tradingbud-db" }

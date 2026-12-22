@@ -2,16 +2,18 @@
 
 locals {
   sql_connection = google_sql_database_instance.pg.connection_name
-  common_env = {
-    TRADINGBUD_ENV    = "cloud"
-    PUBLIC_URL        = var.public_url
+  # The app's built-in defaults are production's names, so production sets
+  # only what differs; another environment names its own resources.
+  common_env = merge({
+    PUBLIC_URL  = var.public_url
+    DB_INSTANCE = local.sql_connection
+    }, var.env == "prod" ? {} : {
     GCP_PROJECT       = var.project_id
-    DB_INSTANCE       = local.sql_connection
     BIGQUERY_DATASET  = local.dataset
     EVENTS_TOPIC      = google_pubsub_topic.events.name
     TASKS_QUEUE       = google_cloud_tasks_queue.reviews.name
     AI_ARMOR_TEMPLATE = google_model_armor_template.gateway.id
-  }
+  })
   anthropic_env = var.anthropic_federation.rule_id == "" ? {} : {
     ANTHROPIC_FEDERATION_RULE_ID = var.anthropic_federation.rule_id
     ANTHROPIC_ORGANIZATION_ID    = var.anthropic_federation.organization_id
@@ -25,7 +27,7 @@ resource "google_cloud_run_v2_service" "execution" {
   name                = "${local.name}-execution"
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
-  deletion_protection = false
+  deletion_protection = var.env == "prod"
   template {
     service_account = google_service_account.run.email
     timeout         = "120s"
@@ -36,10 +38,12 @@ resource "google_cloud_run_v2_service" "execution" {
     containers {
       image = var.image
       resources {
-        limits = { cpu = "1", memory = "512Mi" }
+        limits            = { cpu = "1", memory = "512Mi" }
+        cpu_idle          = true
+        startup_cpu_boost = true
       }
       dynamic "env" {
-        for_each = merge(local.common_env, { MODE = "execution" })
+        for_each = merge(local.common_env, { MODE = "execution", TRADINGBUD_ENV = "cloud" })
         content {
           name  = env.key
           value = env.value
@@ -82,10 +86,15 @@ resource "google_cloud_run_v2_service" "main" {
   name                = local.name
   location            = var.region
   ingress             = "INGRESS_TRAFFIC_ALL"
-  deletion_protection = false
+  deletion_protection = var.env == "prod"
+  # Public: OAuth, passkeys and the MCP endpoint do their own authentication.
+  # (The invoker check is off instead of an allUsers grant, which the
+  # organization's sharing policy does not allow.)
+  invoker_iam_disabled = true
   template {
-    service_account = google_service_account.run.email
-    timeout         = "900s"
+    service_account       = google_service_account.run.email
+    timeout               = "900s"
+    execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
     scaling {
       min_instance_count = var.min_instances
       max_instance_count = 1
@@ -93,13 +102,14 @@ resource "google_cloud_run_v2_service" "main" {
     containers {
       image = var.image
       resources {
-        limits   = { cpu = "1", memory = "512Mi" }
-        cpu_idle = true
+        limits            = { cpu = "1", memory = "512Mi" }
+        cpu_idle          = true
+        startup_cpu_boost = true
       }
       dynamic "env" {
-        for_each = merge(local.common_env, local.anthropic_env, {
+        for_each = merge(local.common_env, local.anthropic_env, var.extra_env, {
           EXECUTION_URL        = google_cloud_run_v2_service.execution.uri
-          MODEL_ARMOR_TEMPLATE = google_model_armor_template.gateway.id
+          MODEL_ARMOR_TEMPLATE = google_model_armor_template.untrusted.id
         })
         content {
           name  = env.key
@@ -138,16 +148,8 @@ resource "google_cloud_run_v2_service" "main" {
     }
   }
   lifecycle {
-    ignore_changes = [template[0].containers[0].image, client, client_version]
+    ignore_changes = [template[0].containers[0].image, client, client_version, build_config]
   }
-}
-
-# Public: OAuth, passkeys and the MCP endpoint do their own authentication.
-resource "google_cloud_run_v2_service_iam_member" "public" {
-  name     = google_cloud_run_v2_service.main.name
-  location = var.region
-  role     = "roles/run.invoker"
-  member   = "allUsers"
 }
 
 resource "google_cloud_run_domain_mapping" "main" {
@@ -159,6 +161,9 @@ resource "google_cloud_run_domain_mapping" "main" {
   }
   spec {
     route_name = google_cloud_run_v2_service.main.name
+  }
+  lifecycle {
+    ignore_changes = [spec[0].certificate_mode, spec[0].force_override, metadata]
   }
 }
 
@@ -176,10 +181,11 @@ resource "google_workflows_workflow" "autopilot" {
 # --- Jobs ---
 
 resource "google_cloud_scheduler_job" "autopilot" {
-  name      = "${local.name}-autopilot"
-  region    = var.region
-  schedule  = "*/15 * * * *"
-  time_zone = "UTC"
+  name             = "${local.name}-autopilot"
+  region           = var.region
+  schedule         = "*/15 * * * *"
+  time_zone        = "UTC"
+  attempt_deadline = "60s"
   http_target {
     http_method = "POST"
     uri         = "https://workflowexecutions.googleapis.com/v1/${google_workflows_workflow.autopilot.id}/executions"
@@ -192,14 +198,18 @@ resource "google_cloud_scheduler_job" "autopilot" {
   retry_config {
     retry_count = 0
   }
+  lifecycle {
+    ignore_changes = [http_target[0].headers] # Google adds its own
+  }
 }
 
 resource "google_cloud_scheduler_job" "internal" {
   for_each = {
-    monitor    = { schedule = "* * * * *", path = "/internal/monitor", tz = "UTC", deadline = "60s" }
-    candidates = { schedule = "* * * * *", path = "/internal/candidates", tz = "UTC", deadline = "300s" }
-    weekly     = { schedule = "0 18 * * 0", path = "/internal/weekly", tz = "America/Mexico_City", deadline = "120s" }
+    monitor    = { schedule = "* * * * *", path = "/internal/monitor", tz = "UTC", deadline = "60s", about = "TradingBud alert monitor (every minute)", json = true }
+    candidates = { schedule = "* * * * *", path = "/internal/candidates", tz = "UTC", deadline = "300s", about = null, json = false }
+    weekly     = { schedule = "0 18 * * 0", path = "/internal/weekly", tz = "America/Mexico_City", deadline = "120s", about = "TradingBud weekly summary (Sundays 18:00 Mexico City)", json = true }
   }
+  description      = each.value.about
   name             = "${local.name}-${each.key}"
   region           = var.region
   schedule         = each.value.schedule
@@ -208,7 +218,9 @@ resource "google_cloud_scheduler_job" "internal" {
   http_target {
     http_method = "POST"
     uri         = "${var.public_url}${each.value.path}"
-    headers     = { Authorization = "Bearer ${random_password.monitor_token.result}" }
+    body        = each.value.json ? base64encode("{}") : null
+    headers = merge({ Authorization = "Bearer ${local.monitor_token}" },
+    each.value.json ? { "Content-Type" = "application/json" } : {})
   }
   retry_config {
     retry_count = 0
