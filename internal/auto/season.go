@@ -388,7 +388,15 @@ func (e *Engine) pick(ctx context.Context, uid string, pol Policy, hits []Hit, n
 	if err != nil {
 		return nil, err.Error()
 	}
-	left := pol.MaxRoundsPerDay - len(today)
+	// The daily cap is for rounds the autopilot starts itself; rounds the
+	// owner asked for from the chat don't use it up.
+	auto := 0
+	for _, r := range today {
+		if r.Trigger != "chatgpt" {
+			auto++
+		}
+	}
+	left := pol.MaxRoundsPerDay - auto
 	if pol.MaxRoundsPerDay > 0 && left <= 0 {
 		return nil, fmt.Sprintf("daily round limit reached (%d)", pol.MaxRoundsPerDay)
 	}

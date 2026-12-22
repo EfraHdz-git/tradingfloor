@@ -111,7 +111,7 @@ func Cost(model string, u Usage) float64 {
 }
 
 // ErrBudget means the provider's monthly budget is spent.
-var ErrBudget = errors.New("ai: monthly budget for this provider is spent")
+var ErrBudget = errors.New("ai: budget spent")
 
 // ErrNoProvider means the provider is not configured (no key).
 var ErrNoProvider = errors.New("ai: provider not configured")

@@ -67,7 +67,7 @@ func DefaultPolicy() Policy {
 		InstrumentSizes: DefaultSizes(), Markets: DefaultMarkets, AIMonthlyBudgetUSD: 15,
 		DiscoveryEveryMinutes: 15, Timezone: "America/Mexico_City",
 		EntryWindowStart: "22:00", EntryWindowEnd: "11:00", ScoutEveryMinutes: 60,
-		MaxRoundsPerDay: 10, MaxRoundsPerScan: 2, RoundCooldownMin: 90}
+		MaxRoundsPerDay: 16, MaxRoundsPerScan: 2, RoundCooldownMin: 90}
 }
 
 // State is the autopilot's switch and pilot bookkeeping.
