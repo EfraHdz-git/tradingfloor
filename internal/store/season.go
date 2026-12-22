@@ -405,16 +405,18 @@ func (s *Store) SaveEvaluation(ctx context.Context, e *Evaluation) error {
 
 // EvaluationAverages are mean rubric scores per team and metric since t.
 func (s *Store) EvaluationAverages(ctx context.Context, userID string, since time.Time) (map[string]map[string]float64, map[string]int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT team, scores FROM evaluations WHERE user_id = ? AND created_at >= ?`, userID, since.Unix())
+	rows, err := s.db.QueryContext(ctx, `SELECT team, proposal_id, scores FROM evaluations WHERE user_id = ? AND created_at >= ?`, userID, since.Unix())
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	sum := map[string]map[string]float64{}
-	n := map[string]int{}
+	per := map[string]map[string]int{} // a metric's own count: evaluators grade different metrics
+	n := map[string]int{}              // decisions evaluated, whatever the number of evaluators
+	seen := map[string]bool{}
 	for rows.Next() {
-		var team, raw string
-		if err := rows.Scan(&team, &raw); err != nil {
+		var team, proposal, raw string
+		if err := rows.Scan(&team, &proposal, &raw); err != nil {
 			return nil, nil, err
 		}
 		var sc map[string]float64
@@ -422,16 +424,20 @@ func (s *Store) EvaluationAverages(ctx context.Context, userID string, since tim
 			continue
 		}
 		if sum[team] == nil {
-			sum[team] = map[string]float64{}
+			sum[team], per[team] = map[string]float64{}, map[string]int{}
 		}
 		for k, v := range sc {
 			sum[team][k] += v
+			per[team][k]++
 		}
-		n[team]++
+		if !seen[proposal] {
+			seen[proposal] = true
+			n[team]++
+		}
 	}
 	for team, m := range sum {
 		for k := range m {
-			m[k] = float64(int(m[k]/float64(n[team])*100+0.5)) / 100
+			m[k] = float64(int(m[k]/float64(per[team][k])*100+0.5)) / 100
 		}
 	}
 	return sum, n, rows.Err()

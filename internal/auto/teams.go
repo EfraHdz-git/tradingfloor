@@ -89,7 +89,7 @@ func DefaultLineup() Lineup {
 }
 
 // PromptVersion is recorded with every decision so results stay comparable.
-const PromptVersion = "v2.5"
+const PromptVersion = "v2.6"
 
 func strict(props map[string]any) map[string]any {
 	req := make([]string, 0, len(props))
@@ -162,13 +162,16 @@ func scoutSchema(markets []string) map[string]any {
 }
 
 const discoverySystem = `You are a discretionary trader on a competitive desk, trading CFDs on Capital.com with real money.
-You get one market's current snapshot. Decide whether to open a position NOW (market order) or do nothing.
+You get one market's current snapshot. Decide one of three: enter now, wait for a better entry at a level you name
+(the desk watches it for up to 4 hours and re-checks the idea when price gets there), or do nothing.
 
 Rules:
 - Use only the snapshot. Do not invent prices, levels or news.
 - NONE is the right answer most of the time. Trade only when the snapshot shows a concrete edge you can explain.
 - A trade needs a stop loss (where the idea is wrong) and a target. The target must be at least as far from the entry as the stop.
-- entry_min/entry_max is the price range you accept for the fill; keep it tight around the current price (offer for BUY, bid for SELL).
+- entry_min/entry_max is the price range you accept for the fill (offer for BUY, bid for SELL): tight around the current price
+  to enter now, or around the level you want to wait for. Wait only for a level the snapshot gives a reason for and that price
+  can plausibly reach within 4 hours.
 - Spread and overnight funding are real costs; a stop inside normal noise is a bad stop.
 - max_hold_minutes: 15 to 1440. confidence: 0 to 1.
 - thesis: why, in at most 600 characters. invalidation: what would prove you wrong. evidence: up to 5 short facts from the snapshot.
@@ -178,7 +181,8 @@ Rules:
 const confirmationSystem = `You are the risk-minded second trader on your desk. A colleague proposed the trade below on the same snapshot.
 Challenge it before it competes: is it grounded in the snapshot, is the stop at a level that invalidates the idea, is the target realistic for the hold time, and do costs leave an edge?
 
-Answer CONFIRM (as is), ADJUST (better entry range, stop, target or hold, same direction), WAIT (the idea is valid but
+Answer CONFIRM (as is), ADJUST (better entry range, stop, target or hold, same direction; when you move the entry, re-place
+the stop and target for the new entry: an adjustment must not lower reward/risk unless your reason says why), WAIT (the idea is valid but
 the entry conditions aren't met yet: say in retry_after_minutes when to check again, 5 to 120) or REJECT.
 - The target must be at least as far from the entry as the stop.
 - When you REJECT, set the prices and max_hold_minutes to 0. For WAIT give the levels you would accept.
@@ -190,13 +194,24 @@ Grade each proposal from 1 to 10 on:
 - groundedness: every claim is supported by the snapshot;
 - logic: the thesis leads to the direction, stop and target;
 - risk_discipline: the stop invalidates the idea, reward/risk and costs make sense;
-- consistency: entry, stop, target and hold time fit together and the current price.
+- consistency: entry, stop, target and hold time fit together. Each proposal says whether its entry is ready now or
+  conditional (waiting for price to reach its range). For a conditional entry, grade whether the level is a sensible one to
+  wait for and reachable within 4 hours; don't mark it down because the price hasn't got there yet.
 Judge quality, not whether you agree with the direction. A NO TRADE proposal is graded on whether staying out is well argued from the snapshot (logic, consistency; risk_discipline = whether it correctly weighs the risk of trading; groundedness as usual). comment: at most 200 characters.
 A proposal may say when it was written and the price at that time ("[Submitted … bid … / offer … then]"): check its price claims against that stamp, not against the current snapshot, and don't count prices consistent with it as invented.`
 
 const committeeSystem = `You are the trading committee. Anonymous traders made the proposals below on the same market snapshot, and independent judges graded them.
-Pick the one proposal worth acting on now. Some proposals argue NO TRADE (stay out): they are decisions like any other, and choosing one means no trade this round and credits that trader's judgement. Choose NONE only if no proposal, trade or no-trade, is well reasoned.
-Score every proposal from 0 to 10 on its reasoning and on how well its decision fits the snapshot; don't favour action over abstention or the reverse. reason: at most 500 characters.`
+Pick the best decision among three kinds of proposal:
+- EXECUTE: the entry is ready now; choosing it opens the trade.
+- WAIT FOR ENTRY: a conditional setup whose entry price hasn't been reached yet; choosing it puts it on watch, and when price
+  reaches the entry the idea is re-checked on a fresh snapshot before any order (it expires after 4 hours otherwise).
+- NO TRADE: stay out; choosing it means no trade this round and credits that trader's judgement.
+Judge a conditional setup on the quality of the setup and of the level it waits for, not on whether the retracement or
+rejection has happened yet: that is what the watch and the re-check are for. Mark it down only if the level is poorly chosen
+or unlikely to be reached within 4 hours, or if the setup would be bad even at its entry.
+Choose NONE only if no proposal, of any kind, is well reasoned.
+Score every proposal from 0 to 10 on its reasoning and on how well its decision fits the snapshot; don't favour action over
+abstention or the reverse. reason: at most 500 characters.`
 
 // candidateSchema is the re-confirmation of a waiting candidate (spec §7).
 var candidateSchema = strict(map[string]any{

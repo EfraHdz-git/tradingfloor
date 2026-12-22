@@ -133,11 +133,20 @@ claude-haiku-5-5 at low effort.
 
 Everything is in BigQuery (dataset `tradingbud`, exported after every pass;
 views in `deploy/bigquery/views.sql`, applied with `deploy/bigquery/apply.py`).
-Vertex AI's managed Gen AI Evaluation Service can't run here: its judge
-models are only served on the global endpoint, which the organization's
-location policy blocks. The same rubric runs through the gateway instead.
+Vertex AI's managed Gen AI Evaluation Service also grades each round's
+winning decision (evaluator `vertex/managed-evaluation`, metric
+`decision_quality`, 1 to 5), next to the cross-provider rubric. It runs in
+the global location, which the project's location policy allows as an
+exception to the organization's US-only list. `VERTEX_EVAL=off` disables it.
 
 ## Candidate pipeline (spec §7)
+
+Proposals are one of three decisions: EXECUTE (entry ready now), WAIT FOR
+ENTRY (a conditional setup at a level the trader names) or NO TRADE. Judges
+and the committee see each proposal's entry readiness, computed from the
+current price, and grade a conditional setup on the setup and its level, not
+on whether price has reached it yet (prompt v2.6). A conditional winner
+becomes a candidate below.
 
 A round winner that can't enter yet (price outside its entry range, or its
 confirmation said WAIT) becomes a candidate: `waiting_for_price` ->
@@ -195,9 +204,6 @@ Capital.com's API closes whole positions.
 Built: sections 3-20 of the V2 spec, with these exceptions:
 
 - Historical replay: out of scope by decision.
-- Vertex AI's managed Gen AI Evaluation Service: blocked by the
-  organization's location policy (its judge models are global-only); the
-  same rubric runs through the gateway with cross-provider evaluators.
 - Partial close: Capital.com's API closes whole positions.
 - Billing Export reconciliation: needs Billing Export enabled in the Cloud
   console by a billing admin.

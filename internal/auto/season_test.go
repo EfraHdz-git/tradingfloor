@@ -137,6 +137,8 @@ func TestRoundEndToEnd(t *testing.T) {
 	g, o, a := &scripted{name: "google"}, &scripted{name: "openai"}, &scripted{name: "anthropic"}
 	pub := &pubs{}
 	e := &Engine{Store: st, Brokers: oneBroker{b}, Pub: pub, AI: ai.NewGateway(g, o, a), Exec: x}
+	managed := &fakeManaged{}
+	e.Managed = managed
 	lineup := DefaultLineup()
 	season := Season{Number: 1, StartedAt: time.Now().Add(-time.Hour), Seed: "openai"}
 	r, err := e.RunRound(ctx, user.ID, b, testPolicy(), State{Mode: ModeLive}, lineup, season,
@@ -152,6 +154,24 @@ func TestRoundEndToEnd(t *testing.T) {
 	}
 	if len(r.Labels) != 3 {
 		t.Fatalf("labels %v", r.Labels)
+	}
+	// Vertex's managed evaluation graded the winner once, and it is stored.
+	if managed.calls != 1 || !strings.Contains(managed.last["response"], "Reasoning:") || managed.last["prompt"] != r.Snapshot {
+		t.Fatalf("managed evaluation: %d calls, %v", managed.calls, managed.last)
+	}
+	avg, _, _ := st.EvaluationAverages(ctx, user.ID, time.Now().Add(-time.Hour))
+	if avg["gemini"]["decision_quality"] != 4 {
+		t.Fatalf("managed score not stored: %v", avg)
+	}
+	// Judges see whether each proposal can enter now.
+	sawReadiness := false
+	for _, pr := range g.prompts {
+		if strings.Contains(pr, "Proposals:") && strings.Contains(pr, "Entry readiness: ") {
+			sawReadiness = true
+		}
+	}
+	if !sawReadiness {
+		t.Fatal("judges were not told the entry readiness")
 	}
 	// Judges and the committee never see a team or provider name, and no
 	// judge grades its own team.
@@ -535,4 +555,32 @@ func TestGoogleBudgetOutDoesNotSinkChatGPTSetup(t *testing.T) {
 	if c.Status != CandNotChosen && c.Status != CandInRound {
 		t.Logf("candidate %s", c.Status)
 	}
+}
+
+func TestReadinessMarksConditionalEntries(t *testing.T) {
+	buy := &store.Proposal{Action: "BUY", EntryMin: 2640, EntryMax: 2642}
+	if got := readiness(buy, 2641, 2641.3); !strings.Contains(got, "EXECUTE now") {
+		t.Fatalf("in range: %s", got)
+	}
+	if got := readiness(buy, 2650, 2650.3); !strings.Contains(got, "WAIT FOR ENTRY") || !strings.Contains(got, "8.3") {
+		t.Fatalf("above range: %s", got)
+	}
+	sell := &store.Proposal{Action: "SELL", EntryMin: 2660, EntryMax: 2662}
+	if got := readiness(sell, 2655, 2655.3); !strings.Contains(got, "bid 2655") || !strings.Contains(got, "WAIT FOR ENTRY") {
+		t.Fatalf("sell below range: %s", got)
+	}
+}
+
+type fakeManaged struct {
+	mu    sync.Mutex
+	calls int
+	last  map[string]string
+}
+
+func (f *fakeManaged) Pointwise(_ context.Context, _ string, in map[string]string) (float64, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	f.last = in
+	return 4, "grounded", nil
 }

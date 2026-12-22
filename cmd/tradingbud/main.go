@@ -182,7 +182,8 @@ func run() error {
 	mcpSrv.SetShadow(shadowTr)
 	// V2 autopilot: competing AI teams. A provider without a key (Secret
 	// Manager, mounted as an env var) simply has no team in the rounds.
-	providers := []ai.Provider{ai.NewGemini(getenv("GCP_PROJECT", "codetrend-personal-tradelab"))}
+	gemini := ai.NewGemini(getenv("GCP_PROJECT", "codetrend-personal-tradelab"))
+	providers := []ai.Provider{gemini}
 	// Claude: keyless workload identity federation when configured (the rule
 	// and organization ids are not secrets), else an API key.
 	if rule, org := os.Getenv("ANTHROPIC_FEDERATION_RULE_ID"), os.Getenv("ANTHROPIC_ORGANIZATION_ID"); rule != "" && org != "" {
@@ -220,6 +221,10 @@ func run() error {
 	}
 	autopilot := &auto.Engine{Store: st, Brokers: reg, Intel: in, Pub: hub, AI: gateway, Exec: executor, Log: log}
 	autopilot.Approve = tr
+	// Vertex AI's managed evaluation grades each round's winner (VERTEX_EVAL=off disables it).
+	if os.Getenv("TRADINGBUD_ENV") == "cloud" && getenv("VERTEX_EVAL", "on") != "off" {
+		autopilot.Managed = ai.NewVertexEval(gemini)
+	}
 	// Normal autopilot trades never ask; only a margin or daily-loss override needs the passkey.
 	tr.Handle(auto.OverrideAction, autopilot.ApproveOverride)
 	mcpSrv.SetAutopilot(autopilot)

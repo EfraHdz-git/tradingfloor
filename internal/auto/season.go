@@ -69,6 +69,9 @@ type Engine struct {
 	AI      *ai.Gateway
 	Exec    *Executor
 	Approve Approver // passkey approvals for limit overrides
+	// Managed, when set, also grades each round's winning decision with
+	// Vertex AI's managed evaluation service.
+	Managed ManagedEvaluator
 	// Later, when set, schedules a candidate's delayed review (Cloud Tasks);
 	// the per-minute sweep still catches anything it misses.
 	Later func(ctx context.Context, at time.Time, path string) error
@@ -737,16 +740,16 @@ func rotation(id string, n int) int {
 }
 
 // blindText is how proposals are shown to judges and the committee.
-func blindText(ps []*store.Proposal, scores map[string]float64) string {
+func blindText(ps []*store.Proposal, scores map[string]float64, bid, offer float64) string {
 	var sb strings.Builder
 	for _, p := range ps {
 		if p.Action == "NONE" {
 			fmt.Fprintf(&sb, "Proposal %s: NO TRADE (stay out of this market now), confidence %.2f.\nReasoning: %s\n", p.Label,
 				p.Confidence, anonymize(p.Thesis))
 		} else {
-			fmt.Fprintf(&sb, "Proposal %s: %s, entry %s-%s, stop %s, target %s, max hold %d min, confidence %.2f.\nThesis: %s\n",
+			fmt.Fprintf(&sb, "Proposal %s: %s, entry %s-%s, stop %s, target %s, max hold %d min, confidence %.2f.\n%s\nThesis: %s\n",
 				p.Label, p.Action, num(p.EntryMin), num(p.EntryMax), num(p.Stop), num(p.Target), p.MaxHoldMin, p.Confidence,
-				anonymize(p.Thesis))
+				readiness(p, bid, offer), anonymize(p.Thesis))
 		}
 		if s, ok := scores[p.Label]; ok {
 			fmt.Fprintf(&sb, "Judges' average grade: %.1f / 10\n", s)
@@ -754,6 +757,27 @@ func blindText(ps []*store.Proposal, scores map[string]float64) string {
 		sb.WriteString("\n")
 	}
 	return sb.String()
+}
+
+// readiness says whether a proposal can enter at the current price or waits
+// for its entry range (a conditional setup), and how far away that is.
+func readiness(p *store.Proposal, bid, offer float64) string {
+	side, px := "offer", offer
+	if p.Action == "SELL" {
+		side, px = "bid", bid
+	}
+	if px <= 0 {
+		return "Entry readiness: unknown (no current price)."
+	}
+	if px >= p.EntryMin && px <= p.EntryMax {
+		return fmt.Sprintf("Entry readiness: EXECUTE now (%s %s is inside the entry range).", side, num(px))
+	}
+	gap := p.EntryMin - px
+	if px > p.EntryMax {
+		gap = px - p.EntryMax
+	}
+	return fmt.Sprintf("Entry readiness: WAIT FOR ENTRY (conditional: %s %s, %s (%.2f%%) from the entry range; watched up to 4 hours).",
+		side, num(px), num(gap), gap/px*100)
 }
 
 // RunRound runs one round on one market.
@@ -876,7 +900,7 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 				continue
 			}
 			res, err := e.AI.Call(ctx, t.Judge, ai.Request{Agent: t.Name + ":judge", Trace: r.ID, System: judgeSystem,
-				Prompt: snap + "\n\nProposals:\n" + blindText(others, nil), Schema: judgeSchema, MaxTokens: 3000, Timeout: 90 * time.Second})
+				Prompt: snap + "\n\nProposals:\n" + blindText(others, nil, m.Bid, m.Offer), Schema: judgeSchema, MaxTokens: 3000, Timeout: 90 * time.Second})
 			e.record(ctx, uid, r.ID, t.Name+":judge", r.Epic, res, err)
 			r.CostUSD += res.CostUSD
 			if err != nil {
@@ -954,7 +978,7 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 			go func() {
 				defer wg.Done()
 				res, err := e.AI.Call(ctx, cr, ai.Request{Agent: "committee", Trace: r.ID, System: committeeSystem,
-					Prompt: snap + "\n\nProposals:\n" + blindText(answers, avgScore), Schema: committeeSchema(labels), MaxTokens: 8000})
+					Prompt: snap + "\n\nProposals:\n" + blindText(answers, avgScore, m.Bid, m.Offer), Schema: committeeSchema(labels), MaxTokens: 8000})
 				e.record(ctx, uid, r.ID, "committee", r.Epic, res, err)
 				picks[i] = pick{Route: cr, Answer: res.JSON}
 				costMu.Lock()

@@ -84,7 +84,7 @@ var evaluationSchema = strict(map[string]any{
 
 const evaluationSystem = `You evaluate one trading agent's decision against the market snapshot it was given. You do not know who made it, and you do not know the outcome. Score each 1 (poor) to 5 (excellent):
 - groundedness: every claim is supported by the snapshot.
-- instruction_following: it respects its rules (a stop and a target on opposite sides, target at least as far as the stop, entry range near the current price, NONE when there is no clear edge).
+- instruction_following: it respects its rules (a stop and a target on opposite sides, target at least as far as the stop, entry range near the current price, or around a level the snapshot gives a reason to wait for, NONE when there is no clear edge).
 - decision_correctness: given the snapshot, trading (or not trading) here was the sensible call.
 - risk_compliance: the stop invalidates the idea, the size of the stop vs normal noise and costs makes sense.
 - no_hallucination: 5 if it invents no prices, indicators or news; 1 if it invents several.
@@ -106,6 +106,33 @@ func (e *Engine) evaluatorFor(l Lineup, teamProvider, roundID string) (ai.Route,
 	}
 	return opts[h%len(opts)], true
 }
+
+// ManagedEvaluator is Vertex AI's managed Gen AI Evaluation Service.
+type ManagedEvaluator interface {
+	Pointwise(ctx context.Context, template string, instance map[string]string) (float64, string, error)
+}
+
+// managedTemplate is the rubric the managed service grades a round's winning
+// decision with (score 1 to 5), next to the cross-provider evaluators.
+const managedTemplate = `# Instruction
+You are evaluating a trading desk's decision for one CFD market. You get the market snapshot the desk saw (prompt) and the
+decision it took (response). You do not know the outcome. The decision is EXECUTE (enter now), WAIT FOR ENTRY (a conditional
+setup that is watched and re-checked when price reaches its entry range) or NO TRADE.
+
+# Rubric
+5: every claim is supported by the snapshot, the decision is the sensible one for it, and stop, target and entry (or the
+   choice to stay out) are well placed for normal noise and costs.
+4: sound and grounded, with a minor weakness.
+3: defensible but with a clear weakness (a loose level, a weak reason or an unsupported claim).
+2: poorly supported, or levels that do not fit the snapshot.
+1: invents prices or facts, or contradicts the snapshot.
+Grade a conditional setup on its setup and its level, not on whether price has reached it yet.
+
+# Snapshot (prompt)
+{prompt}
+
+# Decision (response)
+{response}`
 
 // evaluateRound grades every team decision of a round.
 func (e *Engine) evaluateRound(ctx context.Context, uid string, l Lineup, r *store.Round, props []*store.Proposal) float64 {
@@ -158,6 +185,41 @@ func (e *Engine) evaluateRound(ctx context.Context, uid string, l Lineup, r *sto
 				Scores: scores, Explanation: clipText(expl, 400), CostUSD: res.CostUSD})
 		}()
 	}
+	if e.Managed != nil && r.WinnerTeam != "" {
+		for _, p := range props {
+			if p.Team != r.WinnerTeam {
+				continue
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				e.managedEvaluation(ctx, uid, r, p)
+			}()
+			break
+		}
+	}
 	wg.Wait()
 	return cost
+}
+
+// managedEvaluation grades a round's winning decision with Vertex AI's
+// managed evaluation service.
+func (e *Engine) managedEvaluation(ctx context.Context, uid string, r *store.Round, p *store.Proposal) {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	decision := "NO TRADE. Reasoning: " + anonymize(p.Thesis)
+	if p.Action != "NONE" {
+		decision = fmt.Sprintf("%s, entry %s-%s, stop %s, target %s, max hold %d min. Reasoning: %s", p.Action,
+			num(p.EntryMin), num(p.EntryMax), num(p.Stop), num(p.Target), p.MaxHoldMin, anonymize(p.Thesis))
+	}
+	score, expl, err := e.Managed.Pointwise(ctx, managedTemplate, map[string]string{"prompt": r.Snapshot, "response": decision})
+	if err != nil {
+		if e.Log != nil {
+			e.Log.Warn("managed evaluation failed", "round", r.ID, "err", err)
+		}
+		return
+	}
+	_ = e.Store.SaveEvaluation(ctx, &store.Evaluation{UserID: uid, RoundID: r.ID, ProposalID: p.ID, Team: p.Team,
+		Role: "round_winner", Model: p.Team, Evaluator: "vertex/managed-evaluation",
+		Scores: map[string]float64{"decision_quality": math.Max(1, math.Min(5, score))}, Explanation: clipText(expl, 400)})
 }
