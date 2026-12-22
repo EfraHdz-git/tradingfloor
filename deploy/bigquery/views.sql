@@ -203,3 +203,22 @@ SELECT k.provider, k.model, COUNT(*) AS rounds, COUNTIF(k.decides) AS decided,
 FROM picks k
 LEFT JOIN `tradingbud.v_proposals` pr ON pr.round_id = k.round_id AND pr.label = k.label AND pr.kind = 'team'
 GROUP BY k.provider, k.model;
+
+-- Skill and selectivity per team: its own trades vs the forced setups it gave
+-- on the rounds it said NONE (paper only, never judged or traded live).
+-- selectivity_r > 0: the team stays out of the worse trades.
+CREATE OR REPLACE VIEW `tradingbud.v_forced_setups` AS
+WITH t AS (
+  SELECT team, kind, COUNT(*) AS closed, AVG(r) AS avg_r, SUM(r) AS total_r
+  FROM `tradingbud.v_proposals`
+  WHERE kind IN ('team', 'forced') AND paper_status = 'closed' AND r IS NOT NULL
+  GROUP BY team, kind)
+SELECT team,
+  MAX(IF(kind = 'team', closed, NULL)) AS trades_closed,
+  ROUND(MAX(IF(kind = 'team', avg_r, NULL)), 3) AS trades_avg_r,
+  MAX(IF(kind = 'forced', closed, NULL)) AS forced_closed,
+  ROUND(MAX(IF(kind = 'forced', avg_r, NULL)), 3) AS forced_avg_r,
+  ROUND(MAX(IF(kind = 'forced', total_r, NULL)), 3) AS forced_total_r,
+  ROUND(MAX(IF(kind = 'team', avg_r, NULL)) - MAX(IF(kind = 'forced', avg_r, NULL)), 3) AS selectivity_r
+FROM t
+GROUP BY team;

@@ -30,9 +30,12 @@ type RoleStats struct {
 
 	// Discovery: how often it proposes a trade, how its own ideas did before
 	// confirmation touched them, and how many price claims weren't in the snapshot.
-	TradeRatePct     float64 `json:"trade_rate_pct,omitempty"`
-	IdeasSettled     int     `json:"ideas_settled,omitempty"`
-	IdeasR           float64 `json:"ideas_total_r,omitempty"`
+	TradeRatePct float64 `json:"trade_rate_pct,omitempty"`
+	IdeasSettled int     `json:"ideas_settled,omitempty"`
+	IdeasR       float64 `json:"ideas_total_r,omitempty"`
+	// Forced setups: the trade it would have taken on the rounds it said NONE.
+	ForcedSettled    int     `json:"forced_settled,omitempty"`
+	ForcedR          float64 `json:"forced_total_r,omitempty"`
 	UnverifiedPctMax float64 `json:"unverified_price_claims_pct,omitempty"`
 
 	// Confirmation: verdict mix; value = final R minus the discovery idea's R
@@ -172,6 +175,12 @@ func (e *Engine) roleStats(ctx context.Context, uid string, s Season, props []*s
 					acc[k].IdeasR += r
 				}
 			}
+			if f := kinds[store.KindForced]; f != nil {
+				if r, ok := settled(f); ok {
+					acc[k].ForcedSettled++
+					acc[k].ForcedR += r
+				}
+			}
 			if g, _ := detail["grounding"].(map[string]any); g != nil {
 				c, _ := g["price_claims"].(float64)
 				u, _ := g["unverified"].(float64)
@@ -256,7 +265,7 @@ func (e *Engine) roleStats(ctx context.Context, uid string, s Season, props []*s
 		if a.Role == "confirmation" && a.Rejects > 0 {
 			a.CorrectRejectPct = round(100*a.CorrectRejectPct/float64(a.Rejects), 1)
 		}
-		a.IdeasR, a.ValueR = round(a.IdeasR, 3), round(a.ValueR, 3)
+		a.IdeasR, a.ValueR, a.ForcedR = round(a.IdeasR, 3), round(a.ValueR, 3), round(a.ForcedR, 3)
 		if xs := judgeX[k]; len(xs) > 0 {
 			a.GradedSettled = len(xs)
 			a.ScoreOutcomeCorr = pearson(xs, judgeY[k])

@@ -90,6 +90,10 @@ const (
 	KindRule      = "rule"
 	KindRandom    = "random"
 	KindUnmanaged = "unmanaged"
+	// KindForced is the setup a team gives when it says NONE: what it would
+	// trade if it had to. Paper only, never judged or traded live; it
+	// measures the team's trading skill on the rounds it sits out.
+	KindForced = "forced"
 )
 
 func jsonOr(b json.RawMessage, def string) string {

@@ -130,6 +130,7 @@ is claude-haiku-5-5 (low) and the Performance Review Agent claude-opus-5-5
 | Question | Evidence |
 |---|---|
 | Does a team beat no AI? | Non-AI baselines trade every round: the screener rule's own direction and a coin flip (1 ATR(1h) stop, 1.5 ATR target, 4 h hold). |
+| Can a team that abstains trade at all? | When discovery says NONE it still states the setup it would take if it had to (forced setup). It is paper-traded only, never judged, never live. Skill = the forced setups' R; selectivity = the team's own trades' average R minus the forced setups' (positive: it stays out of the worse trades). Leaderboard `forced_*` fields, view `v_forced_setups`. |
 | Was confirmation right? | When confirmation rejects or changes a discovery idea, the original idea is paper-traded as a counterfactual; value = final R minus the original's R, plus the correct-rejection rate. |
 | Does the Position Manager add value? | Every team trade has an unmanaged twin (original stop and target, never touched); value = managed R minus the twin's R. |
 | Do judges and the committee know quality? | Correlation of judge grades, committee scores and stated confidence with paper R; committee vs a random pick and vs following the champion. |

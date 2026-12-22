@@ -89,7 +89,7 @@ func DefaultLineup() Lineup {
 }
 
 // PromptVersion is recorded with every decision so results stay comparable.
-const PromptVersion = "v2.6"
+const PromptVersion = "v2.7"
 
 func strict(props map[string]any) map[string]any {
 	req := make([]string, 0, len(props))
@@ -118,6 +118,15 @@ var discoverySchema = strict(map[string]any{
 	"thesis":           strS,
 	"invalidation":     strS,
 	"evidence":         map[string]any{"type": "array", "items": strS},
+	"forced_setup": strict(map[string]any{
+		"action":           enumS("BUY", "SELL"),
+		"entry_min":        numS,
+		"entry_max":        numS,
+		"stop":             numS,
+		"target":           numS,
+		"max_hold_minutes": intS,
+		"thesis":           strS,
+	}),
 })
 
 var confirmationSchema = strict(map[string]any{
@@ -176,6 +185,9 @@ Rules:
 - max_hold_minutes: 15 to 1440. confidence: 0 to 1.
 - thesis: why, in at most 600 characters. invalidation: what would prove you wrong. evidence: up to 5 short facts from the snapshot.
 - For NONE, set all prices and max_hold_minutes to 0.
+- Decide first. Then fill forced_setup: if you HAD to trade this market now, the trade you would take (entry range tight
+  around the current price, stop, target, hold, thesis of at most 300 characters). It is recorded for research only: it is
+  never traded and nobody judging you sees it, so it must not change your decision. When you trade, repeat your trade there.
 - Never mention who or what you are; your answer is judged blind.`
 
 const confirmationSystem = `You are the risk-minded second trader on your desk. A colleague proposed the trade below on the same snapshot.

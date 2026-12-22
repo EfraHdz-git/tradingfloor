@@ -134,7 +134,7 @@ flowchart TD
   win -- NO TRADE --> none[No trade; abstention credited]
   win -- EXECUTE --> risk[Risk Engine] --> ex[Execution Service] --> cap[Capital.com]
   win -- WAIT FOR ENTRY --> cand[Candidate pipeline]
-  teams -.-> paper[Paper twins of every idea,<br/>baselines, counterfactuals]
+  teams -.-> paper[Paper twins of every idea, forced setups<br/>of abstainers, baselines, counterfactuals]
   win -.-> evals[Rubric evaluation + Vertex managed evaluation]
 ```
 
@@ -171,12 +171,12 @@ trade's favour.
 ## Agents
 
 Eleven specialised roles, each with its own instructions (prompt version
-v2.6), about 29 configured agents across the three providers. The default
+v2.7), about 29 configured agents across the three providers. The default
 lineup is in `internal/auto/teams.go` and changes with `autopilot_set_model`.
 
 | Role | What it does | Agents | Models (default) |
 |---|---|---|---|
-| Discovery | proposes a trade (enter now or at a level to wait for) or no trade from the snapshot | 3, one per team | gemini-3.5-flash low; gpt-6.2-sol low; claude-opus-5-5 low (fallback sonnet-5-5) |
+| Discovery | proposes a trade (enter now or at a level to wait for) or no trade from the snapshot; on no trade it also states a forced setup, paper-traded only | 3, one per team | gemini-3.5-flash low; gpt-6.2-sol low; claude-opus-5-5 low (fallback sonnet-5-5) |
 | Confirmation | challenges the idea: CONFIRM, ADJUST, WAIT or REJECT | 3, one per team | gemini-3.5-flash high; gpt-6.3-astra medium (fallback 6.2-sol); claude-opus-5-5 medium (fallback sonnet-5-5) |
 | Judge | grades the other teams' proposals blind | 3, one per team | gemini-3.5-flash low; gpt-6-luna low; claude-haiku-5-5 low |
 | Candidate re-check | re-confirms a waiting setup when price reaches its entry: CONFIRM, WAIT or INVALIDATE | 3, the owning team's confirmation model | as confirmation |

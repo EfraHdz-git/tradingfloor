@@ -542,6 +542,7 @@ type discovery struct {
 	idea
 	Invalidation string   `json:"invalidation"`
 	Evidence     []string `json:"evidence"`
+	Forced       *idea    `json:"forced_setup,omitempty"`
 }
 
 type confirmation struct {
@@ -612,6 +613,13 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 	detail["grounding"] = grounding(d, snap, (m.Bid+m.Offer)/2)
 	p.Confidence, p.Thesis = d.Confidence, d.Thesis
 	if d.Action == "NONE" {
+		// The setup it would take if it had to: paper-traded on its own
+		// (never judged, never live) to measure skill on the rounds it skips.
+		if f := d.Forced; f != nil && (f.Action == "BUY" || f.Action == "SELL") && levelsOK(*f, m.Bid, m.Offer) == nil {
+			fp := originalOf(discovery{idea: *f}, "forced setup on a NONE")
+			fp.Kind, fp.Confidence = store.KindForced, 0
+			return p, fp
+		}
 		return p, nil
 	}
 	if err := levelsOK(d.idea, m.Bid, m.Offer); err != nil {
@@ -1045,7 +1053,8 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	}
 
 	// Paper trades for every trading proposal (the winner's too), every
-	// counterfactual discovery idea and both baselines, at the live bid/offer.
+	// counterfactual discovery idea, every forced setup of a team that said
+	// NONE and both baselines, at the live bid/offer.
 	// Each team trade also gets an unmanaged twin to measure the manager.
 	q, qerr := b.Quote(ctx, r.Epic)
 	var extra []*store.Proposal

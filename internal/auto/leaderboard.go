@@ -41,6 +41,12 @@ type TeamStats struct {
 	Abstentions      int     `json:"abstentions"`
 	AbstentionValueR float64 `json:"abstention_value_r"`
 	DecisionR        float64 `json:"decision_r"` // total R plus abstention value
+	// Forced setups: what the team would have traded on the rounds it said
+	// NONE (paper only). Skill = their R; selectivity = AvgR minus ForcedAvgR
+	// (positive: it stays out of the worse trades).
+	ForcedClosed int     `json:"forced_closed,omitempty"`
+	ForcedTotalR float64 `json:"forced_total_r,omitempty"`
+	ForcedAvgR   float64 `json:"forced_avg_r,omitempty"`
 }
 
 // CommitteeStats measures whether the committee's picks beat the alternatives,
@@ -182,12 +188,18 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 		return nil, err
 	}
 	var props, base []*store.Proposal
+	forcedN, forcedR := map[string]int{}, map[string]float64{}
 	for _, p := range all {
 		switch p.Kind {
 		case store.KindTeam, "":
 			props = append(props, p)
 		case store.KindRule, store.KindRandom:
 			base = append(base, p)
+		case store.KindForced:
+			if p.PaperStatus == "closed" && p.R != nil {
+				forcedN[p.Team]++
+				forcedR[p.Team] += *p.R
+			}
 		}
 	}
 	rounds, err := e.Store.Rounds(ctx, uid, s.StartedAt.Add(-1), "", 100000)
@@ -440,6 +452,9 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 		t := &lb.Teams[i]
 		t.Abstentions, t.AbstentionValueR = abstN[t.Team], round(abst[t.Team], 3)
 		t.DecisionR = round(t.TotalR+t.AbstentionValueR, 3)
+		if n := forcedN[t.Team]; n > 0 {
+			t.ForcedClosed, t.ForcedTotalR, t.ForcedAvgR = n, round(forcedR[t.Team], 3), round(forcedR[t.Team]/float64(n), 3)
+		}
 	}
 	for _, k := range panelOrder {
 		ps := *panel[k]

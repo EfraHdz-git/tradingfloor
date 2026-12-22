@@ -83,7 +83,8 @@ func (s *scripted) Generate(ctx context.Context, model, effort string, req ai.Re
 				"confidence":0.5,"thesis":"overextended","invalidation":"above 2660","evidence":["rsi"]}`), u, nil
 		}
 		return json.RawMessage(`{"action":"NONE","entry_min":0,"entry_max":0,"stop":0,"target":0,"max_hold_minutes":0,
-			"confidence":0.3,"thesis":"no edge","invalidation":"","evidence":[]}`), u, nil
+			"confidence":0.3,"thesis":"no edge","invalidation":"","evidence":[],
+			"forced_setup":{"action":"BUY","entry_min":2649,"entry_max":2651,"stop":2641,"target":2668,"max_hold_minutes":90,"thesis":"forced long at the swing"}}`), u, nil
 	case confirmationSystem:
 		return json.RawMessage(`{"verdict":"CONFIRM","entry_min":0,"entry_max":0,"stop":0,"target":0,"max_hold_minutes":0,"confidence":0.6,"reason":"ok"}`), u, nil
 	case judgeSystem:
@@ -258,6 +259,19 @@ func TestRoundEndToEnd(t *testing.T) {
 	}
 	if !random || !confirm || !disc {
 		t.Fatalf("baselines %+v roles %+v", lb.Baselines, lb.Roles)
+	}
+	// The team that said NONE left its forced setup as a paper trade, which
+	// no judge or committee saw.
+	forced, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID, Kind: store.KindForced})
+	if len(forced) != 1 || forced[0].Team != "anthropic" || forced[0].Action != "BUY" || forced[0].PaperStatus == "none" || forced[0].Winner {
+		t.Fatalf("forced setups: %+v", forced)
+	}
+	for _, ps := range [][]string{g.prompts, o.prompts, a.prompts} {
+		for _, pr := range ps {
+			if strings.Contains(pr, "Proposals:") && strings.Contains(pr, "forced long") {
+				t.Fatal("a judge or the committee saw a forced setup")
+			}
+		}
 	}
 	unmanaged, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID, Kind: store.KindUnmanaged})
 	if len(unmanaged) != 2 {
