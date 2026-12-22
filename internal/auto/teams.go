@@ -78,8 +78,9 @@ func DefaultLineup() Lineup {
 			r("openai", "gpt-6.2-sol", ai.EffortLow)},
 		Evaluators: map[string]ai.Route{"google": r("google", "gemini-3.5-flash", ai.EffortLow),
 			"openai": r("openai", "gpt-6-luna", ai.EffortLow), "anthropic": r("anthropic", "claude-haiku-5-5", ai.EffortLow)},
-		Budgets:      map[string]float64{"google": 10, "openai": 10, "anthropic": 10},
-		DailyBudgets: map[string]float64{"google": 1.5, "openai": 1.5, "anthropic": 1.5},
+		// Google carries the most roles and is paid from the Cloud credit.
+		Budgets:      map[string]float64{"google": 35, "openai": 10, "anthropic": 10},
+		DailyBudgets: map[string]float64{"google": 2.5, "openai": 1.5, "anthropic": 1.5},
 		RoleBudgets: map[string]float64{"evaluator": 0.4, "judge": 0.5, "committee": 0.8, "regime": 0.3, "scout": 0.2,
 			"reviewer": 0.5},
 	}

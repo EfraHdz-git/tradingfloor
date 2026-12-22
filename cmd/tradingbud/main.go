@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -393,6 +394,23 @@ func run() error {
 	}))
 	// Workflows steps (deploy/workflows/autopilot.yaml): plan, one round per
 	// picked market in parallel, then the analytics export.
+	// Operator budget change (same effect as autopilot_set_budget).
+	mux.HandleFunc("POST /internal/autopilot/budget", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		usd, err := strconv.ParseFloat(q.Get("usd"), 64)
+		owners, _ := st.Owners(r.Context())
+		if err != nil || len(owners) == 0 || q.Get("key") == "" {
+			http.Error(w, "key and usd are required", http.StatusBadRequest)
+			return
+		}
+		l, err := autopilot.SetBudget(r.Context(), owners[0], q.Get("key"), usd, q.Get("period") == "daily")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"monthly": l.Budgets, "daily": l.DailyBudgets, "roles": l.RoleBudgets})
+	}))
 	mux.HandleFunc("POST /internal/autopilot/plan", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
 		rep, err := autopilot.Plan(r.Context())
 		if err != nil {
