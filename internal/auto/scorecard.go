@@ -27,6 +27,9 @@ type TeamMoney struct {
 	Picked     int       `json:"picked"`               // rounds the committee chose this team
 	RealMoney  float64   `json:"real_money,omitempty"` // live trades' realized money (owner only)
 	RealTrades int       `json:"real_trades,omitempty"`
+	RealWon    int       `json:"real_won,omitempty"`
+	RealOpen   int       `json:"real_open,omitempty"`
+	RealCurve  []float64 `json:"real_curve,omitempty"` // cumulative realized money per day, last 30 days
 	Champion   bool      `json:"champion,omitempty"`
 	Curve      []float64 `json:"curve"` // cumulative would-be money per day, last 30 days
 }
@@ -125,13 +128,33 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 		return nil, err
 	}
 	sc.Rounds = len(rounds)
+	realDaily := map[string][]float64{}
 	if owner {
 		for _, r := range rounds {
-			if r.LivePnL != nil && r.WinnerTeam != "" {
-				if c := cards[r.WinnerTeam]; c != nil {
-					c.RealMoney += *r.LivePnL
-					c.RealTrades++
-				}
+			c := cards[r.WinnerTeam]
+			if c == nil {
+				continue
+			}
+			if r.LiveStatus == "open" {
+				c.RealOpen++
+			}
+			if r.LivePnL == nil {
+				continue
+			}
+			c.RealMoney += *r.LivePnL
+			c.RealTrades++
+			if *r.LivePnL > 0 {
+				c.RealWon++
+			}
+			at := r.CreatedAt
+			if r.LiveClosedAt != nil {
+				at = *r.LiveClosedAt
+			}
+			if realDaily[r.WinnerTeam] == nil {
+				realDaily[r.WinnerTeam] = make([]float64, days)
+			}
+			if i := int(at.Sub(start) / (24 * time.Hour)); i >= 0 && i < days {
+				realDaily[r.WinnerTeam][i] += *r.LivePnL
 			}
 		}
 	}
@@ -147,8 +170,12 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 			cum += v
 			c.Curve[i] = round(cum, 2)
 		}
-		if daily[team] == nil {
-			c.Curve = make([]float64, days)
+		if rd := realDaily[team]; rd != nil {
+			cum, c.RealCurve = 0, make([]float64, days)
+			for i, v := range rd {
+				cum += v
+				c.RealCurve[i] = round(cum, 2)
+			}
 		}
 		c.Week, c.Month, c.Total, c.RealMoney = round(c.Week, 2), round(c.Month, 2), round(c.Total, 2), round(c.RealMoney, 2)
 		sc.Teams = append(sc.Teams, *c)
