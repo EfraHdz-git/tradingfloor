@@ -1,10 +1,12 @@
-import { StrictMode } from "react";
+import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, NavLink, Navigate, Route, Routes } from "react-router-dom";
 import "./theme.css";
 import DashboardPage from "./pages/Dashboard";
 import LeaderboardPage from "./pages/Leaderboard";
-import FloorPage from "./pages/Floor";
+import Landing from "./pages/Landing";
+
+const FloorPage = lazy(() => import("./pages/Floor"));
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
@@ -35,8 +37,16 @@ createRoot(document.getElementById("root")!).render(
         <Routes>
           <Route path="/app" element={<DashboardPage />} />
           <Route path="/app/leaderboard" element={<LeaderboardPage />} />
-          <Route path="/app/floor" element={<FloorPage />} />
-          <Route path="*" element={<Navigate to="/app" replace />} />
+          <Route path="/" element={<Landing />} />
+          <Route
+            path="/app/floor"
+            element={
+              <Suspense fallback={<div className="center faint">…</div>}>
+                <FloorPage />
+              </Suspense>
+            }
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Shell>
     </BrowserRouter>

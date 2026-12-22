@@ -83,7 +83,7 @@ export function useStream(onEvent: (e: LiveEvent) => void) {
 // money formats an amount in the account's currency, e.g. "MX$1,240.50".
 export function money(v: number | undefined, currency = "MXN", sign = false): string {
   if (v === undefined || v === null || Number.isNaN(v)) return "—";
-  const s = new Intl.NumberFormat("es-MX", { style: "currency", currency, maximumFractionDigits: 2 }).format(Math.abs(v));
+  const s = new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: 2 }).format(Math.abs(v));
   if (!sign) return (v < 0 ? "−" : "") + s;
   return (v > 0 ? "+" : v < 0 ? "−" : "") + s;
 }

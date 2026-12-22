@@ -15,7 +15,7 @@ func TestLandingAndAssets(t *testing.T) {
 	defer ts.Close()
 	r, _ := http.Get(ts.URL + "/")
 	b, _ := io.ReadAll(r.Body)
-	if r.StatusCode != 200 || !strings.Contains(string(b), "https://tb.example/mcp") || strings.Contains(string(b), "{{") {
+	if r.StatusCode != 200 || !strings.Contains(r.Header.Get("Content-Security-Policy"), "script-src 'self'") || len(b) == 0 {
 		t.Fatalf("landing %d", r.StatusCode)
 	}
 	if r, _ := http.Get(ts.URL + "/assets/logo.svg"); r.StatusCode != 200 {

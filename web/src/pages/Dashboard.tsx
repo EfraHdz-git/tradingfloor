@@ -56,8 +56,7 @@ export default function DashboardPage() {
     return (
       <div className="center">
         <div>
-          <div className="mid" style={{ marginBottom: 8 }}>Your money, live</div>
-          <p className="muted" style={{ marginBottom: 20 }}>Unlock with your passkey to see the account and open trades.</p>
+          <div className="mid" style={{ marginBottom: 18 }}>Your money, live</div>
           <a className="btn" href="/signin?next=/app">Unlock with passkey</a>
         </div>
       </div>

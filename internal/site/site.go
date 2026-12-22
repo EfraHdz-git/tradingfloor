@@ -1,4 +1,5 @@
-// Package site serves the public landing page and the logo.
+// Package site serves the web app (landing, floor, dashboard, leaderboard), the
+// older scoreboard and console pages, and the logo.
 package site
 
 import (
@@ -9,7 +10,7 @@ import (
 	"strings"
 )
 
-//go:embed landing.html scoreboard.html console.html assets
+//go:embed scoreboard.html console.html assets
 var files embed.FS
 
 // The web app (web/, built by Vite into app/dist). A binary built without it
@@ -19,7 +20,7 @@ var files embed.FS
 var app embed.FS
 
 const appCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-	"connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	"connect-src 'self'; font-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 // appRoutes serves the web app at /app: hashed assets cached for a year,
 // every other path gets index.html (the app routes in the browser).
@@ -54,22 +55,14 @@ func appRoutes(mux *http.ServeMux) {
 		w.Header().Set("Cache-Control", "no-cache")
 		_, _ = w.Write(index)
 	}
+	mux.HandleFunc("GET /{$}", serve)
 	mux.HandleFunc("GET /app", serve)
 	mux.HandleFunc("GET /app/", serve)
 }
 
-// Routes adds / (landing) and /assets/*.
+// Routes adds / (the landing, part of the web app), /app, /scoreboard,
+// /console and /assets/*.
 func Routes(mux *http.ServeMux, publicURL string) {
-	page, _ := files.ReadFile("landing.html")
-	page = []byte(strings.ReplaceAll(string(page), "{{MCP_URL}}", strings.TrimRight(publicURL, "/")+"/mcp"))
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "public, max-age=300")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'")
-		_, _ = w.Write(page)
-	})
 	board, _ := files.ReadFile("scoreboard.html")
 	mux.HandleFunc("GET /scoreboard", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
