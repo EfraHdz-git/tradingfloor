@@ -307,6 +307,18 @@ func (e *Engine) ProposeTrade(ctx context.Context, uid string, in ProposalInput)
 		ttl = candidateTTL
 	}
 	now := e.now().UTC()
+	// Stamp the submission with its time and price: the round runs minutes
+	// later on a fresh snapshot, and judges must not read the older prices
+	// as invented.
+	stamp := fmt.Sprintf("[Submitted %s UTC", now.Format("2006-01-02 15:04"))
+	if e.Brokers != nil {
+		if b, err := e.Brokers.For(ctx, uid); err == nil {
+			if q, err := b.Quote(ctx, in.Epic); err == nil {
+				stamp += fmt.Sprintf("; bid %s / offer %s then", num(q.Bid), num(q.Offer))
+			}
+		}
+	}
+	in.Rationale = stamp + "] " + in.Rationale
 	c := &store.Candidate{UserID: uid, Source: "chatgpt", Epic: in.Epic, Direction: in.Direction, Strategy: in.Strategy,
 		EntryMin: in.EntryMin, EntryMax: in.EntryMax, Stop: in.Stop, Target: in.Target, Rationale: clipText(in.Rationale, 1500),
 		MaxReviews: candidateReviews, ExpiresAt: now.Add(ttl), Team: ChatGPTTeam, MaxHoldMin: min(max(in.MaxHoldMinutes, 15), 1440)}

@@ -69,7 +69,7 @@ func DefaultLineup() Lineup {
 }
 
 // PromptVersion is recorded with every decision so results stay comparable.
-const PromptVersion = "v2.3"
+const PromptVersion = "v2.4"
 
 func strict(props map[string]any) map[string]any {
 	req := make([]string, 0, len(props))
@@ -171,7 +171,8 @@ Grade each proposal from 1 to 10 on:
 - logic: the thesis leads to the direction, stop and target;
 - risk_discipline: the stop invalidates the idea, reward/risk and costs make sense;
 - consistency: entry, stop, target and hold time fit together and the current price.
-Judge quality, not whether you agree with the direction. comment: at most 200 characters.`
+Judge quality, not whether you agree with the direction. comment: at most 200 characters.
+A proposal may say when it was written and the price at that time ("[Submitted … bid … / offer … then]"): check its price claims against that stamp, not against the current snapshot, and don't count prices consistent with it as invented.`
 
 const committeeSystem = `You are the trading committee. Anonymous traders made the proposals below on the same market snapshot, and independent judges graded them.
 Pick the one proposal worth trading with real money now, or NONE if none is good enough. Score every proposal from 0 to 10.

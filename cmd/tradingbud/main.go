@@ -464,6 +464,15 @@ func run() error {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(rep)
 	}))
+	mux.HandleFunc("POST /internal/shadow/scorecard", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
+		sc, err := shadowTr.Scorecard(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(sc)
+	}))
 	mux.HandleFunc("POST /internal/weekly", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
 		n, err := watcher.Weekly(r.Context())
 		if err != nil {

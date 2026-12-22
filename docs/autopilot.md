@@ -38,6 +38,9 @@ re-checked with only those limits waived.
 ## A round
 
 1. **Trigger.** A deterministic screener runs every 15 minutes in the window.
+   Rounds requested from the chat (`request_market_scan`, `propose_trade`)
+   run at the next pass during broker hours even outside the entry window:
+   the owner asked for them (decided 2026-12-21).
    It looks for range expansion and for tests or breaks of hourly swings,
    with a spread filter. A cheap scout model scans all 11 markets once an
    hour. The owner can also ask for a round from the chat. Limits: 2 rounds
