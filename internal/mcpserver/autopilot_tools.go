@@ -44,7 +44,6 @@ type policyIn struct {
 	MinRewardRisk        *float64 `json:"min_reward_risk,omitempty" jsonschema:"smallest target/stop distance ratio; omit to keep"`
 	EntryWindowStart     *string  `json:"entry_window_start,omitempty" jsonschema:"local HH:MM when new trades may start being looked for; omit to keep"`
 	EntryWindowEnd       *string  `json:"entry_window_end,omitempty" jsonschema:"local HH:MM when looking for new trades stops; omit to keep"`
-	MaxRoundsPerDay      *int     `json:"max_rounds_per_day,omitempty" jsonschema:"most AI rounds per day (cost control); omit to keep"`
 }
 
 type modelIn struct {
@@ -272,10 +271,6 @@ func (s *Server) addAutopilotTools(srv *mcp.Server) {
 			if in.EntryWindowEnd != nil {
 				lines = append(lines, "entry window end: "+pol.EntryWindowEnd+" -> "+*in.EntryWindowEnd)
 				pol.EntryWindowEnd = *in.EntryWindowEnd
-			}
-			if in.MaxRoundsPerDay != nil {
-				lines = append(lines, fmt.Sprintf("rounds per day: %d -> %d", pol.MaxRoundsPerDay, *in.MaxRoundsPerDay))
-				pol.MaxRoundsPerDay = *in.MaxRoundsPerDay
 			}
 			if len(lines) == 0 {
 				return toolErr(errors.New("nothing to change")), nil, nil

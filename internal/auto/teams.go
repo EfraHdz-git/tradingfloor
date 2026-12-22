@@ -81,8 +81,8 @@ func DefaultLineup() Lineup {
 		// Google carries the most roles and is paid from the Cloud credit.
 		// Google carries the most roles and is paid from the Cloud credit;
 		// Anthropic has a monthly API credit.
-		Budgets:      map[string]float64{"google": 35, "openai": 10, "anthropic": 60},
-		DailyBudgets: map[string]float64{"google": 2.5, "openai": 1.5, "anthropic": 3},
+		Budgets:      map[string]float64{"google": 35, "openai": 20, "anthropic": 60},
+		DailyBudgets: map[string]float64{"google": 2.5, "openai": 1, "anthropic": 3},
 		RoleBudgets: map[string]float64{"evaluator": 0.4, "judge": 0.5, "committee": 0.8, "regime": 0.3, "scout": 0.2,
 			"reviewer": 0.5},
 	}
