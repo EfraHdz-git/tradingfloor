@@ -7,14 +7,18 @@ MCP, live at <https://tradingbud.codetrend.com>. It has two modes of use:
   TradingBud provides market data, analysis, alerts, a market watcher and
   weekly summaries. Every trade, close and stop change is approved with the
   user's passkey.
-- **Autopilot (V2, built, starts PAUSED):** three AI teams (Gemini, OpenAI,
-  Anthropic) compete on the same live snapshots. A committee's pick trades
-  live within a fixed risk policy, and every idea is paper-traded so the teams
-  can be compared. The design is in [docs/autopilot.md](docs/autopilot.md).
+- **Autopilot (V2, LIVE):** three AI teams (Gemini, OpenAI, Anthropic), plus
+  ideas ChatGPT submits, compete on the same live snapshots. A rotating
+  committee picks one decision: enter now, wait for an entry level, or stay
+  out. The pick trades live within a fixed risk policy, and every idea is
+  paper-traded so the teams can be compared. Rounds run all through the entry
+  window (22:00–11:00 Mexico City, Sunday to Friday) with no daily round cap;
+  per-provider AI budgets bound the cost. The design is in
+  [docs/autopilot.md](docs/autopilot.md).
 
 > Not financial advice.
 
-## Status (2026-12-21)
+## Status (2026-12-22)
 
 | Area | State |
 |---|---|
@@ -25,11 +29,12 @@ MCP, live at <https://tradingbud.codetrend.com>. It has two modes of use:
 | Monitoring: log metrics, uptime check, 7 alert policies, dashboard | live |
 | CI/CD: GitHub Actions → Artifact Registry → Cloud Run, smoke test, auto-rollback | live |
 | V2 model gateway (Vertex Gemini, Claude via workload identity federation, OpenAI) | live, all three providers checked |
-| V2 Risk Engine, Execution Service, season engine, Position Manager, scoreboard | live, **PAUSED** until switched on by passkey |
-| V2 evaluation: BigQuery export and views, baselines, counterfactuals, unmanaged twins, per-role leaderboards, rubric evaluation, Performance Review Agent | live |
+| V2 Risk Engine, Execution Service, season engine, Position Manager, scoreboard | live, **LIVE trading** (switched on by passkey) |
+| V2 evaluation: BigQuery export and views, baselines, counterfactuals, unmanaged twins, per-role leaderboards, cross-provider rubric evaluation, Vertex AI managed evaluation of every round winner, Performance Review Agent | live |
 | V2 Model Armor on every model call, gateway retries, circuit breakers, fallbacks, daily budgets, Cloud Trace | live |
 | V2 candidate pipeline (WAIT, delayed reviews, ChatGPT `propose_trade`), spec §16 tools, regime view, owner `/console` | live |
-| V2 infrastructure: Cloud SQL PostgreSQL, separate execution service, outbox + Pub/Sub + dead letters, Cloud Tasks, Workflows, Terraform | live (production only; Terraform can create dev/staging) |
+| V2 infrastructure: Cloud SQL PostgreSQL, separate execution service, outbox + Pub/Sub + dead letters, Cloud Tasks, Workflows | live (production only) |
+| Terraform (`infra/terraform`) | manages production (imported, no drift); creates dev/staging when needed |
 | Strategy research rounds 1–18 | closed: no systematic edge after CFD costs ([docs/training-protocol.md](docs/training-protocol.md)) |
 
 ## Layout
@@ -46,7 +51,7 @@ internal/capital    Capital.com REST client; internal/brokers per-user connectio
 internal/events     MCP events hub (updates to ChatGPT/Claude)
 internal/intel      news, calendar, EIA storage, weather, Model Armor
 internal/watch      market watcher and weekly summary
-internal/shadow     round 17 shadow trader (paused); market snapshot builder
+internal/shadow     market snapshot builder; round 17 shadow trader (no longer scheduled)
 internal/store      PostgreSQL (Cloud SQL) in production, SQLite in tests and locally (migrations 1–20)
 internal/execsvc    the execution service boundary (the only broker writer)
 internal/eventbus   outbox publisher and idempotent Pub/Sub consumer
@@ -85,6 +90,10 @@ Cloud configuration (also in `infra/terraform`): Cloud Run `tradingbud`
 - **Cloud Scheduler:** `tradingbud-monitor` and `tradingbud-candidates` every
   minute, `tradingbud-autopilot` (starts the workflow) every 15 minutes,
   `tradingbud-weekly` on Sundays.
+- **AI budgets (USD):** monthly Google 35, OpenAI 20, Anthropic 60; daily
+  2.50, 1, 3. Changed from ChatGPT (`autopilot_set_budget`).
+- **Location policy:** the project allows the organization's US locations
+  plus `global` (for Vertex AI's managed evaluation).
 
 ## Research
 
