@@ -78,14 +78,18 @@ func (e *Engine) UpdateRegimes(ctx context.Context, uid string, b brokers.Client
 	var cur Regimes
 	_, _ = e.Store.Setting(ctx, uid, "autopilot_regime", &cur)
 	now := e.now().UTC()
-	if now.Sub(cur.At) < regimeEvery-time.Minute || !e.AI.Has(l.Regime.Provider) {
+	route := l.Regime
+	if len(l.Regimes) > 0 {
+		route = l.Regimes[int(now.Unix()/int64(regimeEvery.Seconds()))%len(l.Regimes)] // rotate providers per 4-hour slot
+	}
+	if now.Sub(cur.At) < regimeEvery-time.Minute || !e.AI.Has(route.Provider) {
 		return 0, nil
 	}
 	text, markets := regimeSummary(ctx, b, pol.Markets)
 	if len(markets) == 0 {
 		return 0, nil
 	}
-	res, err := e.AI.Call(ctx, l.Regime, ai.Request{Agent: "regime", System: regimeSystem, Prompt: text,
+	res, err := e.AI.Call(ctx, route, ai.Request{Agent: "regime", System: regimeSystem, Prompt: text,
 		Schema: regimeSchema(markets), MaxTokens: 6000, Timeout: 3 * time.Minute})
 	e.record(ctx, uid, "", "regime", "", res, err)
 	if err != nil {
@@ -95,7 +99,7 @@ func (e *Engine) UpdateRegimes(ctx context.Context, uid string, b brokers.Client
 	if err := json.Unmarshal(res.JSON, &out); err != nil {
 		return res.CostUSD, err
 	}
-	out.At, out.Model = now, l.Regime.Provider+"/"+l.Regime.Model
+	out.At, out.Model = now, route.Provider+"/"+route.Model
 	return res.CostUSD, e.Store.PutSetting(ctx, uid, "autopilot_regime", out)
 }
 

@@ -2,6 +2,7 @@ package auto
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"sort"
 
@@ -34,6 +35,12 @@ type TeamStats struct {
 	CostPerIdea   float64 `json:"cost_per_proposal_usd"`
 	LatencyP50Ms  int64   `json:"latency_p50_ms"`
 	LatencyP95Ms  int64   `json:"latency_p95_ms"`
+	// Abstentions: rounds where the team chose not to trade while others did.
+	// Their value is the loss avoided (minus the average R of the trades the
+	// others took that round): positive when staying out was right.
+	Abstentions      int     `json:"abstentions"`
+	AbstentionValueR float64 `json:"abstention_value_r"`
+	DecisionR        float64 `json:"decision_r"` // total R plus abstention value
 }
 
 // CommitteeStats measures whether the committee's picks beat the alternatives,
@@ -47,6 +54,19 @@ type CommitteeStats struct {
 	BestTeamR     float64 `json:"best_single_team_r"` // the best team on its own
 	BeatsRandom   bool    `json:"beats_random"`
 	BeatsChampion bool    `json:"beats_following_champion"`
+	// Panel: every provider's committee on the same settled rounds (the
+	// deciding one rotates; the others are shadows).
+	Panel []PanelStats `json:"panel,omitempty"`
+}
+
+// PanelStats is one committee's record, whether or not its pick counted.
+type PanelStats struct {
+	Provider string  `json:"provider"`
+	Model    string  `json:"model"`
+	Rounds   int     `json:"settled_rounds"`
+	Decided  int     `json:"rounds_it_decided"`
+	PickR    float64 `json:"picks_r"`
+	NoTrade  int     `json:"no_trade_picks"`
 }
 
 type Leaderboard struct {
@@ -337,6 +357,94 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 			v, _ := rOf(p)
 			teamR[p.Team] += v
 		}
+	}
+	// Abstention value and every committee's picks, on settled rounds.
+	abst := map[string]float64{}
+	abstN := map[string]int{}
+	panel := map[string]*PanelStats{}
+	var panelOrder []string
+	for _, r := range rounds {
+		ps := byRound[r.ID]
+		if r.Status != "decided" || len(ps) == 0 {
+			continue
+		}
+		settled := true
+		var traded []float64
+		byLabel := map[string]*store.Proposal{}
+		for _, p := range ps {
+			byLabel[p.Label] = p
+			v, ok := rOf(p)
+			if !ok {
+				settled = false
+				break
+			}
+			if p.Action != "NONE" && p.PaperStatus == "closed" {
+				traded = append(traded, v)
+			}
+		}
+		if !settled {
+			continue
+		}
+		if len(traded) > 0 {
+			var sum float64
+			for _, v := range traded {
+				sum += v
+			}
+			for _, p := range ps {
+				if p.Action == "NONE" && p.Valid {
+					abst[p.Team] += -sum / float64(len(traded))
+					abstN[p.Team]++
+				}
+			}
+		}
+		var cj struct {
+			Panel []struct {
+				Route struct {
+					Provider string `json:"provider"`
+					Model    string `json:"model"`
+				} `json:"route"`
+				Winner  string `json:"winner"`
+				Decides bool   `json:"decides"`
+				Error   string `json:"error"`
+			} `json:"panel"`
+		}
+		if json.Unmarshal(r.Committee, &cj) != nil {
+			continue
+		}
+		for _, pk := range cj.Panel {
+			if pk.Error != "" {
+				continue
+			}
+			ps := panel[pk.Route.Provider]
+			if ps == nil {
+				ps = &PanelStats{Provider: pk.Route.Provider, Model: pk.Route.Model}
+				panel[pk.Route.Provider] = ps
+				panelOrder = append(panelOrder, pk.Route.Provider)
+			}
+			ps.Rounds++
+			if pk.Decides {
+				ps.Decided++
+			}
+			if p := byLabel[pk.Winner]; p != nil {
+				v, _ := rOf(p)
+				ps.PickR += v
+				if p.Action == "NONE" {
+					ps.NoTrade++
+				}
+			} else {
+				ps.NoTrade++
+			}
+		}
+	}
+	for i := range lb.Teams {
+		t := &lb.Teams[i]
+		t.Abstentions, t.AbstentionValueR = abstN[t.Team], round(abst[t.Team], 3)
+		t.DecisionR = round(t.TotalR+t.AbstentionValueR, 3)
+	}
+	for _, k := range panelOrder {
+		ps := *panel[k]
+		ps.PickR = round(ps.PickR, 3)
+		c.Panel = append(c.Panel, ps)
 	}
 	first := true
 	for _, v := range teamR {

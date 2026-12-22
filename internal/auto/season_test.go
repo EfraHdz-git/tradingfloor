@@ -210,6 +210,24 @@ func TestRoundEndToEnd(t *testing.T) {
 	if c.Rounds != 1 || !c.BeatsRandom || !c.BeatsChampion || c.ChampionR > -0.9 {
 		t.Fatalf("committee %+v", c)
 	}
+	// Anthropic stayed out while the long won +2R and the short lost 1R: its
+	// abstention is worth -0.5R (it missed an average +0.5R).
+	if a := got["anthropic"]; a.Abstentions != 1 || a.AbstentionValueR != -0.5 {
+		t.Fatalf("abstention credit %+v", a)
+	}
+	if len(lb.Committee.Panel) != 3 {
+		t.Fatalf("every provider's committee is scored: %+v", lb.Committee.Panel)
+	}
+	decided := 0
+	for _, pc := range lb.Committee.Panel {
+		decided += pc.Decided
+		if pc.PickR != 2 {
+			t.Fatalf("committee %s picks %+v", pc.Provider, pc)
+		}
+	}
+	if decided != 1 {
+		t.Fatalf("exactly one committee decides a round, got %d", decided)
+	}
 	var random, confirm, disc bool
 	for _, bl := range lb.Baselines {
 		random = random || (bl.Name == BaselineRandom && bl.Trades == 1)

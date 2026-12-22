@@ -119,6 +119,15 @@ func loadLineup(ctx context.Context, st *store.Store, uid string) Lineup {
 	if l.ChatGPT.Model == "" {
 		l.ChatGPT = DefaultLineup().ChatGPT
 	}
+	if len(l.Committees) == 0 {
+		l.Committees = DefaultLineup().Committees
+	}
+	if len(l.ChatGPTConfirmers) == 0 {
+		l.ChatGPTConfirmers = DefaultLineup().ChatGPTConfirmers
+	}
+	if len(l.Regimes) == 0 {
+		l.Regimes = DefaultLineup().Regimes
+	}
 	if l.Regime.Model == "" {
 		l.Regime = DefaultLineup().Regime
 	}
@@ -712,13 +721,31 @@ func (e *Engine) baselines(ctx context.Context, b brokers.Client, r *store.Round
 	return out
 }
 
+// rotation picks a stable index from a round id.
+func rotation(id string, n int) int {
+	if n <= 1 {
+		return 0
+	}
+	h := 0
+	for _, c := range id {
+		h = h*31 + int(c)
+		h &= 0x7fffffff
+	}
+	return h % n
+}
+
 // blindText is how proposals are shown to judges and the committee.
 func blindText(ps []*store.Proposal, scores map[string]float64) string {
 	var sb strings.Builder
 	for _, p := range ps {
-		fmt.Fprintf(&sb, "Proposal %s: %s, entry %s-%s, stop %s, target %s, max hold %d min, confidence %.2f.\nThesis: %s\n",
-			p.Label, p.Action, num(p.EntryMin), num(p.EntryMax), num(p.Stop), num(p.Target), p.MaxHoldMin, p.Confidence,
-			anonymize(p.Thesis))
+		if p.Action == "NONE" {
+			fmt.Fprintf(&sb, "Proposal %s: NO TRADE (stay out of this market now), confidence %.2f.\nReasoning: %s\n", p.Label,
+				p.Confidence, anonymize(p.Thesis))
+		} else {
+			fmt.Fprintf(&sb, "Proposal %s: %s, entry %s-%s, stop %s, target %s, max hold %d min, confidence %.2f.\nThesis: %s\n",
+				p.Label, p.Action, num(p.EntryMin), num(p.EntryMax), num(p.Stop), num(p.Target), p.MaxHoldMin, p.Confidence,
+				anonymize(p.Thesis))
+		}
 		if s, ok := scores[p.Label]; ok {
 			fmt.Fprintf(&sb, "Judges' average grade: %.1f / 10\n", s)
 		}
@@ -820,59 +847,70 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		}
 	}
 
-	// Blind cross-judging: each team's judge grades the other teams' proposals.
+	// Contenders: every valid answer, trade or abstention. "No trade" is a
+	// decision that competes: it can be graded, chosen and credited.
+	var answers []*store.Proposal
+	for _, p := range props {
+		if p.Valid {
+			answers = append(answers, p)
+		}
+	}
+
+	// Blind cross-judging: each team's judge grades the other teams' answers.
 	scores := map[string][]float64{}
 	judgeDetail := map[string]any{}
-	for _, t := range l.Teams {
-		if !e.AI.Has(t.Judge.Provider) {
-			continue
-		}
-		var others []*store.Proposal
-		for _, p := range trading {
-			if p.Team != t.Name {
-				others = append(others, p)
-			}
-		}
-		if len(others) == 0 {
-			continue
-		}
-		res, err := e.AI.Call(ctx, t.Judge, ai.Request{Agent: t.Name + ":judge", Trace: r.ID, System: judgeSystem, Prompt: snap + "\n\nProposals:\n" + blindText(others, nil),
-			Schema: judgeSchema, MaxTokens: 3000, Timeout: 90 * time.Second})
-		e.record(ctx, uid, r.ID, t.Name+":judge", r.Epic, res, err)
-		r.CostUSD += res.CostUSD
-		if err != nil {
-			continue
-		}
-		var out struct {
-			Scores []struct {
-				Label          string `json:"label"`
-				Groundedness   int    `json:"groundedness"`
-				Logic          int    `json:"logic"`
-				RiskDiscipline int    `json:"risk_discipline"`
-				Consist        int    `json:"consistency"`
-				Comment        string `json:"comment"`
-			} `json:"scores"`
-		}
-		if json.Unmarshal(res.JSON, &out) != nil {
-			continue
-		}
-		var mine []any
-		for _, sc := range out.Scores {
-			var ok bool
-			for _, p := range others {
-				ok = ok || p.Label == sc.Label
-			}
-			if !ok {
+	if len(trading) > 0 {
+		for _, t := range l.Teams {
+			if !e.AI.Has(t.Judge.Provider) {
 				continue
 			}
-			avg := float64(sc.Groundedness+sc.Logic+sc.RiskDiscipline+sc.Consist) / 4
-			scores[sc.Label] = append(scores[sc.Label], math.Min(10, math.Max(0, avg)))
-			mine = append(mine, sc)
+			var others []*store.Proposal
+			for _, p := range answers {
+				if p.Team != t.Name {
+					others = append(others, p)
+				}
+			}
+			if len(others) == 0 {
+				continue
+			}
+			res, err := e.AI.Call(ctx, t.Judge, ai.Request{Agent: t.Name + ":judge", Trace: r.ID, System: judgeSystem,
+				Prompt: snap + "\n\nProposals:\n" + blindText(others, nil), Schema: judgeSchema, MaxTokens: 3000, Timeout: 90 * time.Second})
+			e.record(ctx, uid, r.ID, t.Name+":judge", r.Epic, res, err)
+			r.CostUSD += res.CostUSD
+			if err != nil {
+				continue
+			}
+			var out struct {
+				Scores []struct {
+					Label          string `json:"label"`
+					Groundedness   int    `json:"groundedness"`
+					Logic          int    `json:"logic"`
+					RiskDiscipline int    `json:"risk_discipline"`
+					Consist        int    `json:"consistency"`
+					Comment        string `json:"comment"`
+				} `json:"scores"`
+			}
+			if json.Unmarshal(res.JSON, &out) != nil {
+				continue
+			}
+			var mine []any
+			for _, sc := range out.Scores {
+				var ok bool
+				for _, p := range others {
+					ok = ok || p.Label == sc.Label
+				}
+				if !ok {
+					continue
+				}
+				avg := float64(sc.Groundedness+sc.Logic+sc.RiskDiscipline+sc.Consist) / 4
+				scores[sc.Label] = append(scores[sc.Label], math.Min(10, math.Max(0, avg)))
+				mine = append(mine, sc)
+			}
+			judgeDetail[t.Name] = mine
 		}
-		judgeDetail[t.Name] = mine
 	}
 	avgScore := map[string]float64{}
-	for _, p := range trading {
+	for _, p := range answers {
 		if v := scores[p.Label]; len(v) > 0 {
 			var sum float64
 			for _, x := range v {
@@ -884,49 +922,92 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		}
 	}
 
-	// The committee picks one proposal or none.
+	// The committee panel: one committee per provider decides independently
+	// on the same blind proposals; which one's decision counts rotates by
+	// round, the others are recorded as shadow committees for comparison.
 	var winner *store.Proposal
-	if len(trading) > 0 && e.AI.Has(l.Committee.Provider) {
-		labels := make([]string, len(trading))
-		for i, p := range trading {
+	panel := l.Committees
+	if len(trading) > 0 && len(panel) > 0 {
+		labels := make([]string, len(answers))
+		for i, p := range answers {
 			labels[i] = p.Label
 		}
-		res, err := e.AI.Call(ctx, l.Committee, ai.Request{Agent: "committee", Trace: r.ID, System: committeeSystem,
-			Prompt: snap + "\n\nProposals:\n" + blindText(trading, avgScore), Schema: committeeSchema(labels), MaxTokens: 8000})
-		e.record(ctx, uid, r.ID, "committee", r.Epic, res, err)
-		r.CostUSD += res.CostUSD
-		if err == nil {
-			var out struct {
-				Winner  string `json:"winner"`
-				Ranking []struct {
-					Label string  `json:"label"`
-					Score float64 `json:"score"`
-				} `json:"ranking"`
-				Reason string `json:"reason"`
+		type pick struct {
+			Route   ai.Route        `json:"route"`
+			Answer  json.RawMessage `json:"answer,omitempty"`
+			Error   string          `json:"error,omitempty"`
+			Winner  string          `json:"winner"`
+			Decides bool            `json:"decides"`
+		}
+		picks := make([]pick, len(panel))
+		decider := rotation(r.ID, len(panel))
+		var wg sync.WaitGroup
+		var costMu sync.Mutex
+		for i, cr := range panel {
+			if !e.AI.Has(cr.Provider) {
+				picks[i] = pick{Route: cr, Error: "provider not configured"}
+				continue
 			}
-			if json.Unmarshal(res.JSON, &out) == nil {
-				r.Committee = res.JSON
-				cs := map[string]float64{}
-				for _, rk := range out.Ranking {
-					cs[rk.Label] = rk.Score
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				res, err := e.AI.Call(ctx, cr, ai.Request{Agent: "committee:" + cr.Provider, Trace: r.ID, System: committeeSystem,
+					Prompt: snap + "\n\nProposals:\n" + blindText(answers, avgScore), Schema: committeeSchema(labels), MaxTokens: 8000})
+				e.record(ctx, uid, r.ID, "committee:"+cr.Provider, r.Epic, res, err)
+				picks[i] = pick{Route: cr, Answer: res.JSON}
+				costMu.Lock()
+				r.CostUSD += res.CostUSD
+				costMu.Unlock()
+				if err != nil {
+					picks[i].Error = clipText(err.Error(), 200)
+					return
 				}
-				for _, p := range trading {
-					if v, ok := cs[p.Label]; ok {
-						v := v
-						p.CommitteeScore = &v
-					}
-					if p.Label == out.Winner {
+				var out struct {
+					Winner string `json:"winner"`
+				}
+				_ = json.Unmarshal(res.JSON, &out)
+				picks[i].Winner = out.Winner
+			}()
+		}
+		wg.Wait()
+		// The rotating decider; if it failed, the next committee that answered.
+		for k := 0; k < len(panel); k++ {
+			i := (decider + k) % len(panel)
+			if picks[i].Error == "" && len(picks[i].Answer) > 0 {
+				decider = i
+				break
+			}
+		}
+		picks[decider].Decides = true
+		r.Committee, _ = json.Marshal(map[string]any{"decider": panel[decider].Provider, "panel": picks})
+		var out struct {
+			Winner  string `json:"winner"`
+			Ranking []struct {
+				Label string  `json:"label"`
+				Score float64 `json:"score"`
+			} `json:"ranking"`
+		}
+		if json.Unmarshal(picks[decider].Answer, &out) == nil {
+			cs := map[string]float64{}
+			for _, rk := range out.Ranking {
+				cs[rk.Label] = rk.Score
+			}
+			for _, p := range answers {
+				if v, ok := cs[p.Label]; ok {
+					v := v
+					p.CommitteeScore = &v
+				}
+				if p.Label == out.Winner {
+					winner = p
+				}
+			}
+			// A tie with the champion's proposal goes to the champion.
+			if winner != nil {
+				champ := e.champion(ctx, uid, s)
+				for _, p := range answers {
+					if p != winner && p.Team == champ && p.CommitteeScore != nil && winner.CommitteeScore != nil &&
+						*p.CommitteeScore == *winner.CommitteeScore {
 						winner = p
-					}
-				}
-				// A tie with the champion's proposal goes to the champion.
-				if winner != nil {
-					champ := e.champion(ctx, uid, s)
-					for _, p := range trading {
-						if p != winner && p.Team == champ && p.CommitteeScore != nil && winner.CommitteeScore != nil &&
-							*p.CommitteeScore == *winner.CommitteeScore {
-							winner = p
-						}
 					}
 				}
 			}
@@ -985,6 +1066,8 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	switch {
 	case winner == nil:
 		r.LiveNote = "no proposal chosen"
+	case winner.Action == "NONE":
+		r.LiveNote = winner.Team + "'s decision not to trade was chosen"
 	case st.Mode != ModeLive:
 		r.LiveNote = "paper mode"
 	default:

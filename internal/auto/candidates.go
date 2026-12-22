@@ -346,7 +346,11 @@ func (e *Engine) chatgptProposal(ctx context.Context, uid string, l Lineup, r *s
 	detail := map[string]any{"submitted": d, "candidate_id": c.ID}
 	defer func() { p.Detail, _ = json.Marshal(detail) }()
 	prop, _ := json.Marshal(d)
-	res, err := e.AI.Call(ctx, l.ChatGPT, ai.Request{Agent: ChatGPTTeam + ":confirmation", Trace: r.ID, System: confirmationSystem,
+	confirmer := l.ChatGPT
+	if len(l.ChatGPTConfirmers) > 0 {
+		confirmer = l.ChatGPTConfirmers[rotation(r.ID, len(l.ChatGPTConfirmers))]
+	}
+	res, err := e.AI.Call(ctx, confirmer, ai.Request{Agent: ChatGPTTeam + ":confirmation", Trace: r.ID, System: confirmationSystem,
 		Prompt: snap + "\n\nYour colleague's proposal (JSON):\n" + string(prop), Schema: confirmationSchema, MaxTokens: 8000})
 	e.record(ctx, uid, r.ID, ChatGPTTeam+":confirmation", r.Epic, res, err)
 	p.CostUSD += res.CostUSD
@@ -368,6 +372,9 @@ func (e *Engine) chatgptProposal(ctx context.Context, uid string, l Lineup, r *s
 	case "ADJUST", "WAIT":
 		if cf.EntryMin > 0 && cf.Stop > 0 && cf.Target > 0 {
 			final.EntryMin, final.EntryMax, final.Stop, final.Target = cf.EntryMin, cf.EntryMax, cf.Stop, cf.Target
+		}
+		if cf.MaxHold > 0 {
+			final.MaxHold = cf.MaxHold // the confirmed hold period carries through to the trade
 		}
 		if cf.Verdict == "WAIT" {
 			detail["wait_minutes"] = min(max(cf.RetryAfter, 5), 120)

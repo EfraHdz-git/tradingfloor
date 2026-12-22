@@ -18,9 +18,16 @@ type Team struct {
 // Lineup is the season's configuration (stored in settings, editable).
 type Lineup struct {
 	Teams     []Team   `json:"teams"`
-	Committee ai.Route `json:"committee"`
-	Scout     ai.Route `json:"scout"`
-	Reviewer  ai.Route `json:"reviewer"` // Performance Review Agent
+	Committee ai.Route `json:"committee"` // superseded by Committees
+	// Committees: one per provider, all decide every round; which one's
+	// decision counts rotates, the others are shadow committees.
+	Committees []ai.Route `json:"committees"`
+	// ChatGPTConfirmers confirm ChatGPT's setups (never OpenAI, ChatGPT's own
+	// provider), rotating; Regimes rotate the 4-hourly regime view.
+	ChatGPTConfirmers []ai.Route `json:"chatgpt_confirmers"`
+	Regimes           []ai.Route `json:"regimes"`
+	Scout             ai.Route   `json:"scout"`
+	Reviewer          ai.Route   `json:"reviewer"` // Performance Review Agent
 	// ChatGPT confirms ChatGPT's own submissions (a different provider than
 	// ChatGPT's, so it isn't graded by itself).
 	ChatGPT ai.Route `json:"chatgpt_confirmation"`
@@ -61,6 +68,11 @@ func DefaultLineup() Lineup {
 		Reviewer:  r("anthropic", "claude-opus-5-5", ai.EffortHigh),
 		ChatGPT:   r("google", "gemini-3.5-flash", ai.EffortHigh),
 		Regime:    r("google", "gemini-3.5-flash", ai.EffortMedium),
+		Committees: []ai.Route{r("google", "gemini-3.5-flash", ai.EffortHigh), r("anthropic", "claude-sonnet-5-5", ai.EffortMedium),
+			r("openai", "gpt-6.2-sol", ai.EffortMedium)},
+		ChatGPTConfirmers: []ai.Route{r("google", "gemini-3.5-flash", ai.EffortHigh), r("anthropic", "claude-sonnet-5-5", ai.EffortMedium)},
+		Regimes: []ai.Route{r("google", "gemini-3.5-flash", ai.EffortMedium), r("anthropic", "claude-sonnet-5-5", ai.EffortLow),
+			r("openai", "gpt-6.2-sol", ai.EffortLow)},
 		Evaluators: map[string]ai.Route{"google": r("google", "gemini-3.5-flash", ai.EffortLow),
 			"openai": r("openai", "gpt-6-luna", ai.EffortLow), "anthropic": r("anthropic", "claude-haiku-5-5", ai.EffortLow)},
 		Budgets:      map[string]float64{"google": 10, "openai": 10, "anthropic": 10},
@@ -69,7 +81,7 @@ func DefaultLineup() Lineup {
 }
 
 // PromptVersion is recorded with every decision so results stay comparable.
-const PromptVersion = "v2.4"
+const PromptVersion = "v2.5"
 
 func strict(props map[string]any) map[string]any {
 	req := make([]string, 0, len(props))
@@ -171,12 +183,12 @@ Grade each proposal from 1 to 10 on:
 - logic: the thesis leads to the direction, stop and target;
 - risk_discipline: the stop invalidates the idea, reward/risk and costs make sense;
 - consistency: entry, stop, target and hold time fit together and the current price.
-Judge quality, not whether you agree with the direction. comment: at most 200 characters.
+Judge quality, not whether you agree with the direction. A NO TRADE proposal is graded on whether staying out is well argued from the snapshot (logic, consistency; risk_discipline = whether it correctly weighs the risk of trading; groundedness as usual). comment: at most 200 characters.
 A proposal may say when it was written and the price at that time ("[Submitted … bid … / offer … then]"): check its price claims against that stamp, not against the current snapshot, and don't count prices consistent with it as invented.`
 
 const committeeSystem = `You are the trading committee. Anonymous traders made the proposals below on the same market snapshot, and independent judges graded them.
-Pick the one proposal worth trading with real money now, or NONE if none is good enough. Score every proposal from 0 to 10.
-Prefer clear, grounded ideas with a meaningful stop and realistic target. NONE is a valid choice. reason: at most 500 characters.`
+Pick the one proposal worth acting on now. Some proposals argue NO TRADE (stay out): they are decisions like any other, and choosing one means no trade this round and credits that trader's judgement. Choose NONE only if no proposal, trade or no-trade, is well reasoned.
+Score every proposal from 0 to 10 on its reasoning and on how well its decision fits the snapshot; don't favour action over abstention or the reverse. reason: at most 500 characters.`
 
 // candidateSchema is the re-confirmation of a waiting candidate (spec §7).
 var candidateSchema = strict(map[string]any{

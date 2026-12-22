@@ -185,3 +185,19 @@ FROM `tradingbud.evaluations` e
 JOIN `tradingbud.v_proposals` p ON p.id = e.proposal_id
 WHERE p.paper_status = 'closed'
 GROUP BY e.team;
+
+-- Every provider's committee on the same rounds: what it picked and what that pick did.
+CREATE OR REPLACE VIEW `tradingbud.v_committee_panel` AS
+WITH picks AS (
+  SELECT r.id AS round_id, r.epic, r.created_at,
+    JSON_VALUE(p, '$.route.provider') AS provider, JSON_VALUE(p, '$.route.model') AS model,
+    JSON_VALUE(p, '$.winner') AS label, CAST(JSON_VALUE(p, '$.decides') AS BOOL) AS decides,
+    JSON_VALUE(r.labels, CONCAT('$.', JSON_VALUE(p, '$.winner'))) AS picked_team
+  FROM `tradingbud.v_rounds` r, UNNEST(JSON_QUERY_ARRAY(r.committee, '$.panel')) p
+  WHERE JSON_VALUE(p, '$.error') IS NULL)
+SELECT k.provider, k.model, COUNT(*) AS rounds, COUNTIF(k.decides) AS decided,
+  COUNTIF(pr.action = 'NONE' OR k.label = 'NONE') AS no_trade_picks,
+  ROUND(SUM(IF(pr.paper_status = 'closed', pr.r, 0)), 3) AS picks_r
+FROM picks k
+LEFT JOIN `tradingbud.v_proposals` pr ON pr.round_id = k.round_id AND pr.team = k.picked_team AND pr.kind = 'team'
+GROUP BY k.provider, k.model;

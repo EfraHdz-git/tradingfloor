@@ -51,8 +51,15 @@ re-checked with only those limits waived.
 3. **Blind judging.** Proposals are relabeled A, B, C in random order and
    provider and model names are removed. Each team's judge grades the other
    teams' proposals on groundedness, logic, risk discipline and consistency.
-4. **The committee** picks one proposal or none. On a tie, the historical
-   champion's proposal wins.
+4. **The committee** picks one answer, a trade or a NO TRADE, or none. A
+   chosen abstention means no trade and credits that team; correct
+   abstentions are also credited on the leaderboard as the loss they avoided
+   (minus the average R of the trades the others took). A committee per
+   provider (Google, Anthropic, OpenAI) decides every round independently;
+   which one's decision counts rotates by round and the others are shadow
+   committees, so committees can be compared on identical rounds. On a tie,
+   the historical champion's proposal wins. ChatGPT's setups are confirmed
+   by a rotating non-OpenAI model, and the regime view rotates providers.
 5. **Paper twins.** Every trading proposal is paper-traded at the live
    bid/offer (spread and overnight funding included), the winner's too.
    Live minus paper for the same decision measures execution separately from
