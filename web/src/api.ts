@@ -1,0 +1,105 @@
+// Data from the TradingBud server: JSON endpoints and the live event stream.
+import { useEffect, useRef, useState } from "react";
+
+export type Position = {
+  deal_id: string;
+  epic: string;
+  name: string;
+  direction: "BUY" | "SELL";
+  size: number;
+  entry: number;
+  price: number;
+  pnl: number;
+  stop?: number;
+  target?: number;
+  progress: number; // -1 at the stop, 0 at entry, 1 at the target
+  team: string;
+  opened: string;
+};
+
+export type Account = {
+  currency: string;
+  balance: number;
+  equity: number;
+  open_pnl: number;
+  available: number;
+  margin_used: number;
+  updated_at: string;
+  error?: string;
+  positions: { deal_id: string; unrealized_pnl: number; bid: number; offer: number }[];
+};
+
+export type Spend = { provider: string; configured: boolean; spent_this_month_usd: number; monthly_budget_usd: number };
+
+export type Dashboard = {
+  account: Account;
+  positions: Position[] | null;
+  today: { realized?: number; trades?: number; error?: string };
+  mode: string;
+  in_entry_window: boolean;
+  ai_spend: Spend[];
+  rounds_today: number;
+};
+
+export type LiveEvent = { type: string; at: string; data: any };
+
+export class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function getJSON<T>(path: string): Promise<T> {
+  const r = await fetch(path, { credentials: "same-origin" });
+  if (!r.ok) throw new HttpError(r.status, await r.text());
+  return r.json();
+}
+
+// useStream listens to the live stream and calls onEvent for every event.
+// The browser reconnects by itself after a drop.
+export function useStream(onEvent: (e: LiveEvent) => void) {
+  const cb = useRef(onEvent);
+  cb.current = onEvent;
+  const [connected, setConnected] = useState(false);
+  useEffect(() => {
+    const es = new EventSource("/api/app/stream");
+    const handler = (m: MessageEvent) => {
+      try {
+        cb.current(JSON.parse(m.data));
+      } catch {
+        /* ignore a malformed event */
+      }
+    };
+    const types = ["account", "agent.done", "round.started", "round.proposals", "round.decided", "position.opened",
+      "position.closed", "position.update", "candidate", "scan", "evaluation"];
+    types.forEach((t) => es.addEventListener(t, handler));
+    es.onopen = () => setConnected(true);
+    es.onerror = () => setConnected(false);
+    return () => es.close();
+  }, []);
+  return connected;
+}
+
+// money formats an amount in the account's currency, e.g. "MX$1,240.50".
+export function money(v: number | undefined, currency = "MXN", sign = false): string {
+  if (v === undefined || v === null || Number.isNaN(v)) return "—";
+  const s = new Intl.NumberFormat("es-MX", { style: "currency", currency, maximumFractionDigits: 2 }).format(Math.abs(v));
+  if (!sign) return (v < 0 ? "−" : "") + s;
+  return (v > 0 ? "+" : v < 0 ? "−" : "") + s;
+}
+
+export function ago(iso?: string): string {
+  if (!iso) return "";
+  const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  return `${Math.round(s / 3600)}h ago`;
+}
+
+export const teamColor = (t: string) =>
+  ({ gemini: "var(--gemini)", openai: "var(--openai)", anthropic: "var(--anthropic)", chatgpt: "var(--chatgpt)" } as Record<string, string>)[t] ??
+  "var(--benchmark)";
+
+export const teamName = (t: string) =>
+  ({ gemini: "Gemini", openai: "OpenAI", anthropic: "Anthropic", chatgpt: "ChatGPT", manual: "You",
+    "baseline-rule": "Simple rule", "baseline-random": "Coin flip" } as Record<string, string>)[t] ?? t;

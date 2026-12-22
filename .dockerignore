@@ -7,3 +7,5 @@ ml/.env
 **/*.db-wal
 **/*.db-shm
 .env
+web/node_modules
+internal/site/app/dist

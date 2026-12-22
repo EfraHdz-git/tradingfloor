@@ -322,7 +322,13 @@ if (location.pathname === '/devices') {
 } else {
   show('signin');
   $('toRequest').onclick = requestView;
-  $('signinBtn').onclick = () => signIn().then((r) => { show('done'); $('doneMsg').textContent = 'Signed in as ' + r.name + '.'; }).catch(failed);
+  // ?next= continues to a page of this site after signing in (only a local path).
+  const next = q.get('next') || '';
+  const safeNext = /^\/(?![\/\\])[\w\-\/]*$/.test(next) ? next : '';
+  $('signinBtn').onclick = () => signIn().then((r) => {
+    if (safeNext) { location.assign(safeNext); return; }
+    show('done'); $('doneMsg').textContent = 'Signed in as ' + r.name + '.';
+  }).catch(failed);
 }
 </script>
 </body>
