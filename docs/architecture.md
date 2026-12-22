@@ -43,6 +43,25 @@ One Go binary (`cmd/tradingbud`) runs as two Cloud Run services:
 | `tradingbud` | default | exactly 1 instance, 15-minute request timeout | MCP server, OAuth and passkeys, autopilot passes and rounds, monitor, watcher, candidates, event consumer, scoreboard, owner console |
 | `tradingbud-execution` | `MODE=execution` | 0 to 2 instances, private (only `tradingbud-run` may call it) | the only component that writes to Capital.com |
 
+## Web UI
+
+`web/` (React, TypeScript, PixiJS, built by Vite) is compiled by the Docker
+build and embedded in the binary; `/` and `/app/*` serve it with a strict
+CSP. It reads `/api/app/{me,scorecard,floor,dashboard}` and listens to
+`/api/app/stream` (server-sent events).
+
+- **Live events** (`internal/live`): the store announces each domain event
+  when its transaction commits, and rounds announce their stages
+  (started, proposals, decided). Public events carry no money, sizes or
+  reasoning; account events reach only the owner.
+- **Account cache:** one reader of the owner's Capital.com balance and
+  positions, every 5 s while a trade is open and every minute otherwise,
+  refreshed at once after any trade, close or stop change (coalesced).
+  Every page reads the cache, so viewers don't add broker calls.
+- **Money:** each paper trade records what it would have risked at the Risk
+  Engine's size; its money is R times that. The champion is the team whose
+  ideas made the most money (30+ trades).
+
 ## Code map
 
 | Package | Responsibility |
@@ -63,6 +82,8 @@ One Go binary (`cmd/tradingbud`) runs as two Cloud Run services:
 | `internal/shadow` | market snapshot builder used by every agent |
 | `internal/tracing` | OpenTelemetry spans to Cloud Trace (OTLP) |
 | `internal/watch`, `internal/events` | market watcher and MCP update events to ChatGPT |
+| `internal/live`, `internal/webapi` | live UI events, the cached account, the web API |
+| `web/` | the web app (landing, floor, dashboard, leaderboard) |
 
 ## Orchestration
 

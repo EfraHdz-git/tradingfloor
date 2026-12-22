@@ -15,6 +15,19 @@ MCP, live at <https://tradingbud.codetrend.com>. It has two modes of use:
   window (22:00–11:00 Mexico City, Sunday to Friday) with no daily round cap;
   per-provider AI budgets bound the cost.
 
+## Web
+
+- `/`: landing with a live floor preview and the teams' money.
+- `/app/floor`: the floor, a side-scrolling building each round travels
+  through (lookout, team tower, judges, committee, decision doors, trading
+  room, audit); every agent is a character. Public, no money.
+- `/app`: the owner's dashboard (passkey): the Capital.com account live,
+  open trades between stop and target, AI spend.
+- `/app/leaderboard`: real money (owner) and paper tests, in plain money.
+
+Built from `web/` (React, PixiJS) into the binary; data from `/api/app/*`
+and a live event stream.
+
 ## Documentation
 
 - [docs/architecture.md](docs/architecture.md): services, code map,
