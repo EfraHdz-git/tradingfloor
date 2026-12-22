@@ -108,6 +108,9 @@ func loadLineup(ctx context.Context, st *store.Store, uid string) Lineup {
 	if l.DailyBudgets == nil {
 		l.DailyBudgets = DefaultLineup().DailyBudgets
 	}
+	if l.RoleBudgets == nil {
+		l.RoleBudgets = DefaultLineup().RoleBudgets
+	}
 	// Roles added after a lineup was saved get their defaults.
 	def := map[string]Team{}
 	for _, t := range DefaultLineup().Teams {
@@ -362,6 +365,9 @@ func (e *Engine) prepare(ctx context.Context, uid string) Lineup {
 	}
 	for p, v := range l.DailyBudgets {
 		e.AI.SetDailyBudget(p, v)
+	}
+	for role, v := range l.RoleBudgets {
+		e.AI.SetRoleBudget(role, v)
 	}
 	return l
 }
@@ -951,9 +957,9 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				res, err := e.AI.Call(ctx, cr, ai.Request{Agent: "committee:" + cr.Provider, Trace: r.ID, System: committeeSystem,
+				res, err := e.AI.Call(ctx, cr, ai.Request{Agent: "committee", Trace: r.ID, System: committeeSystem,
 					Prompt: snap + "\n\nProposals:\n" + blindText(answers, avgScore), Schema: committeeSchema(labels), MaxTokens: 8000})
-				e.record(ctx, uid, r.ID, "committee:"+cr.Provider, r.Epic, res, err)
+				e.record(ctx, uid, r.ID, "committee", r.Epic, res, err)
 				picks[i] = pick{Route: cr, Answer: res.JSON}
 				costMu.Lock()
 				r.CostUSD += res.CostUSD
@@ -1073,13 +1079,42 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	default:
 		e.liveOrCandidate(ctx, uid, b, pol, r, winner)
 	}
-	if cand != nil && (winner == nil || winner.Team != ChatGPTTeam || st.Mode != ModeLive) {
-		note := "not chosen by the committee"
-		if winner != nil && winner.Team == ChatGPTTeam {
-			note = "chosen, paper mode"
+	if cand != nil {
+		var cp *store.Proposal
+		for _, p := range props {
+			if p.Team == ChatGPTTeam {
+				cp = p
+			}
 		}
-		cand.Log(e.now(), CandNotChosen, note+"; its paper result is tracked as team chatgpt")
-		_ = e.Store.UpdateCandidate(ctx, cand)
+		switch {
+		case cp != nil && !cp.Valid:
+			// It never competed: requeue it for the next pass (up to 3
+			// tries), then record an operational failure, not a loss.
+			tries := 0
+			for _, h := range cand.History {
+				if h.Status == CandInRound {
+					tries++
+				}
+			}
+			if tries < 3 && e.now().Before(cand.ExpiresAt) {
+				cand.Log(e.now(), CandQueued, "requeued after an operational failure ("+clipText(cp.Thesis, 200)+")")
+				_ = e.Store.UpdateCandidate(ctx, cand)
+				var q []Hit
+				_, _ = e.Store.Setting(ctx, uid, "autopilot_queue", &q)
+				q = append(q, Hit{Epic: cand.Epic, Reason: "ChatGPT's setup (retry)", Trigger: "chatgpt", CandidateID: cand.ID})
+				_ = e.Store.PutSetting(ctx, uid, "autopilot_queue", q)
+			} else {
+				cand.Log(e.now(), CandOperational, "could not be confirmed after "+fmt.Sprint(tries)+" tries: "+clipText(cp.Thesis, 200))
+				_ = e.Store.UpdateCandidate(ctx, cand)
+			}
+		case winner == nil || winner.Team != ChatGPTTeam || st.Mode != ModeLive:
+			note := "not chosen by the committee"
+			if winner != nil && winner.Team == ChatGPTTeam {
+				note = "chosen, paper mode"
+			}
+			cand.Log(e.now(), CandNotChosen, note+"; its paper result is tracked as team chatgpt")
+			_ = e.Store.UpdateCandidate(ctx, cand)
+		}
 	}
 	r.CostUSD += e.evaluateRound(ctx, uid, l, r, props)
 	r.Status = "decided"

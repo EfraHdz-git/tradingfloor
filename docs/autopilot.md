@@ -156,8 +156,13 @@ Paper trades wait for their entry range the same way.
 - Model Armor (`tradingbud-gateway-v1`) screens every call's untrusted
   input and its output, in block mode; a match or unavailable screening
   stops the call. Every verdict is stored and exported.
-- Monthly and daily budgets per provider; exhaustion stops discovery and
-  evaluation, never position management.
+- Monthly and daily budgets per provider, plus daily caps per support role
+  (judge, committee, evaluator, regime, scout, reviewer) so support work
+  can't use up a provider's budget before the decisions; exhaustion never
+  stops position management. ChatGPT's setups fall back to the next
+  non-OpenAI confirmer on an operational failure, are requeued (up to 3
+  tries) when none answers, and then end as `operational_failure`, never
+  as a lost competition.
 - Every call records tokens (incl. cached and reasoning), cost, latency,
   screening latency and cost, retries, fallback, schema and security
   verdicts, and links to its round; spans go to Cloud Trace (OTLP).

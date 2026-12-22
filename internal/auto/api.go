@@ -231,6 +231,10 @@ func (e *Engine) SetBudget(ctx context.Context, uid, provider string, usd float6
 	if usd < 0 {
 		return l, errors.New("budget can't be negative")
 	}
+	if strings.HasPrefix(provider, "role:") {
+		l.RoleBudgets[strings.TrimPrefix(provider, "role:")] = usd // a role's daily cap across providers
+		return l, e.Store.PutSetting(ctx, uid, "autopilot_lineup", l)
+	}
 	if daily {
 		l.DailyBudgets[provider] = usd
 		return l, e.Store.PutSetting(ctx, uid, "autopilot_lineup", l)

@@ -485,3 +485,54 @@ func TestTaskDeliveryOnlyReviewsDueCandidates(t *testing.T) {
 		t.Fatalf("scheduled %v", scheduled)
 	}
 }
+
+func TestGoogleBudgetOutDoesNotSinkChatGPTSetup(t *testing.T) {
+	ctx := context.Background()
+	x, eb := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	b := &seasonBroker{execBroker: *eb}
+	g := ai.NewGateway(&scripted{name: "google"}, &scripted{name: "openai"}, &scripted{name: "anthropic"})
+	g.SetDailyBudget("google", 1.5)
+	g.Spend = func(ctx context.Context, p string, since time.Time) (float64, error) {
+		if p == "google" {
+			return 1.91, nil // over its daily cap
+		}
+		return 0, nil
+	}
+	e := &Engine{Store: st, Brokers: oneBroker{b}, AI: g, Exec: x}
+	base := time.Date(2026, 12, 22, 13, 0, 0, 0, time.UTC)
+	e.Now = func() time.Time { return base }
+	_ = st.PutSetting(ctx, user.ID, "autopilot_policy", testPolicy())
+	c, err := e.ProposeTrade(ctx, user.ID, ProposalInput{Epic: "GOLD", Direction: "BUY", EntryMin: 2649, EntryMax: 2651,
+		Stop: 2640, Target: 2670, Rationale: "breakout"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := e.takeQueue(ctx, user.ID)
+	season := Season{Number: 1, StartedAt: base.Add(-time.Hour), Seed: "openai"}
+	l := DefaultLineup()
+	l.ChatGPTConfirmers = []ai.Route{{Provider: "google", Model: "gemini-3.5-flash", Effort: ai.EffortHigh},
+		{Provider: "anthropic", Model: "claude-sonnet-5-5", Effort: ai.EffortMedium}}
+	r, err := e.RunRound(ctx, user.ID, b, testPolicy(), State{Mode: ModePaper}, l, season, q[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID, Kind: store.KindTeam})
+	for _, p := range ps {
+		if p.Team == ChatGPTTeam && (!p.Valid || p.Action != "BUY") {
+			t.Fatalf("ChatGPT's setup must be confirmed by the other provider: %+v", p)
+		}
+		if p.Team == "gemini" && p.Valid {
+			t.Fatal("Gemini's team is over budget and sits out")
+		}
+	}
+	if r.WinnerTeam == "" {
+		t.Fatalf("the committee still decides without Google: %s", r.Committee)
+	}
+	c, _ = st.Candidate(ctx, c.ID)
+	if c.Status != CandNotChosen && c.Status != CandInRound {
+		t.Logf("candidate %s", c.Status)
+	}
+}

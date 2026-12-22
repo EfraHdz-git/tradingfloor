@@ -287,6 +287,14 @@ func (s *Store) Proposals(ctx context.Context, f ProposalFilter) ([]*Proposal, e
 	return out, rows.Err()
 }
 
+// RoleCost is one agent role's model spend since t, all providers (role budgets).
+func (s *Store) RoleCost(ctx context.Context, role string, since time.Time) (float64, error) {
+	var c sql.NullFloat64
+	err := s.db.QueryRowContext(ctx, `SELECT SUM(cost_usd) FROM agent_decisions WHERE role = ? AND created_at >= ?`,
+		role, since.Unix()).Scan(&c)
+	return c.Float64, err
+}
+
 // ProviderCost is one provider's model spend since t (for budgets).
 func (s *Store) ProviderCost(ctx context.Context, provider string, since time.Time) (float64, error) {
 	var c sql.NullFloat64

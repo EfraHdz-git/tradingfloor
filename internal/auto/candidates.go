@@ -40,6 +40,7 @@ const (
 	CandInvalidated  = "invalidated"
 	CandExpired      = "expired"
 	CandCancelled    = "cancelled"
+	CandOperational  = "operational_failure" // never competed: AI unavailable or over budget
 	ChatGPTTeam      = "chatgpt"
 	candidateTTL     = 4 * time.Hour
 	candidateReviews = 8
@@ -346,21 +347,38 @@ func (e *Engine) chatgptProposal(ctx context.Context, uid string, l Lineup, r *s
 	detail := map[string]any{"submitted": d, "candidate_id": c.ID}
 	defer func() { p.Detail, _ = json.Marshal(detail) }()
 	prop, _ := json.Marshal(d)
-	confirmer := l.ChatGPT
-	if len(l.ChatGPTConfirmers) > 0 {
-		confirmer = l.ChatGPTConfirmers[rotation(r.ID, len(l.ChatGPTConfirmers))]
+	// Rotating non-OpenAI confirmer; on an operational failure (budget,
+	// outage, timeout) the next provider confirms instead.
+	confirmers := l.ChatGPTConfirmers
+	if len(confirmers) == 0 {
+		confirmers = []ai.Route{l.ChatGPT}
 	}
-	res, err := e.AI.Call(ctx, confirmer, ai.Request{Agent: ChatGPTTeam + ":confirmation", Trace: r.ID, System: confirmationSystem,
-		Prompt: snap + "\n\nYour colleague's proposal (JSON):\n" + string(prop), Schema: confirmationSchema, MaxTokens: 8000})
-	e.record(ctx, uid, r.ID, ChatGPTTeam+":confirmation", r.Epic, res, err)
-	p.CostUSD += res.CostUSD
-	p.LatencyMs += res.Latency.Milliseconds()
+	start := rotation(r.ID, len(confirmers))
+	var res *ai.Result
+	var err error
+	var failures []string
+	for k := 0; k < len(confirmers); k++ {
+		confirmer := confirmers[(start+k)%len(confirmers)]
+		res, err = e.AI.Call(ctx, confirmer, ai.Request{Agent: ChatGPTTeam + ":confirmation", Trace: r.ID, System: confirmationSystem,
+			Prompt: snap + "\n\nYour colleague's proposal (JSON):\n" + string(prop), Schema: confirmationSchema, MaxTokens: 8000})
+		e.record(ctx, uid, r.ID, ChatGPTTeam+":confirmation", r.Epic, res, err)
+		p.CostUSD += res.CostUSD
+		p.LatencyMs += res.Latency.Milliseconds()
+		if err == nil {
+			break
+		}
+		failures = append(failures, confirmer.Provider+": "+clipText(err.Error(), 120))
+	}
+	if len(failures) > 0 {
+		detail["confirmation_failures"] = failures
+	}
 	var cf confirmation
 	if err == nil {
 		err = json.Unmarshal(res.JSON, &cf)
 	}
 	if err != nil {
-		p.Valid, p.Thesis = false, "confirmation failed: "+clipText(err.Error(), 300)
+		p.Valid, p.Thesis = false, "operational failure: confirmation unavailable ("+strings.Join(failures, "; ")+")"
+		detail["operational_failure"] = true
 		return p
 	}
 	detail["confirmation"] = cf

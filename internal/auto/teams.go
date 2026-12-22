@@ -39,6 +39,9 @@ type Lineup struct {
 	// never position management.
 	Budgets      map[string]float64 `json:"budgets"`
 	DailyBudgets map[string]float64 `json:"daily_budgets"`
+	// RoleBudgets cap a role per day across providers; the support roles are
+	// capped so they can't use up a provider's budget before the decisions.
+	RoleBudgets map[string]float64 `json:"role_budgets"`
 }
 
 func DefaultLineup() Lineup {
@@ -77,6 +80,8 @@ func DefaultLineup() Lineup {
 			"openai": r("openai", "gpt-6-luna", ai.EffortLow), "anthropic": r("anthropic", "claude-haiku-5-5", ai.EffortLow)},
 		Budgets:      map[string]float64{"google": 10, "openai": 10, "anthropic": 10},
 		DailyBudgets: map[string]float64{"google": 1.5, "openai": 1.5, "anthropic": 1.5},
+		RoleBudgets: map[string]float64{"evaluator": 0.4, "judge": 0.5, "committee": 0.8, "regime": 0.3, "scout": 0.2,
+			"reviewer": 0.5},
 	}
 }
 

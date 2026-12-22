@@ -195,6 +195,7 @@ func run() error {
 	}
 	gateway := ai.NewGateway(providers...)
 	gateway.Spend = st.ProviderCost
+	gateway.SpendRole = st.RoleCost
 	gateway.Location, _ = time.LoadLocation("America/Mexico_City") // daily budgets reset at local midnight
 	// Model Armor screens every model call's untrusted input and its output
 	// (block mode by default; AI_ARMOR_MODE=inspect only records).

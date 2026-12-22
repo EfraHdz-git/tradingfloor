@@ -56,7 +56,8 @@ type modelIn struct {
 }
 
 type budgetIn struct {
-	Provider string  `json:"provider" jsonschema:"google, openai or anthropic"`
+	Provider string  `json:"provider,omitempty" jsonschema:"google, openai or anthropic (omit when setting a role's cap)"`
+	Role     string  `json:"role,omitempty" jsonschema:"a role's daily cap across providers: judge, committee, evaluator, regime, scout, reviewer, discovery, confirmation"`
 	USD      float64 `json:"usd" jsonschema:"cap in US dollars (0 = no cap)"`
 	Period   string  `json:"period,omitempty" jsonschema:"monthly (default) or daily"`
 }
@@ -304,14 +305,19 @@ func (s *Server) addAutopilotTools(srv *mcp.Server) {
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "autopilot_set_budget", Annotations: change,
-		Description: "Owner only: AI spending cap per provider in USD, monthly or daily. When a provider reaches it, its " +
-			"team's discovery and evaluation calls stop until the period resets; position management keeps running."},
+		Description: "Owner only: AI spending caps in USD: per provider (monthly or daily) or per role (daily, across providers; " +
+			"support roles are capped so they can't use up a provider's budget before the decisions). When a cap is reached " +
+			"those calls stop until the period resets; position management keeps running."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in budgetIn) (*mcp.CallToolResult, *lineupOut, error) {
 			uid, err := s.owner(ctx, req)
 			if err != nil {
 				return toolErr(err), nil, nil
 			}
-			l, err := e.SetBudget(ctx, uid, strings.ToLower(in.Provider), in.USD, strings.EqualFold(in.Period, "daily"))
+			key := strings.ToLower(in.Provider)
+			if in.Role != "" {
+				key = "role:" + strings.ToLower(in.Role)
+			}
+			l, err := e.SetBudget(ctx, uid, key, in.USD, strings.EqualFold(in.Period, "daily"))
 			if err != nil {
 				return toolErr(err), nil, nil
 			}

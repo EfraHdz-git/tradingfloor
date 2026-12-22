@@ -125,10 +125,14 @@ type Gateway struct {
 	providers    map[string]Provider
 	Budgets      map[string]float64 // USD per calendar month; 0 or missing = no cap
 	DailyBudgets map[string]float64 // USD per day (Location's midnight); 0 or missing = no cap
-	Location     *time.Location
-	breakers     map[string]*breaker
-	Spend        SpendFunc
-	Now          func() time.Time
+	// RoleBudgets cap one agent role per day across providers, so support
+	// work (judges, evaluation, regime, scout) can't starve decisions.
+	RoleBudgets map[string]float64
+	SpendRole   func(ctx context.Context, role string, since time.Time) (float64, error)
+	Location    *time.Location
+	breakers    map[string]*breaker
+	Spend       SpendFunc
+	Now         func() time.Time
 	// Guard screens inputs and outputs (Model Armor); GuardMode is block
 	// (default) or inspect (record only).
 	Guard      Screen
@@ -152,6 +156,24 @@ func (g *Gateway) SetBudget(provider string, usd float64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.Budgets[provider] = usd
+}
+
+// RoleOf is the role in an agent name ("gemini:discovery" -> "discovery").
+func RoleOf(agent string) string {
+	if i := strings.LastIndex(agent, ":"); i >= 0 {
+		return agent[i+1:]
+	}
+	return agent
+}
+
+// SetRoleBudget sets one role's daily cap across providers (0 = none).
+func (g *Gateway) SetRoleBudget(role string, usd float64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.RoleBudgets == nil {
+		g.RoleBudgets = map[string]float64{}
+	}
+	g.RoleBudgets[role] = usd
 }
 
 // SetDailyBudget sets a provider's daily cap (0 = none).
@@ -296,6 +318,20 @@ func (g *Gateway) callOnceInner(ctx context.Context, r Route, req Request) (*Res
 			}
 			if spent >= lim.usd {
 				return res, fmt.Errorf("%w (%s %s: $%.2f of $%.2f)", ErrBudget, r.Provider, lim.name, spent, lim.usd)
+			}
+		}
+	}
+	if role := RoleOf(req.Agent); !req.Essential && g.SpendRole != nil && role != "" {
+		g.mu.RLock()
+		lim := g.RoleBudgets[role]
+		g.mu.RUnlock()
+		if lim > 0 {
+			spent, err := g.SpendRole(ctx, role, DayStart(now, g.Location))
+			if err != nil {
+				return res, fmt.Errorf("ai: budget check: %w", err)
+			}
+			if spent >= lim {
+				return res, fmt.Errorf("%w (role %s daily: $%.2f of $%.2f)", ErrBudget, role, spent, lim)
 			}
 		}
 	}
