@@ -182,7 +182,8 @@ export function framesFor(renderer: Renderer, look: Look): Frames {
       c.addChild(new Graphics().rect(0, -2, CW, CH + 2).fill({ color: 0, alpha: 0 })); // a fixed frame
       const g = new Graphics();
       grid(g, rows, look.palette);
-      prop(g, look.prop, i);
+      // nobody holds a slip or a tool while asleep or slumped
+      if (mood !== "sleep" && mood !== "slumped") prop(g, look.prop, i);
       c.addChild(g);
       return renderer.generateTexture({ target: c, resolution: 1 });
     });

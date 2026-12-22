@@ -256,7 +256,7 @@ export class FloorWorld {
       const x = 46 + (i % 6) * 154;
       const y = 52 + Math.floor(i / 6) * 52;
       const up = t.change_pct >= 0;
-      const name = new Text({ text: t.epic.slice(0, 9), style: { fontFamily: FONT, fontSize: 8, fill: 0xffb84d } });
+      const name = new Text({ text: short(t.epic), style: { fontFamily: FONT, fontSize: 8, fill: 0xffb84d } });
       name.position.set(x, y);
       const px = new Text({ text: t.bid ? fmt(t.bid) : "--", style: { fontFamily: FONT, fontSize: 10, fill: 0xe6edf3 } });
       px.position.set(x, y + 16);
@@ -264,7 +264,7 @@ export class FloorWorld {
       ch.position.set(x, y + 32);
       this.board.addChild(name, px, ch);
     });
-    const text = list.map((t) => `${t.epic} ${t.bid ? fmt(t.bid) : "--"} ${t.change_pct >= 0 ? "+" : "-"}${Math.abs(t.change_pct).toFixed(2)}%`).join("    ");
+    const text = list.map((t) => `${short(t.epic)} ${t.bid ? fmt(t.bid) : "--"} ${t.change_pct >= 0 ? "+" : "-"}${Math.abs(t.change_pct).toFixed(2)}%`).join("    ");
     this.tape.removeChildren();
     this.tapeText = new Text({ text: text + "    " + text, style: { fontFamily: FONT, fontSize: 8, fill: 0xffb84d } });
     this.tapeText.position.set(34, 169);
@@ -828,6 +828,11 @@ export class FloorWorld {
   destroy() {
     this.root.destroy({ children: true });
   }
+}
+
+// short is a market's name as a desk calls it.
+function short(epic: string): string {
+  return ({ NATURALGAS: "NAT GAS", OIL_CRUDE: "CRUDE" } as Record<string, string>)[epic] ?? epic.slice(0, 8);
 }
 
 function fmt(v: number): string {
