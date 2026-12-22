@@ -70,8 +70,7 @@ function Real({ sc, me }: { sc: Scorecard; me: Me }) {
     return (
       <div className="panel center" style={{ minHeight: 260 }}>
         <div>
-          <div className="mid" style={{ marginBottom: 8 }}>Real money is private</div>
-          <p className="muted" style={{ marginBottom: 18 }}>Unlock with your passkey to see what the live trades made.</p>
+          <div className="mid" style={{ marginBottom: 18 }}>Real money</div>
           <a className="btn" href="/signin?next=/app/leaderboard">Unlock with passkey</a>
         </div>
       </div>
@@ -92,7 +91,7 @@ function Real({ sc, me }: { sc: Scorecard; me: Me }) {
         </div>
       </div>
       {teams.length === 0 ? (
-        <div className="panel empty">No live trades have closed yet.</div>
+        <div className="panel empty">No live trades yet</div>
       ) : (
         <section className="grid cards">
           {teams.map((t) => (
@@ -113,9 +112,6 @@ function Real({ sc, me }: { sc: Scorecard; me: Me }) {
           ))}
         </section>
       )}
-      <p className="faint" style={{ fontSize: 12, marginTop: 20 }}>
-        Only the committee's picks trade with real money; a team appears here once one of its picks has traded live.
-      </p>
     </>
   );
 }
@@ -132,12 +128,9 @@ function Paper({ sc }: { sc: Scorecard }) {
       </section>
       {bench.length > 0 && (
         <>
-          <h3 className="label" style={{ margin: "28px 0 4px", textTransform: "uppercase", letterSpacing: 0.8 }}>
+          <h3 className="label" style={{ margin: "28px 0 10px", textTransform: "uppercase", letterSpacing: 0.8 }}>
             Without AI, for comparison
           </h3>
-          <p className="faint" style={{ fontSize: 12, margin: "0 0 10px" }}>
-            Simple rules that trade every round automatically. If the AI teams can't beat these, the AI isn't adding value.
-          </p>
           <section className="grid cards">
             {bench.map((t) => (
               <PaperCard key={t.team} t={t} ccy={sc.currency} />
@@ -145,9 +138,6 @@ function Paper({ sc }: { sc: Scorecard }) {
           </section>
         </>
       )}
-      <p className="faint" style={{ fontSize: 12, marginTop: 24, maxWidth: 680 }}>
-        Paper tests show what each idea would have made or lost at the size the system would have traded, after costs.
-      </p>
     </>
   );
 }
@@ -159,7 +149,7 @@ function TeamHead({ t, tag }: { t: TeamMoney; tag: React.ReactNode }) {
         <i style={{ background: teamColor(t.team) }} />
         {teamName(t.team)}
       </span>
-      {t.champion && <span className="pill" style={{ color: "var(--accent)" }}>★ champion</span>}
+      {t.champion && <span className="pill" style={{ color: "var(--accent)" }} title="champion">★</span>}
       <span className="spacer" style={{ flex: 1 }} />
       {tag}
     </div>

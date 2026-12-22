@@ -88,8 +88,10 @@ leaderboard leader and only breaks committee ties.
 
 - **Rule (fixed before the first trade):** season 1's seed champion was
   drawn at random and announced. Once any team has 30 closed paper trades,
-  the champion is the team with the most total R among teams with 30 or more
-  closed trades.
+  the champion is the team whose ideas made the most money (paper, at the
+  size the system would have traded) among teams with 30 or more
+  closed trades (by money since 2026-12-22, the owner's decision; total R
+  before).
 - **Judging the judge:** over settled rounds, the committee's picks are
   compared with a random pick (no trade included), with always following the
   champion, and with the best single team.

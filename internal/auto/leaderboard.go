@@ -207,7 +207,7 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 		return nil, err
 	}
 	lb := &Leaderboard{Season: s.Number, Seed: s.Seed, Rounds: len(rounds),
-		ChampionRule: "the seed until a team has 30 closed paper trades; then the most total R among teams with 30+"}
+		ChampionRule: "the seed until a team has 30 closed paper trades; then the team whose ideas made the most money among teams with 30+"}
 	roundByID := map[string]*store.Round{}
 	for _, r := range rounds {
 		roundByID[r.ID] = r
@@ -268,7 +268,13 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 		}
 	}
 	var champ string
-	var champR float64
+	var champR float64 // the champion's money
+	moneyOf := map[string]float64{}
+	for _, p := range props {
+		if m, ok := Money(p); ok {
+			moneyOf[p.Team] += m
+		}
+	}
 	for _, name := range order {
 		a := byTeam[name]
 		t := a.TeamStats
@@ -310,8 +316,10 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 		t.TotalR, t.MaxDrawdownR, t.LiveR = round(t.TotalR, 3), round(t.MaxDrawdownR, 3), round(t.LiveR, 3)
 		t.CostUSD = round(t.CostUSD, 4)
 		t.LatencyP50Ms, t.LatencyP95Ms = pct(a.lat, 0.5), pct(a.lat, 0.95)
-		if t.Closed >= ChampionMinTrades && (champ == "" || t.TotalR > champR) {
-			champ, champR = t.Team, t.TotalR
+		// The champion is the team whose ideas made the most money (paper, at
+		// the size the system would have traded), once it has enough trades.
+		if m := moneyOf[t.Team]; t.Closed >= ChampionMinTrades && (champ == "" || m > champR) {
+			champ, champR = t.Team, m
 		}
 		lb.Teams = append(lb.Teams, t)
 	}
