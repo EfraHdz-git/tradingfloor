@@ -222,3 +222,38 @@ SELECT team,
   ROUND(MAX(IF(kind = 'team', avg_r, NULL)) - MAX(IF(kind = 'forced', avg_r, NULL)), 3) AS selectivity_r
 FROM t
 GROUP BY team;
+
+-- Google Cloud's bill (Billing Export, standard usage cost) per day and
+-- service, in USD: gross cost, credits applied, and what was actually charged.
+CREATE OR REPLACE VIEW `tradingbud.v_cloud_cost_daily` AS
+SELECT DATE(usage_start_time, 'America/Mexico_City') AS day, service.description AS service,
+  ROUND(SUM(cost / currency_conversion_rate), 4) AS gross_usd,
+  ROUND(SUM((SELECT IFNULL(SUM(c.amount), 0) FROM UNNEST(credits) c) / currency_conversion_rate), 4) AS credits_usd,
+  ROUND(SUM((cost + (SELECT IFNULL(SUM(c.amount), 0) FROM UNNEST(credits) c)) / currency_conversion_rate), 4) AS charged_usd,
+  ANY_VALUE(currency) AS bill_currency
+FROM `tradingbud.gcp_billing_export_v1_010E74_4571E2_510960`
+WHERE project.id = 'codetrend-personal-tradelab'
+GROUP BY day, service;
+
+-- Reconciliation: what the gateway recorded for Google model calls vs what
+-- Google billed for Vertex AI. Vertex also bills managed evaluation, which the
+-- gateway doesn't price, so billed above recorded by a little is expected; a
+-- large gap means a price in internal/ai is wrong.
+CREATE OR REPLACE VIEW `tradingbud.v_ai_cost_reconciliation` AS
+WITH billed AS (
+  SELECT day, SUM(gross_usd) AS billed_usd, SUM(charged_usd) AS charged_usd
+  FROM `tradingbud.v_cloud_cost_daily`
+  WHERE service = 'Vertex AI'
+  GROUP BY day),
+recorded AS (
+  SELECT day, SUM(cost_usd) AS recorded_usd, SUM(calls) AS calls
+  FROM `tradingbud.v_ai_cost_daily`
+  WHERE provider = 'google'
+  GROUP BY day)
+SELECT COALESCE(b.day, r.day) AS day, r.calls,
+  ROUND(r.recorded_usd, 4) AS recorded_usd,
+  ROUND(b.billed_usd, 4) AS billed_usd,
+  ROUND(b.charged_usd, 4) AS charged_after_credits_usd,
+  ROUND(b.billed_usd - r.recorded_usd, 4) AS gap_usd,
+  ROUND(SAFE_DIVIDE(b.billed_usd - r.recorded_usd, r.recorded_usd) * 100, 1) AS gap_pct
+FROM billed b FULL JOIN recorded r ON b.day = r.day;

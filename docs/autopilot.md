@@ -138,6 +138,12 @@ is claude-haiku-5-5 (low) and the Performance Review Agent claude-opus-5-5
 | Which model per role? | Per role x model x effort: calls, schema pass rate, errors, cost, latency p50/p95/p99, reasoning tokens, and the role's outcome measure. |
 | Why? | The weekly Performance Review Agent explains results from all of the above and recommends actions (the owner decides). |
 
+Google's bill arrives through the Billing Export (standard usage cost, into
+`tradingbud`): `v_cloud_cost_daily` is the daily cost per service after
+credits, and `v_ai_cost_reconciliation` compares the gateway's recorded
+Google model cost with what Vertex AI billed (a large gap means a price in
+`internal/ai` is wrong).
+
 Everything is in BigQuery (dataset `tradingbud`, exported after every pass;
 views in `deploy/bigquery/views.sql`, applied with `deploy/bigquery/apply.py`).
 Vertex AI's managed Gen AI Evaluation Service also grades each round's
@@ -212,7 +218,5 @@ Built: sections 3-20 of the V2 spec, with these exceptions:
 
 - Historical replay: out of scope by decision.
 - Partial close: Capital.com's API closes whole positions.
-- Billing Export reconciliation: waits for the Billing Export's first data
-  in BigQuery.
 - Environments: production only, by decision; Terraform creates dev or
   staging when needed.

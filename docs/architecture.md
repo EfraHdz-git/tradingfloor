@@ -257,8 +257,9 @@ and daily-loss limits can be overridden, by passkey.
   (`tradingbud.events`); a push subscription delivers security, execution and
   budget events to `/internal/events` (idempotent; dead letters after 5
   attempts, archived in `tradingbud.events_dlq`).
-- **BigQuery** (`tradingbud`): tables exported after every pass and the
-  analysis views in `deploy/bigquery/views.sql`.
+- **BigQuery** (`tradingbud`): tables exported after every pass, the analysis
+  views in `deploy/bigquery/views.sql`, and Google's Billing Export (daily
+  cost per service, reconciled against the gateway's recorded AI cost).
 
 ## Security
 
