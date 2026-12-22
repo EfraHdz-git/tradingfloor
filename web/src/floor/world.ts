@@ -768,7 +768,11 @@ export class FloorWorld {
     const quiet = this.state ? !this.state.markets_open || !this.state.in_entry_window : false;
     for (const [key, c] of this.chars) {
       if (!key.startsWith("courier:") && !key.startsWith("pit:") && !c.walking && now >= c.until && Math.random() < dtMs / (quiet ? 30000 : 12000)) {
-        if (quiet && !key.includes("manager")) c.set("sleep", 6000, now);
+        // dozing agents stay standing (the lying-down pose reads as broken behind desks and railings)
+        if (quiet && !key.includes("manager")) {
+          c.set("idle", 6000, now);
+          this.say(c, "z z", 3000);
+        }
         else c.set("work", 1500 + Math.random() * 2000, now);
       }
       c.update(dtMs, now);
