@@ -22,6 +22,7 @@ type Engine interface {
 	Scorecard(ctx context.Context, owner bool) (*auto.Scorecard, error)
 	FloorState(ctx context.Context) (*auto.Floor, error)
 	TodayRealized(ctx context.Context) (float64, int, error)
+	Tickers(ctx context.Context) ([]auto.Ticker, error)
 	Status(ctx context.Context, uid string) (*auto.StatusOut, error)
 }
 
@@ -32,9 +33,11 @@ type API struct {
 	Hub     *live.Hub
 	// Session returns the signed-in user, or an error when there is none.
 	Session func(r *http.Request) (*store.User, error)
+	// Pace scales the test round's pauses (1 = real time; tests use less).
+	Pace float64
 
-	scorePublic, scoreOwner, floor, today memo
-	once                                  sync.Once
+	scorePublic, scoreOwner, floor, today, tickers memo
+	once                                           sync.Once
 }
 
 // memo caches one computed value for ttl, or until it is marked dirty.
@@ -98,7 +101,9 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/app/stream", a.stream)
 	mux.HandleFunc("GET /api/app/scorecard", a.scorecard)
 	mux.HandleFunc("GET /api/app/floor", a.floorState)
+	mux.HandleFunc("GET /api/app/tickers", a.tickerBoard)
 	mux.HandleFunc("GET /api/app/dashboard", a.dashboard)
+	mux.HandleFunc("POST /api/app/demo", a.demo)
 }
 
 func (a *API) owner(r *http.Request) (*store.User, bool) {
@@ -154,6 +159,16 @@ func (a *API) floorState(w http.ResponseWriter, r *http.Request) {
 	v, err := a.floor.get(20*time.Second, func() (any, error) { return a.Engine.FloorState(r.Context()) })
 	if err != nil {
 		http.Error(w, "floor unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, v, true)
+}
+
+// tickerBoard is the pit's board: the markets' prices, read at most once a minute.
+func (a *API) tickerBoard(w http.ResponseWriter, r *http.Request) {
+	v, err := a.tickers.get(60*time.Second, func() (any, error) { return a.Engine.Tickers(r.Context()) })
+	if err != nil {
+		http.Error(w, "prices unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	writeJSON(w, v, true)

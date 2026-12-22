@@ -1,9 +1,9 @@
 // The floor: a side-scrolling building the round travels through, left to
-// right. A courier carries each round's market ticket from the lookout,
+// right. A courier carries each round's market ticket from the trading pit,
 // through the team offices, the judges and the committee, to the decision
-// doors; every agent is a character at its desk.
+// doors; every agent is a character in TradeLab's pixel style.
 import { Application, Container, Graphics, Sprite, Text } from "pixi.js";
-import { CH, Frames, PX, Prop, framesFor, lookFor } from "./sprites";
+import { CH, Frames, Mood, PX, Prop, framesFor, lookFor } from "./sprites";
 
 export type Member = { role: string; provider: string; model: string; effort?: string };
 export type FloorPos = { epic: string; action: string; live: boolean; progress: number; since: string };
@@ -18,31 +18,32 @@ export type FloorState = {
   waiting: FloorPos[] | null;
   recent: { id: string; epic: string; decision: string; winner?: string; at: string }[] | null;
 };
-export type Selected = { title: string; team?: string; role: string; model: string; provider: string; effort?: string };
+export type Ticker = { epic: string; name: string; bid: number; change_pct: number; status: string };
+export type Selected = { key: string; title: string; team?: string; role: string; model: string; provider: string; effort?: string };
 
 export const WORLD_H = 440;
-const GROUND = 404; // floor line of the ground level
+const GROUND = 404;
+const PIT_W = 1000; // the trading pit is the first room
+const SHIFT = PIT_W - 560; // every later room was laid out from x=560
+const sx = (x: number) => (x >= 560 ? x + SHIFT : x);
 export const ROOMS = [
-  { id: "lookout", x: 0, w: 560, name: "LOOKOUT" },
-  { id: "tower", x: 560, w: 760, name: "TEAMS" },
-  { id: "hall", x: 1320, w: 520, name: "JUDGES" },
-  { id: "chamber", x: 1840, w: 520, name: "COMMITTEE" },
-  { id: "outcome", x: 2360, w: 660, name: "DECISION" },
-  { id: "trading", x: 3020, w: 600, name: "TRADING ROOM" },
-  { id: "audit", x: 3620, w: 640, name: "AUDIT" },
+  { id: "pit", x: 0, w: PIT_W, name: "TRADING PIT" },
+  { id: "tower", x: sx(560), w: 760, name: "TEAMS" },
+  { id: "hall", x: sx(1320), w: 520, name: "JUDGES" },
+  { id: "chamber", x: sx(1840), w: 520, name: "COMMITTEE" },
+  { id: "outcome", x: sx(2360), w: 660, name: "DECISION" },
+  { id: "trading", x: sx(3020), w: 600, name: "TRADING ROOM" },
+  { id: "audit", x: sx(3620), w: 640, name: "AUDIT" },
 ] as const;
-export const WORLD_W = 4260;
+export const WORLD_W = sx(4260);
 
-const TEAM_COLORS: Record<string, number> = {
-  gemini: 0x5b8def,
-  openai: 0x3fb68b,
-  anthropic: 0xd9a441,
-  chatgpt: 0xa78bfa,
-};
+const TEAM_COLORS: Record<string, number> = { gemini: 0x5b8def, openai: 0x3fb68b, anthropic: 0xd9a441, chatgpt: 0xa78bfa };
 const PROVIDER_TEAM: Record<string, string> = { google: "gemini", openai: "openai", anthropic: "anthropic" };
 const TOWER_ORDER = ["gemini", "openai", "anthropic", "chatgpt"];
 const STORY_H = 92;
 const storyFloor = (i: number) => GROUND - i * STORY_H;
+const JACKETS = [0xc0392b, 0x2563eb, 0xd97706, 0x16a34a, 0xe5e7eb, 0x7c3aed, 0x0891b2, 0xdb2777];
+const FONT = "'Press Start 2P', monospace";
 
 const ROLE_PROP: Record<string, Prop> = {
   discovery: "magnifier",
@@ -58,31 +59,16 @@ const ROLE_PROP: Record<string, Prop> = {
   reviewer: "mug",
   visitor: "visitor",
 };
-const ROLE_TITLE: Record<string, string> = {
-  discovery: "Analyst",
-  confirmation: "Sceptic",
-  judge: "Judge",
-  recheck: "Watcher",
-  manager: "Trader",
-  scout: "Scout",
-  strategist: "Strategist",
-  committee: "Committee",
-  evaluator: "Auditor",
-  inspector: "Vertex inspector",
-  reviewer: "Reviewer",
-  visitor: "ChatGPT",
-  courier: "Courier",
-};
-
-type Anim = "idle" | "work" | "walk";
 
 class Char {
   sprite: Sprite;
-  anim: Anim = "idle";
+  mood: Mood = "idle";
+  base: Mood = "idle";
   t = Math.random() * 1000;
-  workUntil = 0;
+  until = 0;
   bubble?: Text;
   bubbleUntil = 0;
+  walking = false;
   constructor(
     public frames: Frames,
     public info: Selected,
@@ -94,54 +80,60 @@ class Char {
     this.sprite.scale.set(PX);
     this.sprite.position.set(x, y);
   }
-  work(ms: number, now: number) {
-    this.workUntil = Math.max(this.workUntil, now + ms);
+  set(m: Mood, ms: number, now: number) {
+    this.mood = m;
+    this.until = now + ms;
   }
   update(dt: number, now: number) {
     this.t += dt;
-    const anim: Anim = this.anim === "walk" ? "walk" : now < this.workUntil ? "work" : "idle";
-    const list = this.frames[anim];
-    const speed = anim === "work" ? 140 : anim === "walk" ? 130 : 420;
+    if (!this.walking && now >= this.until) this.mood = this.base;
+    const m: Mood = this.walking ? "walk" : this.mood;
+    const list = this.frames[m];
+    const speed = m === "walk" ? 140 : m === "work" ? 160 : m === "cheer" || m === "dance" || m === "panic" ? 180 : 420;
     this.sprite.texture = list[Math.floor(this.t / speed) % list.length];
     if (this.bubble) {
       this.bubble.visible = now < this.bubbleUntil;
-      this.bubble.position.set(this.sprite.x, this.sprite.y - CH * PX - 8);
+      this.bubble.position.set(this.sprite.x, this.sprite.y - (CH + 2) * PX);
     }
   }
 }
 
-type Step = { x: number; dwell: number; wait?: () => boolean; onArrive?: () => void };
+type Step = { x: number; dwell: number; onArrive?: () => void };
 
 class Courier {
-  char: Char;
   ticket: Container;
   steps: Step[] = [];
   arrivedAt = -1;
   done = false;
   alpha = 1;
-  constructor(char: Char, epic: string) {
-    this.char = char;
+  constructor(
+    public char: Char,
+    epic: string,
+    demo: boolean,
+  ) {
     this.ticket = new Container();
-    const bg = new Graphics().roundRect(-26, -11, 52, 18, 3).fill({ color: 0xe9e2d0 }).stroke({ color: 0x0b0f14, width: 1 });
-    const label = new Text({ text: epic.slice(0, 8), style: { fontFamily: "monospace", fontSize: 10, fill: 0x1a1d22, fontWeight: "700" } });
+    const bg = new Graphics().rect(-30, -10, 60, 18).fill({ color: demo ? 0xff9a3c : 0xf4efe1 }).stroke({ color: 0x0b0f14, width: 2 });
+    const label = new Text({ text: (demo ? "TEST " : "") + epic.slice(0, 7), style: { fontFamily: FONT, fontSize: 7, fill: 0x1a1d22 } });
     label.anchor.set(0.5);
-    label.y = -2;
+    label.y = -1;
     this.ticket.addChild(bg, label);
   }
 }
 
-export type WorldOpts = {
-  preview?: boolean;
-  onSelect?: (s: Selected | null, x: number, y: number) => void;
-};
+export type WorldOpts = { preview?: boolean; onSelect?: (s: Selected | null, x: number, y: number) => void };
 
 export class FloorWorld {
-  root = new Container(); // the building, scrolled by the camera
+  root = new Container();
   private bg = new Container();
+  private rest = new Container();
+  private screens = new Container();
   private actors = new Container();
+  private front = new Container();
+  private frontRest = new Container();
   private fx = new Container();
-  private front = new Container(); // furniture in front of the characters
   private chars = new Map<string, Char>();
+  private pit: Char[] = [];
+  private slips: { g: Graphics; vx: number; vy: number; life: number }[] = [];
   private couriers = new Map<string, Courier>();
   private doors: { g: Graphics; x: number; open: number }[] = [];
   private monitors = new Container();
@@ -149,9 +141,14 @@ export class FloorWorld {
   private overlays = new Map<string, Container>();
   private stamps: { obj: Container; from: number; until: number }[] = [];
   private tweens: { obj: Container; fx: number; fy: number; tx: number; ty: number; t: number; dur: number; done?: () => void }[] = [];
+  private board = new Container();
+  private tape = new Container();
+  private tapeText?: Text;
+  private charts: { g: Graphics; data: number[]; x: number; y: number }[] = [];
   private state?: FloorState;
   private built = false;
   private now = 0;
+  private chartAt = 0;
   camX = 0;
   private camTarget = 0;
   private zoom = 1;
@@ -166,43 +163,184 @@ export class FloorWorld {
     private app: Application,
     private opts: WorldOpts = {},
   ) {
-    this.root.addChild(this.bg, this.monitors, this.waitBoard, this.actors, this.front, this.fx);
+    this.rest.x = SHIFT;
+    this.frontRest.x = SHIFT;
+    this.monitors.x = SHIFT;
+    this.waitBoard.x = SHIFT;
+    this.front.addChild(this.frontRest);
+    this.root.addChild(this.bg, this.rest, this.screens, this.monitors, this.waitBoard, this.actors, this.front, this.fx);
     app.stage.addChild(this.root);
-    this.drawBuilding();
+    this.drawPit();
+    this.drawRest();
     if (!opts.preview) this.enableDrag();
   }
 
-  // ----- layout -----
+  // ===== The trading pit =====
 
-  private drawBuilding() {
+  private drawPit() {
     const g = new Graphics();
-    // sky band and walls
-    g.rect(0, 0, WORLD_W, WORLD_H).fill({ color: 0x0d1219 });
-    for (const r of ROOMS) {
-      g.rect(r.x, 24, r.w, GROUND - 24).fill({ color: r.id === "tower" ? 0x10161e : 0x121821 });
-      g.rect(r.x, GROUND, r.w, WORLD_H - GROUND).fill({ color: 0x18202b });
-      g.rect(r.x, GROUND, r.w, 2).fill({ color: 0x2a3546 });
-      // a subtle floor pattern
-      for (let x = r.x + 10; x < r.x + r.w; x += 40) g.rect(x, GROUND + 14, 20, 2).fill({ color: 0x1d2633 });
-      const label = new Text({ text: r.name, style: { fontFamily: "Inter, system-ui", fontSize: 11, fill: 0x5d6b7c, letterSpacing: 2, fontWeight: "600" } });
-      label.position.set(r.x + 16, 34);
-      this.bg.addChild(label);
+    g.rect(0, 0, PIT_W, WORLD_H).fill({ color: 0x0d1219 });
+    g.rect(0, 24, PIT_W, GROUND - 24).fill({ color: 0x141a24 });
+    for (let x = 0; x < PIT_W; x += 50) g.rect(x, 190, 2, GROUND - 190).fill({ color: 0x18202b });
+    g.rect(0, 186, PIT_W, 4).fill({ color: 0x2a2018 });
+    // the big board and the tape
+    g.rect(30, 40, PIT_W - 60, 120).fill({ color: 0x050709 }).stroke({ color: 0x2a3546, width: 4 });
+    g.rect(30, 164, PIT_W - 60, 18).fill({ color: 0x050709 }).stroke({ color: 0x2a3546, width: 2 });
+    // balcony for the scout and the strategists
+    g.rect(0, GROUND - 150, 250, 12).fill({ color: 0x3a2f25 });
+    g.rect(0, GROUND - 138, 250, 138).fill({ color: 0x10161e });
+    // the pit: three tiers stepping down
+    for (const t of [
+      { x: 280, w: 700, y: GROUND - 64 },
+      { x: 320, w: 620, y: GROUND - 36 },
+      { x: 360, w: 540, y: GROUND - 10 },
+    ]) {
+      g.rect(t.x, t.y, t.w, GROUND - t.y).fill({ color: 0x1d1610 });
+      g.rect(t.x, t.y, t.w, 4).fill({ color: 0x6b5442 });
+      g.rect(t.x, t.y + 4, t.w, 2).fill({ color: 0x2b211a });
     }
-    // Lookout: a window onto the markets
-    g.roundRect(60, 90, 300, 170, 4).fill({ color: 0x0a1626 }).stroke({ color: 0x2a3546, width: 3 });
-    for (let i = 0; i < 14; i++) {
-      const h = 30 + ((i * 37) % 80);
-      g.rect(70 + i * 20, 250 - h, 14, h).fill({ color: 0x132238 });
-      for (let k = 0; k < h / 14; k++) if ((i + k) % 3 === 0) g.rect(73 + i * 20, 254 - h + k * 14, 3, 3).fill({ color: 0xffd58a, alpha: 0.6 });
+    g.rect(0, GROUND, PIT_W, WORLD_H - GROUND).fill({ color: 0x18202b });
+    g.rect(0, GROUND, PIT_W, 2).fill({ color: 0x2a3546 });
+    this.bg.addChild(g);
+    // the balcony railing goes in front of the people on it
+    const rail = new Graphics();
+    for (let x = 6; x < 250; x += 14) rail.rect(x, GROUND - 176, 3, 26).fill({ color: 0x5a4636 });
+    rail.rect(0, GROUND - 178, 250, 4).fill({ color: 0x6b5442 });
+    this.front.addChild(rail);
+    const label = new Text({ text: "TRADING PIT", style: { fontFamily: FONT, fontSize: 8, fill: 0x5d6b7c } });
+    label.position.set(14, 30);
+    this.bg.addChild(label, this.board, this.tape);
+    const mask = new Graphics().rect(34, 166, PIT_W - 68, 14).fill({ color: 0xffffff });
+    this.tape.mask = mask;
+    this.bg.addChild(mask);
+    // chart screens hanging over the pit
+    [330, 520, 710].forEach((x, i) => {
+      const frame = new Graphics().rect(x, 196, 150, 70).fill({ color: 0x050709 }).stroke({ color: 0x2a3546, width: 3 });
+      frame.rect(x + 70, 190, 10, 6).fill({ color: 0x2a3546 });
+      this.bg.addChild(frame);
+      const c = new Graphics();
+      this.screens.addChild(c);
+      const data: number[] = [];
+      let v = 50 + i * 10;
+      for (let k = 0; k < 18; k++) data.push((v += (Math.random() - 0.48) * 6));
+      this.charts.push({ g: c, data, x, y: 196 });
+    });
+    this.drawCharts();
+    this.setTickers([]);
+  }
+
+  private drawCharts() {
+    for (const ch of this.charts) {
+      const g = ch.g;
+      g.clear();
+      const min = Math.min(...ch.data) - 2;
+      const max = Math.max(...ch.data) + 2;
+      const y = (v: number) => ch.y + 62 - ((v - min) / (max - min)) * 54;
+      ch.data.forEach((v, i) => {
+        if (i === 0) return;
+        const o = ch.data[i - 1];
+        const up = v >= o;
+        const x = ch.x + 8 + (i - 1) * 8;
+        const col = up ? 0x2fbf8a : 0xf0616d;
+        g.rect(x + 2, Math.min(y(v), y(o)) - 3, 1, Math.abs(y(v) - y(o)) + 6).fill({ color: col, alpha: 0.7 });
+        g.rect(x, Math.min(y(v), y(o)), 5, Math.max(2, Math.abs(y(v) - y(o)))).fill({ color: col });
+      });
     }
-    // a market line across the window
-    g.moveTo(70, 200);
-    [210, 185, 192, 160, 172, 140, 150, 128].forEach((y, i) => g.lineTo(100 + i * 34, y));
-    g.stroke({ color: 0xff9a3c, width: 2, alpha: 0.8 });
-    // strategists' wall map
-    g.roundRect(390, 100, 150, 110, 4).fill({ color: 0x16202c }).stroke({ color: 0x2a3546, width: 2 });
-    for (let i = 0; i < 6; i++) g.rect(402, 112 + i * 15, 40 + ((i * 29) % 80), 7).fill({ color: [0x2fbf8a, 0xf0616d, 0x8b98a9][i % 3], alpha: 0.5 });
-    // Tower: four stories
+  }
+
+  // setTickers fills the big board and the tape with the markets' prices.
+  setTickers(ts: Ticker[]) {
+    this.board.removeChildren();
+    const list: Ticker[] = ts.length ? ts : Array.from({ length: 11 }, () => ({ epic: "------", name: "", bid: 0, change_pct: 0, status: "" }));
+    list.slice(0, 12).forEach((t, i) => {
+      const x = 46 + (i % 6) * 154;
+      const y = 52 + Math.floor(i / 6) * 52;
+      const up = t.change_pct >= 0;
+      const name = new Text({ text: t.epic.slice(0, 9), style: { fontFamily: FONT, fontSize: 8, fill: 0xffb84d } });
+      name.position.set(x, y);
+      const px = new Text({ text: t.bid ? fmt(t.bid) : "--", style: { fontFamily: FONT, fontSize: 10, fill: 0xe6edf3 } });
+      px.position.set(x, y + 16);
+      const ch = new Text({ text: t.bid ? `${up ? "+" : "-"}${Math.abs(t.change_pct).toFixed(2)}%` : "", style: { fontFamily: FONT, fontSize: 7, fill: up ? 0x2fbf8a : 0xf0616d } });
+      ch.position.set(x, y + 32);
+      this.board.addChild(name, px, ch);
+    });
+    const text = list.map((t) => `${t.epic} ${t.bid ? fmt(t.bid) : "--"} ${t.change_pct >= 0 ? "+" : "-"}${Math.abs(t.change_pct).toFixed(2)}%`).join("    ");
+    this.tape.removeChildren();
+    this.tapeText = new Text({ text: text + "    " + text, style: { fontFamily: FONT, fontSize: 8, fill: 0xffb84d } });
+    this.tapeText.position.set(34, 169);
+    this.tape.addChild(this.tapeText);
+  }
+
+  private populatePit() {
+    const rows = [
+      { y: GROUND - 64, xs: [330, 410, 490, 570, 650, 730, 810, 890] },
+      { y: GROUND - 36, xs: [370, 455, 540, 625, 710, 795, 880] },
+      { y: GROUND - 10, xs: [420, 520, 620, 720, 820] },
+    ];
+    let n = 0;
+    for (const r of rows)
+      for (const x of r.xs) {
+        const c = this.addChar(`pit:${n}`, x + ((n * 13) % 20) - 10, r.y, { title: "Floor trader", role: "trader", model: "", provider: "" }, JACKETS[n % JACKETS.length], "ticket", `trader-${n}`);
+        c.base = "alert";
+        this.pit.push(c);
+        n++;
+      }
+  }
+
+  private pitLife(dt: number) {
+    const busy = this.state ? this.state.markets_open : true;
+    const quiet = this.state ? !this.state.in_entry_window : false;
+    for (const c of this.pit) {
+      if (this.now < c.until) continue;
+      if (!busy) {
+        c.set(Math.random() < 0.5 ? "sleep" : "slumped", 4000 + Math.random() * 4000, this.now);
+        continue;
+      }
+      if (Math.random() < dt / (quiet ? 2600 : 1100)) {
+        const r = Math.random();
+        const m: Mood = r < 0.3 ? "cheer" : r < 0.5 ? "work" : r < 0.65 ? "stressed" : r < 0.75 ? "panic" : r < 0.85 ? "celebrate" : r < 0.92 ? "dance" : "alert";
+        c.set(m, 900 + Math.random() * 1800, this.now);
+        if (m === "cheer" || m === "celebrate") this.throwSlip(c.sprite.x, c.sprite.y - CH * PX);
+      }
+    }
+    for (const s of this.slips) {
+      s.vy += 0.0009 * dt;
+      s.g.x += s.vx * dt;
+      s.g.y += s.vy * dt;
+      s.g.rotation += 0.01 * dt * Math.sign(s.vx || 1);
+      s.life -= dt;
+      s.g.alpha = Math.min(1, s.life / 400);
+    }
+    this.slips = this.slips.filter((s) => {
+      if (s.life > 0 && s.g.y < GROUND) return true;
+      s.g.destroy();
+      return false;
+    });
+  }
+
+  private throwSlip(x: number, y: number) {
+    if (this.slips.length > 40) return;
+    const g = new Graphics().rect(-3, -4, 6, 8).fill({ color: 0xf4efe1 }).rect(-3, -2, 6, 1).fill({ color: 0xff9a3c });
+    g.position.set(x, y);
+    this.fx.addChild(g);
+    this.slips.push({ g, vx: (Math.random() - 0.5) * 0.12, vy: -0.25 - Math.random() * 0.15, life: 2200 });
+  }
+
+  // ===== The other rooms (laid out from x=560, shifted after the pit) =====
+
+  private drawRest() {
+    const g = new Graphics();
+    for (const r of ROOMS.slice(1)) {
+      const x = r.x - SHIFT;
+      g.rect(x, 0, r.w, WORLD_H).fill({ color: 0x0d1219 });
+      g.rect(x, 24, r.w, GROUND - 24).fill({ color: r.id === "tower" ? 0x10161e : 0x121821 });
+      g.rect(x, GROUND, r.w, WORLD_H - GROUND).fill({ color: 0x18202b });
+      g.rect(x, GROUND, r.w, 2).fill({ color: 0x2a3546 });
+      for (let k = x + 10; k < x + r.w; k += 40) g.rect(k, GROUND + 14, 20, 2).fill({ color: 0x1d2633 });
+      const label = new Text({ text: r.name, style: { fontFamily: FONT, fontSize: 8, fill: 0x5d6b7c } });
+      label.position.set(x + 16, 30);
+      this.rest.addChild(label);
+    }
     TOWER_ORDER.forEach((team, i) => {
       const fy = storyFloor(i);
       const top = fy - STORY_H;
@@ -210,77 +348,70 @@ export class FloorWorld {
       g.rect(600, top + 4, 700, STORY_H - 4).fill({ color: 0x131b25 });
       g.rect(600, fy - 2, 700, 3).fill({ color: 0x2a3546 });
       g.rect(600, top + 4, 4, STORY_H - 4).fill({ color });
-      // desks in front of the characters, screens facing them
       const d = new Graphics();
       for (const dx of [700, 880, 1060]) {
-        d.rect(dx - 40, fy - 30, 80, 7).fill({ color: 0x4a3c2f });
+        d.rect(dx - 40, fy - 30, 80, 7).fill({ color: 0x4a3c2f }).stroke({ color: 0x0b0f14, width: 1 });
         d.rect(dx - 40, fy - 23, 80, 21).fill({ color: 0x3a2f25 });
-        d.rect(dx - 40, fy - 23, 80, 2).fill({ color: 0x2b231c });
-        d.rect(dx + 14, fy - 48, 22, 18).fill({ color: 0x0a0f15 }).stroke({ color: 0x2a3546, width: 2 });
-        d.rect(dx + 16, fy - 46, 18, 14).fill({ color, alpha: 0.25 });
+        d.rect(dx + 12, fy - 50, 24, 20).fill({ color: 0x0a0f15 }).stroke({ color: 0x0b0f14, width: 2 });
+        d.rect(dx + 14, fy - 48, 20, 15).fill({ color, alpha: 0.3 });
       }
-      this.front.addChild(d);
-      const name = new Text({ text: team.toUpperCase(), style: { fontFamily: "Inter, system-ui", fontSize: 10, fill: color, letterSpacing: 2, fontWeight: "700" } });
-      name.position.set(1200, top + 12);
-      this.bg.addChild(name);
+      this.frontRest.addChild(d);
+      const name = new Text({ text: team.toUpperCase(), style: { fontFamily: FONT, fontSize: 7, fill: color } });
+      name.position.set(1190, top + 12);
+      this.rest.addChild(name);
     });
-    // elevator shaft at the tower's door
     g.rect(568, 24, 26, GROUND - 24).fill({ color: 0x0e141b });
-    // Hall: the judges' bench
-    g.rect(1380, GROUND - 74, 400, 8).fill({ color: 0x2b231c }); // the raised platform
+    g.rect(1380, GROUND - 74, 400, 8).fill({ color: 0x2b231c });
     const bench = new Graphics();
-    bench.rect(1380, GROUND - 52, 400, 10).fill({ color: 0x4a3c2f });
+    bench.rect(1380, GROUND - 52, 400, 10).fill({ color: 0x4a3c2f }).stroke({ color: 0x0b0f14, width: 1 });
     bench.rect(1380, GROUND - 42, 400, 42).fill({ color: 0x3a2f25 });
-    this.front.addChild(bench);
-    // Chamber: the committee table and spotlight cones (drawn per round)
+    this.frontRest.addChild(bench);
     const table = new Graphics();
-    table.ellipse(2100, GROUND - 22, 180, 20).fill({ color: 0x3a2f25 });
+    table.ellipse(2100, GROUND - 22, 180, 20).fill({ color: 0x3a2f25 }).stroke({ color: 0x0b0f14, width: 2 });
     table.ellipse(2100, GROUND - 28, 170, 15).fill({ color: 0x4a3c2f });
-    this.front.addChild(table);
-    // Decision: three doors
+    this.frontRest.addChild(table);
     const door = (x: number, color: number, label: string) => {
-      g.rect(x - 46, GROUND - 150, 92, 150).fill({ color: 0x0c1117 }).stroke({ color, width: 3 });
-      const t = new Text({ text: label, style: { fontFamily: "Inter, system-ui", fontSize: 11, fill: color, letterSpacing: 1.5, fontWeight: "700" } });
+      g.rect(x - 46, GROUND - 150, 92, 150).fill({ color: 0x0c1117 }).stroke({ color, width: 4 });
+      const t = new Text({ text: label, style: { fontFamily: FONT, fontSize: 8, fill: color } });
       t.anchor.set(0.5, 1);
-      t.position.set(x, GROUND - 158);
-      this.bg.addChild(t);
+      t.position.set(x, GROUND - 160);
+      this.rest.addChild(t);
     };
     door(2470, 0x2fbf8a, "EXECUTE");
     door(2690, 0xff9a3c, "WAIT");
     door(2910, 0x8b98a9, "NO TRADE");
-    // Trading room wall
-    g.rect(3050, 70, 540, 200).fill({ color: 0x0f151d }).stroke({ color: 0x2a3546, width: 2 });
-    // Audit: glass booth and the reviewer's office
+    g.rect(3050, 70, 540, 200).fill({ color: 0x0f151d }).stroke({ color: 0x2a3546, width: 3 });
     g.roundRect(3650, 150, 330, GROUND - 150, 6).fill({ color: 0x14202b, alpha: 0.6 }).stroke({ color: 0x5b8def, width: 2, alpha: 0.35 });
     g.rect(4030, 120, 200, GROUND - 120).fill({ color: 0x151c26 }).stroke({ color: 0x2a3546, width: 2 });
     const desk = new Graphics();
     desk.rect(4070, GROUND - 34, 120, 7).fill({ color: 0x4a3c2f });
     desk.rect(4070, GROUND - 27, 120, 25).fill({ color: 0x3a2f25 });
-    this.front.addChild(desk);
-    this.bg.addChildAt(g, 0);
-    // doors between rooms (they slide up when the courier is near)
+    this.frontRest.addChild(desk);
+    this.rest.addChildAt(g, 0);
     for (const r of ROOMS.slice(1)) {
+      const x = r.x - SHIFT;
+      const frame = new Graphics().rect(x - 10, 24, 20, GROUND - 144).fill({ color: 0x0b0f14 });
       const d = new Graphics().rect(-6, 0, 12, 120).fill({ color: 0x2a3546 });
-      d.position.set(r.x, GROUND - 120);
-      this.bg.addChild(d);
+      d.position.set(x, GROUND - 120);
+      this.rest.addChild(frame, d);
       this.doors.push({ g: d, x: r.x, open: 0 });
-      const frame = new Graphics().rect(r.x - 10, 24, 20, GROUND - 144).fill({ color: 0x0b0f14 });
-      this.bg.addChild(frame);
     }
   }
 
-  private addChar(key: string, x: number, y: number, info: Selected, color: number, prop: Prop, name = key) {
-    const c = new Char(framesFor(this.app.renderer, lookFor(name, color, prop)), info, x, y);
+  // ===== Characters =====
+
+  private addChar(key: string, x: number, y: number, info: Omit<Selected, "key">, color: number, prop: Prop, name = key) {
+    const c = new Char(framesFor(this.app.renderer, lookFor(name, color, prop)), { ...info, key }, x, y);
     if (!this.opts.preview) {
       c.sprite.eventMode = "static";
       c.sprite.cursor = "pointer";
       c.sprite.on("pointertap", (e) => {
         e.stopPropagation();
-        const p = e.global;
-        this.opts.onSelect?.(c.info, p.x, p.y);
+        c.set("alert", 1500, this.now);
+        this.opts.onSelect?.(c.info, e.global.x, e.global.y);
       });
     }
-    const bubble = new Text({ text: "", style: { fontFamily: "Inter, system-ui", fontSize: 12, fill: 0xe6edf3, fontWeight: "700" } });
+    const bubble = new Text({ text: "", style: { fontFamily: FONT, fontSize: 9, fill: 0xe6edf3 } });
     bubble.anchor.set(0.5, 1);
     bubble.visible = false;
     c.bubble = bubble;
@@ -291,15 +422,8 @@ export class FloorWorld {
   }
 
   private buildCast(f: FloorState) {
-    const info = (title: string, m: Member, team?: string): Selected => ({
-      title,
-      team,
-      role: m.role,
-      model: m.model,
-      provider: m.provider,
-      effort: m.effort,
-    });
-    // Tower stories: analyst, sceptic, watcher; ChatGPT's floor has its visitor.
+    const info = (title: string, m: Member, team?: string) => ({ title, team, role: m.role, model: m.model, provider: m.provider, effort: m.effort });
+    this.populatePit();
     for (const t of f.teams) {
       const i = TOWER_ORDER.indexOf(t.name);
       if (i < 0) continue;
@@ -308,54 +432,47 @@ export class FloorWorld {
       const byRole = (r: string) => t.members.find((m) => m.role === r);
       if (t.name === "chatgpt") {
         const v = byRole("visitor") ?? { role: "visitor", provider: "openai", model: "ChatGPT" };
-        this.addChar("chatgpt:visitor", 700, fy - 4, info("ChatGPT", v, "chatgpt"), color, "visitor");
+        this.addChar("chatgpt:visitor", sx(700), fy - 2, info("ChatGPT", v, "chatgpt"), color, "visitor").base = "work";
         continue;
       }
-      ([["discovery", 700], ["confirmation", 880], ["recheck", 1060]] as const).forEach(([role, x]) => {
+      ([["discovery", 700, "Analyst"], ["confirmation", 880, "Sceptic"], ["recheck", 1060, "Watcher"]] as const).forEach(([role, x, title]) => {
         const m = byRole(role);
-        if (m) this.addChar(`${t.name}:${role}`, x, fy - 4, info(ROLE_TITLE[role], m, t.name), color, ROLE_PROP[role]);
+        if (m) this.addChar(`${t.name}:${role}`, sx(x), fy - 2, info(title, m, t.name), color, ROLE_PROP[role]).base = "work";
       });
-      // overlay for "out of budget"
       const ov = new Container();
       ov.addChild(new Graphics().rect(604, fy - STORY_H + 6, 694, STORY_H - 8).fill({ color: 0x0b0f14, alpha: 0.62 }));
-      const out = new Text({ text: "OUT", style: { fontFamily: "Inter, system-ui", fontSize: 14, fill: 0xf0616d, fontWeight: "800", letterSpacing: 3 } });
+      const out = new Text({ text: "OUT", style: { fontFamily: FONT, fontSize: 12, fill: 0xf0616d } });
       out.anchor.set(0.5);
       out.position.set(950, fy - STORY_H / 2);
       ov.addChild(out);
       ov.visible = false;
+      ov.x = SHIFT;
       this.fx.addChild(ov);
       this.overlays.set(t.name, ov);
-      // judges sit in the hall, managers in the trading room
-      const j = byRole("judge");
       const ji = ["gemini", "openai", "anthropic"].indexOf(t.name);
-      if (j && ji >= 0) this.addChar(`${t.name}:judge`, 1460 + ji * 120, GROUND - 74, info("Judge", j, t.name), color, "clipboard");
+      const j = byRole("judge");
+      if (j && ji >= 0) this.addChar(`${t.name}:judge`, sx(1460 + ji * 120), GROUND - 74, info("Judge", j, t.name), color, "clipboard");
       const mg = byRole("manager");
-      if (mg && ji >= 0) this.addChar(`${t.name}:manager`, 3140 + ji * 170, GROUND - 4, info("Trader", mg, t.name), color, "headset");
+      if (mg && ji >= 0) this.addChar(`${t.name}:manager`, sx(3140 + ji * 170), GROUND - 4, info("Trader", mg, t.name), color, "headset");
     }
-    // Shared roles
-    const committee = f.shared.filter((m) => m.role === "committee");
-    committee.forEach((m, i) =>
-      this.addChar(`committee:${m.provider}`, 1990 + i * 110, GROUND - 40, info("Committee", m), TEAM_COLORS[PROVIDER_TEAM[m.provider]] ?? 0x8b98a9, "gavel", `committee-${m.provider}`),
-    );
+    f.shared
+      .filter((m) => m.role === "committee")
+      .forEach((m, i) => this.addChar(`committee:${m.provider}`, sx(1990 + i * 110), GROUND - 40, info("Committee", m), TEAM_COLORS[PROVIDER_TEAM[m.provider]] ?? 0x8b98a9, "gavel", `committee-${m.provider}`));
     const scout = f.shared.find((m) => m.role === "scout");
-    if (scout) this.addChar("scout", 210, GROUND - 4, info("Scout", scout), 0x8b98a9, "binoculars", "scout");
+    if (scout) this.addChar("scout", 200, GROUND - 150, info("Scout", scout), 0x9aa7b8, "binoculars", "scout");
     f.shared
       .filter((m) => m.role === "strategist")
-      .forEach((m, i) =>
-        this.addChar(`strategist:${m.provider}`, 410 + i * 50, GROUND - 4, info("Strategist", m), TEAM_COLORS[PROVIDER_TEAM[m.provider]] ?? 0x8b98a9, "pointer", `strategist-${m.provider}`),
-      );
+      .forEach((m, i) => this.addChar(`strategist:${m.provider}`, 40 + i * 50, GROUND - 150, info("Strategist", m), TEAM_COLORS[PROVIDER_TEAM[m.provider]] ?? 0x8b98a9, "pointer", `strategist-${m.provider}`));
     f.shared
       .filter((m) => m.role === "evaluator")
-      .forEach((m, i) =>
-        this.addChar(`evaluator:${m.provider}`, 3710 + i * 70, GROUND - 4, info("Auditor", m), TEAM_COLORS[PROVIDER_TEAM[m.provider]] ?? 0x8b98a9, "glasses", `eval-${m.provider}`),
-      );
+      .forEach((m, i) => this.addChar(`evaluator:${m.provider}`, sx(3710 + i * 70), GROUND - 4, info("Auditor", m), TEAM_COLORS[PROVIDER_TEAM[m.provider]] ?? 0x8b98a9, "glasses", `eval-${m.provider}`));
     const insp = f.shared.find((m) => m.role === "inspector");
-    if (insp) this.addChar("inspector", 3930, GROUND - 4, info("Vertex inspector", insp), 0x4285f4, "badge", "inspector");
+    if (insp) this.addChar("inspector", sx(3930), GROUND - 4, info("Vertex inspector", insp), 0x4285f4, "badge", "inspector");
     const rev = f.shared.find((m) => m.role === "reviewer");
-    if (rev) this.addChar("reviewer", 4130, GROUND - 4, info("Reviewer", rev), 0xd9a441, "mug", "reviewer");
+    if (rev) this.addChar("reviewer", sx(4130), GROUND - 4, info("Reviewer", rev), 0xd9a441, "mug", "reviewer");
   }
 
-  // ----- state and events -----
+  // ===== State and events =====
 
   applyState(f: FloorState) {
     this.state = f;
@@ -369,9 +486,9 @@ export class FloorWorld {
     }
     this.drawMonitors(f);
     this.drawWaitBoard(f);
-    for (const [key, c] of this.chars) {
-      const team = key.split(":")[0];
-      if (f.champion && team === f.champion && key.endsWith(":discovery")) this.say(c, "★", 1e12);
+    if (f.champion) {
+      const c = this.chars.get(`${f.champion}:discovery`);
+      if (c) this.say(c, "★", 1e12);
     }
   }
 
@@ -381,28 +498,23 @@ export class FloorWorld {
     for (const t of f.teams) for (const p of t.positions ?? []) ps.push({ ...p, team: t.name });
     ps.sort((a, b) => Number(b.live) - Number(a.live));
     ps.slice(0, 12).forEach((p, i) => {
-      const x = 3066 + (i % 6) * 88;
-      const y = 84 + Math.floor(i / 6) * 92;
       const color = TEAM_COLORS[p.team] ?? 0x8b98a9;
       const m = new Container();
-      const g = new Graphics()
-        .roundRect(0, 0, 80, 70, 3)
-        .fill({ color: 0x0a0f15 })
-        .stroke({ color, width: p.live ? 3 : 1, alpha: p.live ? 1 : 0.6 });
+      const g = new Graphics().rect(0, 0, 80, 70).fill({ color: 0x050709 }).stroke({ color, width: p.live ? 4 : 2, alpha: p.live ? 1 : 0.6 });
+      g.rect(8, 50, 64, 5).fill({ color: 0x1c2532 });
+      g.rect(8, 50, Math.max(2, 64 * Math.min(1, p.progress)), 5).fill({ color: 0x2fbf8a });
       const up = p.action === "BUY";
-      g.rect(8, 44, 64, 5).fill({ color: 0x1c2532 });
-      g.rect(8, 44, Math.max(2, 64 * Math.min(1, p.progress)), 5).fill({ color: 0x2fbf8a });
-      const t1 = new Text({ text: p.epic.slice(0, 8), style: { fontFamily: "monospace", fontSize: 10, fill: 0xe6edf3, fontWeight: "700" } });
-      t1.position.set(8, 8);
-      const t2 = new Text({ text: up ? "▲" : "▼", style: { fontFamily: "monospace", fontSize: 14, fill: up ? 0x2fbf8a : 0xf0616d } });
-      t2.position.set(8, 22);
+      const t1 = new Text({ text: p.epic.slice(0, 7), style: { fontFamily: FONT, fontSize: 7, fill: 0xe6edf3 } });
+      t1.position.set(8, 10);
+      const t2 = new Text({ text: up ? "▲" : "▼", style: { fontFamily: FONT, fontSize: 12, fill: up ? 0x2fbf8a : 0xf0616d } });
+      t2.position.set(8, 26);
       m.addChild(g, t1, t2);
       if (p.live) {
-        const live = new Text({ text: "LIVE", style: { fontFamily: "Inter, system-ui", fontSize: 9, fill: 0x2fbf8a, fontWeight: "800", letterSpacing: 1 } });
-        live.position.set(44, 25);
+        const live = new Text({ text: "LIVE", style: { fontFamily: FONT, fontSize: 6, fill: 0x2fbf8a } });
+        live.position.set(44, 30);
         m.addChild(live);
       }
-      m.position.set(x, y);
+      m.position.set(3066 + (i % 6) * 88, 84 + Math.floor(i / 6) * 92);
       this.monitors.addChild(m);
     });
   }
@@ -411,11 +523,11 @@ export class FloorWorld {
     this.waitBoard.removeChildren();
     (f.waiting ?? []).slice(0, 6).forEach((w, i) => {
       const card = new Container();
-      card.addChild(new Graphics().roundRect(0, 0, 70, 18, 2).fill({ color: 0x2a1d0e }).stroke({ color: 0xff9a3c, width: 1 }));
-      const t = new Text({ text: `● ${w.epic.slice(0, 7)}`, style: { fontFamily: "monospace", fontSize: 9, fill: 0xffc58a } });
-      t.position.set(4, 3);
+      card.addChild(new Graphics().rect(0, 0, 72, 18).fill({ color: 0x2a1d0e }).stroke({ color: 0xff9a3c, width: 2 }));
+      const t = new Text({ text: w.epic.slice(0, 7), style: { fontFamily: FONT, fontSize: 6, fill: 0xffc58a } });
+      t.position.set(6, 6);
       card.addChild(t);
-      card.position.set(2655 + (i % 2) * 74 - 37, GROUND - 140 + Math.floor(i / 2) * 22);
+      card.position.set(2655 + (i % 2) * 76 - 38, GROUND - 140 + Math.floor(i / 2) * 22);
       this.waitBoard.addChild(card);
     });
   }
@@ -428,9 +540,9 @@ export class FloorWorld {
 
   private stamp(text: string, color: number, x: number, y: number, ms = 2600) {
     const c = new Container();
-    const t = new Text({ text, style: { fontFamily: "Inter, system-ui", fontSize: 22, fill: color, fontWeight: "900", letterSpacing: 3 } });
+    const t = new Text({ text, style: { fontFamily: FONT, fontSize: 16, fill: color } });
     t.anchor.set(0.5);
-    const b = new Graphics().roundRect(-t.width / 2 - 10, -t.height / 2 - 4, t.width + 20, t.height + 8, 4).stroke({ color, width: 3 });
+    const b = new Graphics().rect(-t.width / 2 - 12, -t.height / 2 - 8, t.width + 24, t.height + 16).stroke({ color, width: 4 });
     c.addChild(b, t);
     c.position.set(x, y);
     c.rotation = -0.08;
@@ -443,18 +555,18 @@ export class FloorWorld {
   }
 
   private flyTicket(from: { x: number; y: number }, to: { x: number; y: number }, color: number) {
-    const t = new Graphics().roundRect(-7, -5, 14, 10, 2).fill({ color: 0xe9e2d0 }).stroke({ color, width: 2 });
+    const t = new Graphics().rect(-7, -5, 14, 10).fill({ color: 0xf4efe1 }).stroke({ color, width: 2 });
     t.position.set(from.x, from.y);
     this.fx.addChild(t);
     this.tween(t, to.x, to.y, 700, () => t.destroy());
   }
 
-  private courier(roundId: string, epic = ""): Courier {
+  private courier(roundId: string, epic = "", demo = false): Courier {
     let c = this.couriers.get(roundId);
     if (c) return c;
-    const ch = this.addChar(`courier:${roundId}`, 90, GROUND - 4, { title: "Courier", role: "courier", model: epic, provider: "" }, 0xff9a3c, "satchel", "courier");
-    c = new Courier(ch, epic);
-    this.front.addChild(ch.sprite); // the courier walks in front of the furniture
+    const ch = this.addChar(`courier:${roundId}`, 300, GROUND - 4, { title: "Courier", role: "courier", model: epic, provider: "" }, 0xff9a3c, "satchel", "courier");
+    this.front.addChild(ch.sprite);
+    c = new Courier(ch, epic, demo);
     this.fx.addChild(c.ticket);
     this.couriers.set(roundId, c);
     this.followUntil = 0;
@@ -463,20 +575,21 @@ export class FloorWorld {
 
   onEvent(type: string, d: any) {
     const now = this.now;
+    const demo = !!d?.demo;
     switch (type) {
       case "round.started": {
-        const c = this.courier(d.round_id, d.epic);
         const scout = this.chars.get("scout");
         if (scout) {
-          scout.work(1500, now);
-          this.say(scout, "!", 1500);
+          scout.set("alert", 2500, now);
+          this.say(scout, "!", 2500);
         }
-        c.steps.push({ x: 640, dwell: 800 });
+        for (const p of this.pit) if (Math.random() < 0.6) p.set("cheer", 1500 + Math.random() * 1000, now);
+        const c = this.courier(d.round_id, d.epic, demo);
+        this.flyTicket({ x: 620, y: GROUND - 120 }, { x: 300, y: GROUND - 80 }, 0xff9a3c);
+        c.steps.push({ x: sx(640), dwell: 800 });
         for (const team of (d.teams as string[]) ?? []) {
-          const a = this.chars.get(`${team}:discovery`);
-          if (a) a.work(60_000, now);
-          const v = this.chars.get(`${team}:visitor`);
-          if (v) v.work(60_000, now);
+          this.chars.get(`${team}:discovery`)?.set("work", 60_000, now);
+          this.chars.get(`${team}:visitor`)?.set("work", 60_000, now);
         }
         break;
       }
@@ -486,94 +599,90 @@ export class FloorWorld {
         if (role === "discovery") {
           const a = this.chars.get(`${team}:discovery`);
           const s = this.chars.get(`${team}:confirmation`);
-          if (a) a.workUntil = 0;
+          if (a) a.until = 0;
           if (a && s) {
             this.flyTicket({ x: a.sprite.x, y: a.sprite.y - 40 }, { x: s.sprite.x, y: s.sprite.y - 40 }, TEAM_COLORS[team] ?? 0x8b98a9);
-            s.work(60_000, now);
+            s.set("stressed", 60_000, now);
           }
         } else if (role === "confirmation") {
           const s = this.chars.get(`${team}:confirmation`) ?? this.chars.get(`${team}:visitor`);
-          if (s) s.workUntil = 0;
+          if (s) s.until = 0;
         } else if (role === "judge") {
           const j = this.chars.get(`${team}:judge`);
           if (j) {
-            j.workUntil = 0;
+            j.set("alert", 2500, now);
             this.say(j, "✓", 3000);
           }
         } else if (role === "committee") {
           const c = this.chars.get(`committee:${d.provider}`);
           if (c) {
-            c.work(800, now);
+            c.set("work", 800, now);
             this.say(c, "✓", 2500);
           }
-        } else if (role === "manager") {
-          const m = this.chars.get(`${team}:manager`);
-          if (m) m.work(2500, now);
-        } else if (role === "candidate") {
-          const w = this.chars.get(`${team}:recheck`);
-          if (w) w.work(2500, now);
-        } else if (role === "evaluator") {
-          const e = this.chars.get(`evaluator:${d.provider}`);
-          if (e) e.work(2000, now);
-        } else if (role === "regime") {
-          const s = this.chars.get(`strategist:${d.provider}`);
-          if (s) s.work(2500, now);
-        } else if (role === "scout") {
-          const s = this.chars.get("scout");
-          if (s) s.work(2500, now);
-        } else if (role === "reviewer") {
-          const r = this.chars.get("reviewer");
-          if (r) r.work(5000, now);
-        }
+        } else if (role === "manager") this.chars.get(`${team}:manager`)?.set("work", 2500, now);
+        else if (role === "candidate") this.chars.get(`${team}:recheck`)?.set("work", 2500, now);
+        else if (role === "evaluator") this.chars.get(`evaluator:${d.provider}`)?.set("work", 2000, now);
+        else if (role === "regime") this.chars.get(`strategist:${d.provider}`)?.set("work", 2500, now);
+        else if (role === "scout") this.chars.get("scout")?.set("alert", 2500, now);
+        else if (role === "reviewer") this.chars.get("reviewer")?.set("work", 5000, now);
         break;
       }
       case "round.proposals": {
-        const c = this.courier(d.round_id, d.epic);
+        const c = this.courier(d.round_id, d.epic, demo);
         for (const p of (d.proposals as { team: string; action: string; entry: string }[]) ?? []) {
           const s = this.chars.get(`${p.team}:confirmation`) ?? this.chars.get(`${p.team}:visitor`);
           if (!s) continue;
-          s.workUntil = 0;
-          this.say(s, p.action === "BUY" ? (p.entry === "wait" ? "▲ wait" : "▲") : p.action === "SELL" ? (p.entry === "wait" ? "▼ wait" : "▼") : "—", 6000);
-          this.flyTicket({ x: s.sprite.x, y: s.sprite.y - 40 }, { x: 640, y: GROUND - 60 }, TEAM_COLORS[p.team] ?? 0x8b98a9);
+          s.until = 0;
+          this.say(s, p.action === "BUY" ? (p.entry === "wait" ? "▲ WAIT" : "▲") : p.action === "SELL" ? (p.entry === "wait" ? "▼ WAIT" : "▼") : "-", 6000);
+          this.flyTicket({ x: s.sprite.x, y: s.sprite.y - 40 }, { x: sx(640), y: GROUND - 60 }, TEAM_COLORS[p.team] ?? 0x8b98a9);
         }
         c.steps.push({
-          x: 1420,
+          x: sx(1420),
           dwell: 1200,
           onArrive: () => {
-            for (const t of ["gemini", "openai", "anthropic"]) this.chars.get(`${t}:judge`)?.work(4000, this.now);
+            for (const t of ["gemini", "openai", "anthropic"]) this.chars.get(`${t}:judge`)?.set("work", 4000, this.now);
           },
         });
         break;
       }
       case "round.decided": {
-        const c = this.courier(d.round_id, d.epic);
+        const c = this.courier(d.round_id, d.epic, demo);
         const decision = d.decision as string;
         const color = decision === "EXECUTE" ? 0x2fbf8a : decision === "WAIT" ? 0xff9a3c : 0x8b98a9;
-        const door = decision === "EXECUTE" ? 2470 : decision === "WAIT" ? 2690 : 2910;
+        const door = sx(decision === "EXECUTE" ? 2470 : decision === "WAIT" ? 2690 : 2910);
         c.steps.push({
-          x: 1960,
+          x: sx(1960),
           dwell: 1800,
           onArrive: () => {
             const decider = this.chars.get(`committee:${d.committee}`);
-            if (decider) this.say(decider, "★", 2500);
-            const label = decision === "NO_TRADE" ? "NO TRADE" : decision === "NONE" ? "NO PICK" : decision;
-            this.stamp(label, color, 2100, GROUND - 150);
+            if (decider) {
+              decider.set("celebrate", 2000, this.now);
+              this.say(decider, "★", 2500);
+            }
+            this.stamp(decision === "NO_TRADE" ? "NO TRADE" : decision === "NONE" ? "NO PICK" : decision, color, sx(2100), GROUND - 150);
             if (d.winner_team) {
               const w = this.chars.get(`${d.winner_team}:discovery`) ?? this.chars.get(`${d.winner_team}:visitor`);
-              if (w) this.say(w, "★ WIN", 5000);
+              if (w) {
+                w.set("cheer", 5000, this.now);
+                this.say(w, "★ WIN", 5000);
+              }
             }
           },
         });
         c.steps.push({ x: door, dwell: 1200 });
-        const last = decision === "EXECUTE" ? 3260 : door;
+        const last = decision === "EXECUTE" ? sx(3260) : door;
         if (decision === "EXECUTE") c.steps.push({ x: last, dwell: 1500 });
         c.steps.push({ x: last, dwell: 0, onArrive: () => (c.done = true) });
+        break;
+      }
+      case "position.closed": {
+        this.chars.get(`${d.team}:manager`)?.set(d.outcome === "win" ? "cheer" : d.outcome === "loss" ? "slumped" : "alert", 6000, now);
         break;
       }
     }
   }
 
-  // ----- camera -----
+  // ===== Camera =====
 
   setViewport(w: number, h: number) {
     this.viewW = w;
@@ -615,37 +724,34 @@ export class FloorWorld {
     });
   }
 
-  // ----- the frame loop -----
+  // ===== Frame loop =====
 
   update(dtMs: number) {
     this.now += dtMs;
     const now = this.now;
-    // couriers walk their steps
     for (const [id, c] of this.couriers) {
       const ch = c.char;
       const step = c.steps[0];
       if (step) {
         const dx = step.x - ch.sprite.x;
         if (Math.abs(dx) > 2) {
-          ch.anim = "walk";
+          ch.walking = true;
           ch.sprite.scale.x = dx < 0 ? -PX : PX;
           ch.sprite.x += Math.sign(dx) * Math.min(Math.abs(dx), 0.26 * dtMs);
           c.arrivedAt = -1;
         } else {
-          ch.anim = "idle";
+          ch.walking = false;
           if (c.arrivedAt < 0) {
             c.arrivedAt = now;
             step.onArrive?.();
           }
-          if (now - c.arrivedAt >= step.dwell && (!step.wait || step.wait())) {
+          if (now - c.arrivedAt >= step.dwell) {
             c.steps.shift();
             c.arrivedAt = -1;
           }
         }
-      } else {
-        ch.anim = "idle";
-      }
-      c.ticket.position.set(ch.sprite.x, ch.sprite.y - CH * PX - 16);
+      } else ch.walking = false;
+      c.ticket.position.set(ch.sprite.x, ch.sprite.y - (CH + 4) * PX);
       if (c.done) {
         c.alpha -= dtMs / 900;
         ch.sprite.alpha = c.ticket.alpha = Math.max(0, c.alpha);
@@ -658,25 +764,21 @@ export class FloorWorld {
         }
       }
     }
-    // idle life: quiet hours make the office doze
+    this.pitLife(dtMs);
     const quiet = this.state ? !this.state.markets_open || !this.state.in_entry_window : false;
     for (const [key, c] of this.chars) {
-      if (!key.startsWith("courier:") && c.anim !== "walk" && now >= c.workUntil) {
-        if (Math.random() < dtMs / (quiet ? 30000 : 9000)) {
-          if (quiet && !key.includes("manager")) this.say(c, "z z", 2500);
-          else c.work(1200 + Math.random() * 1800, now);
-        }
+      if (!key.startsWith("courier:") && !key.startsWith("pit:") && !c.walking && now >= c.until && Math.random() < dtMs / (quiet ? 30000 : 12000)) {
+        if (quiet && !key.includes("manager")) c.set("sleep", 6000, now);
+        else c.set("work", 1500 + Math.random() * 2000, now);
       }
       c.update(dtMs, now);
     }
-    // doors open near a courier
     for (const d of this.doors) {
       let near = false;
       for (const c of this.couriers.values()) if (Math.abs(c.char.sprite.x - d.x) < 90) near = true;
       d.open += ((near ? 1 : 0) - d.open) * Math.min(1, dtMs / 120);
       d.g.scale.y = 1 - d.open * 0.95;
     }
-    // tweens and stamps
     for (const t of this.tweens) {
       t.t += dtMs;
       const k = Math.min(1, t.t / t.dur);
@@ -686,14 +788,24 @@ export class FloorWorld {
     }
     this.tweens = this.tweens.filter((t) => t.t < t.dur);
     for (const s of this.stamps) {
-      const left = s.until - now;
-      s.obj.alpha = Math.min(1, left / 600);
       const age = now - s.from;
-      s.obj.scale.set(age < 180 ? 1.5 - (0.5 * age) / 180 : 1); // a stamp lands
-      if (left <= 0) s.obj.destroy();
+      s.obj.alpha = Math.min(1, (s.until - now) / 600);
+      s.obj.scale.set(age < 180 ? 1.5 - (0.5 * age) / 180 : 1);
+      if (now >= s.until) s.obj.destroy();
     }
     this.stamps = this.stamps.filter((s) => s.until > now);
-    // camera: follow the newest courier unless the viewer scrolled
+    if (this.tapeText) {
+      this.tapeText.x -= dtMs * 0.05;
+      if (this.tapeText.x < 34 - this.tapeText.width / 2) this.tapeText.x = 34;
+    }
+    if (now - this.chartAt > 1600) {
+      this.chartAt = now;
+      for (const ch of this.charts) {
+        ch.data.shift();
+        ch.data.push(ch.data[ch.data.length - 1] + (Math.random() - 0.48) * 6);
+      }
+      this.drawCharts();
+    }
     const vw = this.visibleW();
     if (now > this.followUntil && !this.dragging) {
       const last = [...this.couriers.values()].pop();
@@ -709,16 +821,17 @@ export class FloorWorld {
     this.root.x = -this.camX * this.zoom;
   }
 
-  // minimap data
   view() {
-    return {
-      x: this.camX,
-      w: this.visibleW(),
-      couriers: [...this.couriers.values()].map((c) => c.char.sprite.x),
-    };
+    return { x: this.camX, w: this.visibleW(), couriers: [...this.couriers.values()].map((c) => c.char.sprite.x) };
   }
 
   destroy() {
     this.root.destroy({ children: true });
   }
+}
+
+function fmt(v: number): string {
+  if (v >= 1000) return v.toFixed(1);
+  if (v >= 10) return v.toFixed(2);
+  return v.toFixed(4);
 }

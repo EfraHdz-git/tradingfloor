@@ -38,7 +38,7 @@ func appRoutes(mux *http.ServeMux) {
 		w.Header().Set("Content-Security-Policy", appCSP)
 		rel := strings.TrimPrefix(path.Clean(r.URL.Path), "/app")
 		rel = strings.TrimPrefix(rel, "/")
-		if strings.HasPrefix(rel, "assets/") {
+		if strings.HasPrefix(rel, "assets/") || strings.HasPrefix(rel, "fonts/") {
 			if dist == nil {
 				http.NotFound(w, r)
 				return

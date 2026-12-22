@@ -1,26 +1,37 @@
 import "pixi.js/unsafe-eval"; // keeps PixiJS working under the strict CSP (no eval)
 import { Application, TextureStyle } from "pixi.js";
 import { useEffect, useRef, useState } from "react";
-import { getJSON, teamColor, teamName, useStream } from "../api";
-import { FloorState, FloorWorld, ROOMS, Selected, WORLD_W } from "./world";
+import { getJSON, money, useStream } from "../api";
+import Dialog, { TeamCard } from "./Dialog";
+import { FloorState, FloorWorld, ROOMS, Selected, Ticker, WORLD_W } from "./world";
 
 TextureStyle.defaultOptions.scaleMode = "nearest";
+
+type Me = { owner: boolean };
 
 // The floor in a React component: PixiJS draws the building; the floor state
 // comes from /api/app/floor and every live event moves the characters.
 export default function FloorView({ preview = false, height }: { preview?: boolean; height?: number }) {
   const host = useRef<HTMLDivElement>(null);
   const world = useRef<FloorWorld | null>(null);
-  const [sel, setSel] = useState<{ s: Selected; x: number; y: number } | null>(null);
+  const [sel, setSel] = useState<Selected | null>(null);
+  const [teams, setTeams] = useState<Record<string, TeamCard>>({});
   const [mini, setMini] = useState<{ x: number; w: number; couriers: number[] }>({ x: 0, w: 0, couriers: [] });
   const [failed, setFailed] = useState(false);
+  const [owner, setOwner] = useState(false);
+  const [testing, setTesting] = useState("");
 
   useEffect(() => {
     let cancelled = false;
     let app: Application | null = null;
-    let timer: ReturnType<typeof setInterval> | undefined;
+    const timers: ReturnType<typeof setInterval>[] = [];
     let ro: ResizeObserver | undefined;
     (async () => {
+      try {
+        await document.fonts.load("10px 'Press Start 2P'");
+      } catch {
+        /* draw with the fallback font */
+      }
       const a = new Application();
       try {
         await a.init({ background: "#0b0f14", antialias: false, resolution: window.devicePixelRatio || 1, autoDensity: true, preference: "webgl" });
@@ -34,7 +45,7 @@ export default function FloorView({ preview = false, height }: { preview?: boole
       }
       app = a;
       host.current.appendChild(a.canvas);
-      const w = new FloorWorld(a, { preview, onSelect: (s, x, y) => setSel(s ? { s, x, y } : null) });
+      const w = new FloorWorld(a, { preview, onSelect: (s) => setSel(s) });
       world.current = w;
       if (new URLSearchParams(window.location.search).has("debug")) (window as any).__floor = w; // for UI tests
       const fit = () => {
@@ -48,21 +59,27 @@ export default function FloorView({ preview = false, height }: { preview?: boole
       fit();
       a.ticker.add((t) => w.update(t.deltaMS));
       const load = () => getJSON<FloorState>("/api/app/floor").then((f) => w.applyState(f)).catch(() => {});
+      const prices = () => getJSON<Ticker[]>("/api/app/tickers").then((t) => w.setTickers(t)).catch(() => {});
       await load();
-      // #judges, #committee… opens the floor at that room
+      prices();
       const room = ROOMS.find((r) => `#${r.id}` === window.location.hash);
       if (room && !preview) w.scrollTo(room.x + room.w / 2, true);
-      timer = setInterval(() => {
-        load();
-      }, 30_000);
+      timers.push(setInterval(load, 30_000), setInterval(prices, 60_000));
     })();
-    const miniTimer = setInterval(() => {
-      if (world.current) setMini(world.current.view());
-    }, 200);
+    timers.push(
+      setInterval(() => {
+        if (world.current) setMini(world.current.view());
+      }, 200),
+    );
+    if (!preview) {
+      getJSON<Me>("/api/app/me").then((m) => setOwner(m.owner)).catch(() => {});
+      getJSON<{ teams: TeamCard[] | null; currency: string }>("/api/app/scorecard")
+        .then((s) => setTeams(Object.fromEntries((s.teams ?? []).map((t) => [t.team, { ...t, currency: s.currency }]))))
+        .catch(() => {});
+    }
     return () => {
       cancelled = true;
-      clearInterval(miniTimer);
-      if (timer) clearInterval(timer);
+      timers.forEach(clearInterval);
       ro?.disconnect();
       world.current?.destroy();
       world.current = null;
@@ -78,6 +95,17 @@ export default function FloorView({ preview = false, height }: { preview?: boole
       getJSON<FloorState>("/api/app/floor").then((f) => w.applyState(f)).catch(() => {});
     }
   });
+
+  const testRound = async () => {
+    setTesting("...");
+    try {
+      const r = await fetch("/api/app/demo", { method: "POST", credentials: "same-origin" });
+      setTesting(r.ok ? "" : r.status === 409 ? "PLAYING" : "FAILED");
+    } catch {
+      setTesting("FAILED");
+    }
+    setTimeout(() => setTesting(""), 3000);
+  };
 
   if (failed) return <div className="center faint">The floor needs WebGL.</div>;
   return (
@@ -100,17 +128,12 @@ export default function FloorView({ preview = false, height }: { preview?: boole
           ))}
         </div>
       )}
-      {sel && !preview && (
-        <div className="card-pop" style={{ left: Math.min(sel.x + 12, window.innerWidth - 240), top: Math.max(60, sel.y - 40) }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            {sel.s.team && <i className="swatch" style={{ background: teamColor(sel.s.team) }} />}
-            <strong>{sel.s.title}</strong>
-            {sel.s.team && <span className="faint">{teamName(sel.s.team)}</span>}
-          </div>
-          <div className="mono">{sel.s.model}</div>
-          {sel.s.effort && <div className="faint">{sel.s.effort}</div>}
-        </div>
+      {!preview && owner && (
+        <button className="nes-btn test-btn" onClick={testRound} disabled={!!testing}>
+          {testing || "TEST ROUND"}
+        </button>
       )}
+      {sel && !preview && <Dialog sel={sel} team={sel.team ? teams[sel.team] : undefined} money={money} onClose={() => setSel(null)} />}
     </div>
   );
 }

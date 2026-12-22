@@ -186,3 +186,35 @@ func (e *Engine) TodayRealized(ctx context.Context) (float64, int, error) {
 	}
 	return todayPnL(ctx, b, pol, e.now())
 }
+
+// Ticker is one market on the trading pit's board (public prices).
+type Ticker struct {
+	Epic      string  `json:"epic"`
+	Name      string  `json:"name"`
+	Bid       float64 `json:"bid"`
+	ChangePct float64 `json:"change_pct"`
+	Status    string  `json:"status"`
+}
+
+// Tickers are the policy's markets with their latest prices (one broker
+// read per market; callers cache it).
+func (e *Engine) Tickers(ctx context.Context) ([]Ticker, error) {
+	uid, b, err := e.owner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pol, err := loadPolicy(ctx, e.Store, uid)
+	if err != nil {
+		return nil, err
+	}
+	var out []Ticker
+	for _, epic := range pol.Markets {
+		q, err := b.Quote(ctx, epic)
+		if err != nil {
+			out = append(out, Ticker{Epic: epic})
+			continue
+		}
+		out = append(out, Ticker{Epic: epic, Name: q.Name, Bid: q.Bid, ChangePct: q.ChangePct, Status: q.MarketStatus})
+	}
+	return out, nil
+}
