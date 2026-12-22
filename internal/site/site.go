@@ -38,7 +38,7 @@ func appRoutes(mux *http.ServeMux) {
 		w.Header().Set("Content-Security-Policy", appCSP)
 		rel := strings.TrimPrefix(path.Clean(r.URL.Path), "/app")
 		rel = strings.TrimPrefix(rel, "/")
-		if strings.HasPrefix(rel, "assets/") || strings.HasPrefix(rel, "fonts/") {
+		if strings.HasPrefix(rel, "assets/") || strings.HasPrefix(rel, "fonts/") || strings.HasPrefix(rel, "floor/") {
 			if dist == nil {
 				http.NotFound(w, r)
 				return
@@ -47,7 +47,11 @@ func appRoutes(mux *http.ServeMux) {
 				http.NotFound(w, r)
 				return
 			}
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			if strings.HasPrefix(rel, "assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable") // hashed names
+			} else {
+				w.Header().Set("Cache-Control", "public, max-age=86400") // fonts and floor art keep their names
+			}
 			http.ServeFileFS(w, r, dist, rel)
 			return
 		}

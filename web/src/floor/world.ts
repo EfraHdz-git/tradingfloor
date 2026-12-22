@@ -3,7 +3,9 @@
 // through the team offices, the judges and the committee, to the decision
 // doors; every agent is a character in TradeLab's pixel style.
 import { Application, Container, Graphics, Sprite, Text } from "pixi.js";
-import { CH, Frames, Mood, PX, Prop, framesFor, lookFor } from "./sprites";
+import type { Texture } from "pixi.js";
+import type { Art } from "./art";
+import { Frames, Mood, PX, Prop, framesFor, lookFor } from "./sprites";
 
 export type Member = { role: string; provider: string; model: string; effort?: string };
 export type FloorPos = { epic: string; action: string; live: boolean; progress: number; since: string };
@@ -23,7 +25,10 @@ export type Selected = { key: string; title: string; team?: string; role: string
 
 export const WORLD_H = 440;
 const GROUND = 404;
-const PIT_W = 1000; // the trading pit is the first room
+const PIT_W = 788; // the trading pit is the first room (its art is 1376x768, fitted to WORLD_H)
+const K = PIT_W / 1376; // art pixels -> world
+// the black board in the art, where the live prices go
+const BOARD = { x: 438 * K, y: 76 * K, w: 851 * K, h: 124 * K };
 const SHIFT = PIT_W - 560; // every later room was laid out from x=560
 const sx = (x: number) => (x >= 560 ? x + SHIFT : x);
 export const ROOMS = [
@@ -42,7 +47,6 @@ const PROVIDER_TEAM: Record<string, string> = { google: "gemini", openai: "opena
 const TOWER_ORDER = ["gemini", "openai", "anthropic", "chatgpt"];
 const STORY_H = 92;
 const storyFloor = (i: number) => GROUND - i * STORY_H;
-const JACKETS = [0xc0392b, 0x2563eb, 0xd97706, 0x16a34a, 0xe5e7eb, 0x7c3aed, 0x0891b2, 0xdb2777];
 const FONT = "'Press Start 2P', monospace";
 
 const ROLE_PROP: Record<string, Prop> = {
@@ -74,10 +78,11 @@ class Char {
     public info: Selected,
     x: number,
     y: number,
+    public scale = PX,
   ) {
     this.sprite = new Sprite(frames.idle[0]);
     this.sprite.anchor.set(0.5, 1);
-    this.sprite.scale.set(PX);
+    this.sprite.scale.set(scale);
     this.sprite.position.set(x, y);
   }
   set(m: Mood, ms: number, now: number) {
@@ -93,7 +98,7 @@ class Char {
     this.sprite.texture = list[Math.floor(this.t / speed) % list.length];
     if (this.bubble) {
       this.bubble.visible = now < this.bubbleUntil;
-      this.bubble.position.set(this.sprite.x, this.sprite.y - (CH + 2) * PX);
+      this.bubble.position.set(this.sprite.x, this.sprite.y - this.sprite.height - 6);
     }
   }
 }
@@ -120,7 +125,24 @@ class Courier {
   }
 }
 
-export type WorldOpts = { preview?: boolean; onSelect?: (s: Selected | null, x: number, y: number) => void };
+export type WorldOpts = { preview?: boolean; art?: Art | null; onSelect?: (s: Selected | null, x: number, y: number) => void };
+
+// artFrames turns generated sprites into a character's moods.
+function artFrames(stand: Texture, act: Texture, react?: Texture, walk?: Texture, stressed?: Texture): Frames {
+  return {
+    idle: [stand],
+    alert: [stand],
+    sleep: [stand],
+    slumped: [stressed ?? stand],
+    work: [act, stand],
+    walk: walk ? [walk, stand] : [stand],
+    cheer: [react ?? act],
+    celebrate: [react ?? act, stand],
+    dance: [act, react ?? stand],
+    stressed: [stressed ?? stand],
+    panic: [stressed ?? act, act],
+  };
+}
 
 export class FloorWorld {
   root = new Container();
@@ -144,11 +166,9 @@ export class FloorWorld {
   private board = new Container();
   private tape = new Container();
   private tapeText?: Text;
-  private charts: { g: Graphics; data: number[]; x: number; y: number }[] = [];
   private state?: FloorState;
   private built = false;
   private now = 0;
-  private chartAt = 0;
   camX = 0;
   private camTarget = 0;
   private zoom = 1;
@@ -178,110 +198,67 @@ export class FloorWorld {
   // ===== The trading pit =====
 
   private drawPit() {
-    const g = new Graphics();
-    g.rect(0, 0, PIT_W, WORLD_H).fill({ color: 0x0d1219 });
-    g.rect(0, 24, PIT_W, GROUND - 24).fill({ color: 0x141a24 });
-    for (let x = 0; x < PIT_W; x += 50) g.rect(x, 190, 2, GROUND - 190).fill({ color: 0x18202b });
-    g.rect(0, 186, PIT_W, 4).fill({ color: 0x2a2018 });
-    // the big board and the tape
-    g.rect(30, 40, PIT_W - 60, 120).fill({ color: 0x050709 }).stroke({ color: 0x2a3546, width: 4 });
-    g.rect(30, 164, PIT_W - 60, 18).fill({ color: 0x050709 }).stroke({ color: 0x2a3546, width: 2 });
-    // balcony for the scout and the strategists
-    g.rect(0, GROUND - 150, 250, 12).fill({ color: 0x3a2f25 });
-    g.rect(0, GROUND - 138, 250, 138).fill({ color: 0x10161e });
-    // the pit: three tiers stepping down
-    for (const t of [
-      { x: 280, w: 700, y: GROUND - 64 },
-      { x: 320, w: 620, y: GROUND - 36 },
-      { x: 360, w: 540, y: GROUND - 10 },
-    ]) {
-      g.rect(t.x, t.y, t.w, GROUND - t.y).fill({ color: 0x1d1610 });
-      g.rect(t.x, t.y, t.w, 4).fill({ color: 0x6b5442 });
-      g.rect(t.x, t.y + 4, t.w, 2).fill({ color: 0x2b211a });
+    const art = this.opts.art;
+    if (art) {
+      const bg = new Sprite(art.pit);
+      bg.scale.set(PIT_W / art.pit.width);
+      this.bg.addChild(bg);
+    } else {
+      const g = new Graphics().rect(0, 0, PIT_W, WORLD_H).fill({ color: 0x141a24 });
+      g.rect(BOARD.x, BOARD.y, BOARD.w, BOARD.h).fill({ color: 0x050709 });
+      g.rect(0, GROUND, PIT_W, WORLD_H - GROUND).fill({ color: 0x18202b });
+      this.bg.addChild(g);
     }
-    g.rect(0, GROUND, PIT_W, WORLD_H - GROUND).fill({ color: 0x18202b });
-    g.rect(0, GROUND, PIT_W, 2).fill({ color: 0x2a3546 });
-    this.bg.addChild(g);
-    // the balcony railing goes in front of the people on it
-    const rail = new Graphics();
-    for (let x = 6; x < 250; x += 14) rail.rect(x, GROUND - 176, 3, 26).fill({ color: 0x5a4636 });
-    rail.rect(0, GROUND - 178, 250, 4).fill({ color: 0x6b5442 });
-    this.front.addChild(rail);
-    const label = new Text({ text: "TRADING PIT", style: { fontFamily: FONT, fontSize: 8, fill: 0x5d6b7c } });
-    label.position.set(14, 30);
-    this.bg.addChild(label, this.board, this.tape);
-    const mask = new Graphics().rect(34, 166, PIT_W - 68, 14).fill({ color: 0xffffff });
+    this.bg.addChild(this.board, this.tape);
+    const mask = new Graphics().rect(BOARD.x + 4, BOARD.y + BOARD.h - 15, BOARD.w - 8, 12).fill({ color: 0xffffff });
     this.tape.mask = mask;
     this.bg.addChild(mask);
-    // chart screens hanging over the pit
-    [330, 520, 710].forEach((x, i) => {
-      const frame = new Graphics().rect(x, 196, 150, 70).fill({ color: 0x050709 }).stroke({ color: 0x2a3546, width: 3 });
-      frame.rect(x + 70, 190, 10, 6).fill({ color: 0x2a3546 });
-      this.bg.addChild(frame);
-      const c = new Graphics();
-      this.screens.addChild(c);
-      const data: number[] = [];
-      let v = 50 + i * 10;
-      for (let k = 0; k < 18; k++) data.push((v += (Math.random() - 0.48) * 6));
-      this.charts.push({ g: c, data, x, y: 196 });
-    });
-    this.drawCharts();
     this.setTickers([]);
   }
 
-  private drawCharts() {
-    for (const ch of this.charts) {
-      const g = ch.g;
-      g.clear();
-      const min = Math.min(...ch.data) - 2;
-      const max = Math.max(...ch.data) + 2;
-      const y = (v: number) => ch.y + 62 - ((v - min) / (max - min)) * 54;
-      ch.data.forEach((v, i) => {
-        if (i === 0) return;
-        const o = ch.data[i - 1];
-        const up = v >= o;
-        const x = ch.x + 8 + (i - 1) * 8;
-        const col = up ? 0x2fbf8a : 0xf0616d;
-        g.rect(x + 2, Math.min(y(v), y(o)) - 3, 1, Math.abs(y(v) - y(o)) + 6).fill({ color: col, alpha: 0.7 });
-        g.rect(x, Math.min(y(v), y(o)), 5, Math.max(2, Math.abs(y(v) - y(o)))).fill({ color: col });
-      });
-    }
-  }
-
-  // setTickers fills the big board and the tape with the markets' prices.
+  // setTickers fills the board with the markets' prices and runs the tape.
   setTickers(ts: Ticker[]) {
     this.board.removeChildren();
     const list: Ticker[] = ts.length ? ts : Array.from({ length: 11 }, () => ({ epic: "------", name: "", bid: 0, change_pct: 0, status: "" }));
+    const cw = (BOARD.w - 12) / 6;
     list.slice(0, 12).forEach((t, i) => {
-      const x = 46 + (i % 6) * 154;
-      const y = 52 + Math.floor(i / 6) * 52;
+      const x = BOARD.x + 8 + (i % 6) * cw;
+      const y = BOARD.y + 6 + Math.floor(i / 6) * 27;
       const up = t.change_pct >= 0;
-      const name = new Text({ text: short(t.epic), style: { fontFamily: FONT, fontSize: 8, fill: 0xffb84d } });
+      const name = new Text({ text: short(t.epic), style: { fontFamily: FONT, fontSize: 5, fill: 0xffb84d } });
       name.position.set(x, y);
-      const px = new Text({ text: t.bid ? fmt(t.bid) : "--", style: { fontFamily: FONT, fontSize: 10, fill: 0xe6edf3 } });
-      px.position.set(x, y + 16);
-      const ch = new Text({ text: t.bid ? `${up ? "+" : "-"}${Math.abs(t.change_pct).toFixed(2)}%` : "", style: { fontFamily: FONT, fontSize: 7, fill: up ? 0x2fbf8a : 0xf0616d } });
-      ch.position.set(x, y + 32);
+      const px = new Text({ text: t.bid ? fmt(t.bid) : "--", style: { fontFamily: FONT, fontSize: 7, fill: 0xe6edf3 } });
+      px.position.set(x, y + 8);
+      const ch = new Text({ text: t.bid ? `${up ? "+" : "-"}${Math.abs(t.change_pct).toFixed(2)}%` : "", style: { fontFamily: FONT, fontSize: 5, fill: up ? 0x2fbf8a : 0xf0616d } });
+      ch.position.set(x, y + 18);
       this.board.addChild(name, px, ch);
     });
     const text = list.map((t) => `${short(t.epic)} ${t.bid ? fmt(t.bid) : "--"} ${t.change_pct >= 0 ? "+" : "-"}${Math.abs(t.change_pct).toFixed(2)}%`).join("    ");
     this.tape.removeChildren();
-    this.tapeText = new Text({ text: text + "    " + text, style: { fontFamily: FONT, fontSize: 8, fill: 0xffb84d } });
-    this.tapeText.position.set(34, 169);
+    this.tapeText = new Text({ text: text + "    " + text, style: { fontFamily: FONT, fontSize: 6, fill: 0xffb84d } });
+    this.tapeText.position.set(BOARD.x + 6, BOARD.y + BOARD.h - 13);
     this.tape.addChild(this.tapeText);
   }
 
+  // The crowd stands on the rim and the three tiers, smaller further back.
   private populatePit() {
-    const rows = [
-      { y: GROUND - 64, xs: [330, 410, 490, 570, 650, 730, 810, 890] },
-      { y: GROUND - 36, xs: [370, 455, 540, 625, 710, 795, 880] },
-      { y: GROUND - 10, xs: [420, 520, 620, 720, 820] },
+    const art = this.opts.art;
+    if (!art) return;
+    const rows: [number[], number, number][] = [
+      [[690, 785, 880, 975, 1070, 1160], 560, 0.36],
+      [[735, 835, 935, 1035, 1125], 612, 0.4],
+      [[785, 885, 985, 1075], 656, 0.44],
+      [[845, 950, 1040], 700, 0.48],
+      [[330, 425], 676, 0.46],
     ];
     let n = 0;
-    for (const r of rows)
-      for (const x of r.xs) {
-        const c = this.addChar(`pit:${n}`, x + ((n * 13) % 20) - 10, r.y, { title: "Floor trader", role: "trader", model: "", provider: "" }, JACKETS[n % JACKETS.length], "ticket", `trader-${n}`);
-        c.base = "alert";
+    for (const [xs, y, sc] of rows)
+      for (const x of xs) {
+        const t = art.traders[(n * 5) % art.traders.length];
+        const react = art.poses[[1, 5, 7, 3, 4][n % 5]];
+        const frames = artFrames(t.stand, t.shout, react, undefined, art.poses[2]);
+        const c = this.addArtChar(`pit:${n}`, (x + ((n * 7) % 14) - 7) * K, y * K, { title: "Floor trader", role: "trader", model: "", provider: "" }, frames, sc);
+        c.base = "idle";
         this.pit.push(c);
         n++;
       }
@@ -293,14 +270,14 @@ export class FloorWorld {
     for (const c of this.pit) {
       if (this.now < c.until) continue;
       if (!busy) {
-        c.set(Math.random() < 0.5 ? "sleep" : "slumped", 4000 + Math.random() * 4000, this.now);
+        if (Math.random() < dt / 20000) this.say(c, "z z", 2500);
         continue;
       }
-      if (Math.random() < dt / (quiet ? 2600 : 1100)) {
+      if (Math.random() < dt / (quiet ? 2600 : 1200)) {
         const r = Math.random();
-        const m: Mood = r < 0.3 ? "cheer" : r < 0.5 ? "work" : r < 0.65 ? "stressed" : r < 0.75 ? "panic" : r < 0.85 ? "celebrate" : r < 0.92 ? "dance" : "alert";
-        c.set(m, 900 + Math.random() * 1800, this.now);
-        if (m === "cheer" || m === "celebrate") this.throwSlip(c.sprite.x, c.sprite.y - CH * PX);
+        const m: Mood = r < 0.5 ? "work" : r < 0.68 ? "cheer" : r < 0.8 ? "stressed" : r < 0.9 ? "celebrate" : "alert";
+        c.set(m, 900 + Math.random() * 2200, this.now);
+        if (m === "cheer" || m === "celebrate") this.throwSlip(c.sprite.x, c.sprite.y - c.sprite.height);
       }
     }
     for (const s of this.slips) {
@@ -421,6 +398,27 @@ export class FloorWorld {
     return c;
   }
 
+  private addArtChar(key: string, x: number, y: number, info: Omit<Selected, "key">, frames: Frames, scale: number) {
+    const c = new Char(frames, { ...info, key }, x, y, scale);
+    if (!this.opts.preview) {
+      c.sprite.eventMode = "static";
+      c.sprite.cursor = "pointer";
+      c.sprite.on("pointertap", (e) => {
+        e.stopPropagation();
+        c.set("cheer", 1200, this.now);
+        this.opts.onSelect?.(c.info, e.global.x, e.global.y);
+      });
+    }
+    const bubble = new Text({ text: "", style: { fontFamily: FONT, fontSize: 8, fill: 0xe6edf3 } });
+    bubble.anchor.set(0.5, 1);
+    bubble.visible = false;
+    c.bubble = bubble;
+    this.actors.addChild(c.sprite);
+    this.fx.addChild(bubble);
+    this.chars.set(key, c);
+    return c;
+  }
+
   private buildCast(f: FloorState) {
     const info = (title: string, m: Member, team?: string) => ({ title, team, role: m.role, model: m.model, provider: m.provider, effort: m.effort });
     this.populatePit();
@@ -459,10 +457,21 @@ export class FloorWorld {
       .filter((m) => m.role === "committee")
       .forEach((m, i) => this.addChar(`committee:${m.provider}`, sx(1990 + i * 110), GROUND - 40, info("Committee", m), TEAM_COLORS[PROVIDER_TEAM[m.provider]] ?? 0x8b98a9, "gavel", `committee-${m.provider}`));
     const scout = f.shared.find((m) => m.role === "scout");
-    if (scout) this.addChar("scout", 200, GROUND - 150, info("Scout", scout), 0x9aa7b8, "binoculars", "scout");
+    const art = this.opts.art;
+    const balcony = 405 * K;
+    if (scout && art) {
+      const a = art.agents.scout;
+      this.addArtChar("scout", 305 * K, balcony, info("Scout", scout), artFrames(a.stand, a.stand, a.stand), 0.42);
+    } else if (scout) this.addChar("scout", 172, balcony, info("Scout", scout), 0x9aa7b8, "binoculars", "scout");
     f.shared
       .filter((m) => m.role === "strategist")
-      .forEach((m, i) => this.addChar(`strategist:${m.provider}`, 40 + i * 50, GROUND - 150, info("Strategist", m), TEAM_COLORS[PROVIDER_TEAM[m.provider]] ?? 0x8b98a9, "pointer", `strategist-${m.provider}`));
+      .forEach((m, i) => {
+        const key = `strategist:${m.provider}`;
+        if (art) {
+          const pose = art.poses[[3, 4, 7][i % 3]];
+          this.addArtChar(key, [55, 130, 215][i % 3] * K, balcony, info("Strategist", m), artFrames(pose, pose, art.poses[1]), 0.4);
+        } else this.addChar(key, 20 + i * 45, balcony, info("Strategist", m), TEAM_COLORS[PROVIDER_TEAM[m.provider]] ?? 0x8b98a9, "pointer", key);
+      });
     f.shared
       .filter((m) => m.role === "evaluator")
       .forEach((m, i) => this.addChar(`evaluator:${m.provider}`, sx(3710 + i * 70), GROUND - 4, info("Auditor", m), TEAM_COLORS[PROVIDER_TEAM[m.provider]] ?? 0x8b98a9, "glasses", `eval-${m.provider}`));
@@ -564,7 +573,11 @@ export class FloorWorld {
   private courier(roundId: string, epic = "", demo = false): Courier {
     let c = this.couriers.get(roundId);
     if (c) return c;
-    const ch = this.addChar(`courier:${roundId}`, 300, GROUND - 4, { title: "Courier", role: "courier", model: epic, provider: "" }, 0xff9a3c, "satchel", "courier");
+    const info = { title: "Courier", role: "courier", model: epic, provider: "" };
+    const a = this.opts.art?.agents.courier;
+    const ch = a
+      ? this.addArtChar(`courier:${roundId}`, 300, GROUND - 4, info, artFrames(a.stand, a.walk, a.stand, a.walk), 0.46)
+      : this.addChar(`courier:${roundId}`, 300, GROUND - 4, info, 0xff9a3c, "satchel", "courier");
     this.front.addChild(ch.sprite);
     c = new Courier(ch, epic, demo);
     this.fx.addChild(c.ticket);
@@ -585,7 +598,7 @@ export class FloorWorld {
         }
         for (const p of this.pit) if (Math.random() < 0.6) p.set("cheer", 1500 + Math.random() * 1000, now);
         const c = this.courier(d.round_id, d.epic, demo);
-        this.flyTicket({ x: 620, y: GROUND - 120 }, { x: 300, y: GROUND - 80 }, 0xff9a3c);
+        this.flyTicket({ x: 930 * K, y: 600 * K }, { x: 300, y: GROUND - 70 }, 0xff9a3c);
         c.steps.push({ x: sx(640), dwell: 800 });
         for (const team of (d.teams as string[]) ?? []) {
           this.chars.get(`${team}:discovery`)?.set("work", 60_000, now);
@@ -736,7 +749,7 @@ export class FloorWorld {
         const dx = step.x - ch.sprite.x;
         if (Math.abs(dx) > 2) {
           ch.walking = true;
-          ch.sprite.scale.x = dx < 0 ? -PX : PX;
+          ch.sprite.scale.x = dx < 0 ? -ch.scale : ch.scale;
           ch.sprite.x += Math.sign(dx) * Math.min(Math.abs(dx), 0.26 * dtMs);
           c.arrivedAt = -1;
         } else {
@@ -751,7 +764,7 @@ export class FloorWorld {
           }
         }
       } else ch.walking = false;
-      c.ticket.position.set(ch.sprite.x, ch.sprite.y - (CH + 4) * PX);
+      c.ticket.position.set(ch.sprite.x, ch.sprite.y - ch.sprite.height - 14);
       if (c.done) {
         c.alpha -= dtMs / 900;
         ch.sprite.alpha = c.ticket.alpha = Math.max(0, c.alpha);
@@ -799,16 +812,8 @@ export class FloorWorld {
     }
     this.stamps = this.stamps.filter((s) => s.until > now);
     if (this.tapeText) {
-      this.tapeText.x -= dtMs * 0.05;
-      if (this.tapeText.x < 34 - this.tapeText.width / 2) this.tapeText.x = 34;
-    }
-    if (now - this.chartAt > 1600) {
-      this.chartAt = now;
-      for (const ch of this.charts) {
-        ch.data.shift();
-        ch.data.push(ch.data[ch.data.length - 1] + (Math.random() - 0.48) * 6);
-      }
-      this.drawCharts();
+      this.tapeText.x -= dtMs * 0.04;
+      if (this.tapeText.x < BOARD.x + 6 - this.tapeText.width / 2) this.tapeText.x = BOARD.x + 6;
     }
     const vw = this.visibleW();
     if (now > this.followUntil && !this.dragging) {

@@ -2,6 +2,7 @@ import "pixi.js/unsafe-eval"; // keeps PixiJS working under the strict CSP (no e
 import { Application, TextureStyle } from "pixi.js";
 import { useEffect, useRef, useState } from "react";
 import { getJSON, money, useStream } from "../api";
+import { loadArt } from "./art";
 import Dialog, { TeamCard } from "./Dialog";
 import { FloorState, FloorWorld, ROOMS, Selected, Ticker, WORLD_W } from "./world";
 
@@ -45,7 +46,9 @@ export default function FloorView({ preview = false, height }: { preview?: boole
       }
       app = a;
       host.current.appendChild(a.canvas);
-      const w = new FloorWorld(a, { preview, onSelect: (s) => setSel(s) });
+      const art = await loadArt();
+      if (cancelled) return; // the cleanup destroys the app
+      const w = new FloorWorld(a, { preview, art, onSelect: (s) => setSel(s) });
       world.current = w;
       if (new URLSearchParams(window.location.search).has("debug")) (window as any).__floor = w; // for UI tests
       const fit = () => {
