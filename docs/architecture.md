@@ -168,6 +168,40 @@ owning team's manager agent decides HOLD, MODIFY_PROTECTION or CLOSE; the
 change goes through the Execution Service. A stop may only move in the
 trade's favour.
 
+## Agents
+
+Eleven specialised roles, each with its own instructions (prompt version
+v2.6), about 29 configured agents across the three providers. The default
+lineup is in `internal/auto/teams.go` and changes with `autopilot_set_model`.
+
+| Role | What it does | Agents | Models (default) |
+|---|---|---|---|
+| Discovery | proposes a trade (enter now or at a level to wait for) or no trade from the snapshot | 3, one per team | gemini-3.5-flash low; gpt-6.2-sol low; claude-opus-5-5 low (fallback sonnet-5-5) |
+| Confirmation | challenges the idea: CONFIRM, ADJUST, WAIT or REJECT | 3, one per team | gemini-3.5-flash high; gpt-6.3-astra medium (fallback 6.2-sol); claude-opus-5-5 medium (fallback sonnet-5-5) |
+| Judge | grades the other teams' proposals blind | 3, one per team | gemini-3.5-flash low; gpt-6-luna low; claude-haiku-5-5 low |
+| Candidate re-check | re-confirms a waiting setup when price reaches its entry: CONFIRM, WAIT or INVALIDATE | 3, the owning team's confirmation model | as confirmation |
+| Position Manager | HOLD, MODIFY_PROTECTION or CLOSE an open trade | 3, one per team | gemini-3.5-flash low; gpt-6.2-sol low; claude-opus-5-5 low |
+| Committee | picks the round's decision; all three decide, the deciding one rotates by round | 3 | gemini-3.5-flash high; claude-sonnet-5-5 medium; gpt-6.2-sol medium |
+| ChatGPT confirmer | checks setups ChatGPT submits (never an OpenAI model) | 2, rotating | gemini-3.5-flash high; claude-sonnet-5-5 medium |
+| Regime strategist | 4-hourly regime, bias and key levels per market | 3, rotating | gemini-3.5-flash medium; claude-sonnet-5-5 low; gpt-6.2-sol low |
+| Scout | hourly scan of all 11 markets | 1 | claude-haiku-5-5 low |
+| Evaluator | grades every decision on a five-metric rubric before the outcome is known, always from another provider than the team's | 3 | gemini-3.5-flash low; gpt-6-luna low; claude-haiku-5-5 low |
+| Performance reviewer | weekly explanation of results with recommendations (the owner decides) | 1 | claude-opus-5-5 high |
+
+Not agents: the screener, the Risk Engine, the Execution Service and the
+grounding check are deterministic code.
+
+### Vertex AI managed evaluation
+
+Besides the cross-provider evaluators, Vertex AI's Gen AI Evaluation Service
+(`evaluateInstances`, global location) grades each round's winning decision
+with a custom pointwise rubric (`decision_quality`, 1 to 5), using Google's
+own judge model run by the service (`internal/ai/vertexeval.go`). The score is
+stored as evaluator `vertex/managed-evaluation`, shown on the leaderboard and
+exported to BigQuery (`v_evaluations`, and `v_evaluation_vs_outcome`, which
+checks whether the score predicts paper results). It is billed to the project
+outside the AI budgets; `VERTEX_EVAL=off` disables it.
+
 ## Model gateway
 
 Every model call goes through `internal/ai`:
