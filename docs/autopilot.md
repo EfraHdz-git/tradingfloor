@@ -71,7 +71,7 @@ re-checked with only those limits waived.
 ## Position Manager
 
 Code only decides when to ask: at 50%, 70% and 90% of the way to the target,
-and otherwise at most hourly (8 reviews besides the milestones, 6 reviews per
+on event triggers, and (live positions and their paper twins only) at most hourly (8 reviews besides the milestones, 6 reviews per
 pass). The owning team's manager agent answers HOLD, MOVE_STOP or CLOSE. A
 stop may only move in the trade's favour and must keep the broker's minimum
 distance. The winner's live position and its paper twin get the same

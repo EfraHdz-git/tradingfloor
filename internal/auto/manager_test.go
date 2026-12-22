@@ -13,7 +13,7 @@ import (
 func TestManagerPacingAndStopRule(t *testing.T) {
 	now := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC) // a Tuesday afternoon: no funding cutoff crossed
 	p := &store.Proposal{Action: "BUY", Epic: "GOLD", Entry: 2650, Stop: 2640, InitStop: 2640, Target: 2670,
-		CreatedAt: now.Add(-10 * time.Minute)}
+		CreatedAt: now.Add(-10 * time.Minute), Winner: true}
 	if reviewDue(p, progress(p, 2655), now) {
 		t.Fatal("25% of the way, 10 minutes in: not due")
 	}
@@ -26,7 +26,12 @@ func TestManagerPacingAndStopRule(t *testing.T) {
 	}
 	p.CreatedAt = now.Add(-61 * time.Minute)
 	if !reviewDue(p, progress(p, 2652), now) {
-		t.Fatal("an hour without review: due")
+		t.Fatal("an hour without review: due for a live position")
+	}
+	paperOnly := *p
+	paperOnly.Winner = false
+	if reviewDue(&paperOnly, progress(&paperOnly, 2652), now) {
+		t.Fatal("paper-only positions aren't reviewed hourly")
 	}
 	m := &capital.MarketRules{Bid: 2660, Offer: 2660.3, MinStopDistance: 1}
 	if err := checkStop(p, m, 2635, 2660); err == nil {

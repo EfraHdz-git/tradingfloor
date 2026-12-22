@@ -115,10 +115,16 @@ func milestoneLevel(prog float64) int {
 	return n
 }
 
-// reviewDue says whether the manager should be asked now.
+// reviewDue says whether the manager should be asked now: at a new
+// milestone, and hourly only for positions that are live (the round winner
+// and its paper twin) — paper-only positions rely on milestones and event
+// triggers, which keeps the manager's cost proportionate.
 func reviewDue(p *store.Proposal, prog float64, now time.Time) bool {
 	if milestoneLevel(prog) > p.Milestone {
 		return true
+	}
+	if !p.Winner {
+		return false
 	}
 	last := p.CreatedAt
 	if p.LastReviewAt != nil {
