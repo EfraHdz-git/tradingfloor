@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -28,6 +29,8 @@ type HumanReport struct {
 	// What the broker's history held, for diagnosis: activity count by kind.
 	Activities map[string]int   `json:",omitempty"`
 	Samples    []map[string]any `json:",omitempty"` // one raw entry per kind
+	// With debug: every activity and transaction read, compacted.
+	Debug []string `json:",omitempty"`
 }
 
 const humanLookback = 3 * 24 * time.Hour
@@ -76,6 +79,23 @@ func (e *Engine) reconcileHuman(ctx context.Context, uid string, b brokers.Clien
 		}
 	}
 	sort.Slice(acts, func(i, j int) bool { return acts[i].DateUTC < acts[j].DateUTC })
+	if humanDebug(ctx) {
+		for _, a := range acts {
+			st, pf := "", ""
+			if a.Stop != nil {
+				st = num(*a.Stop)
+			}
+			if a.Profit != nil {
+				pf = num(*a.Profit)
+			}
+			rep.Debug = append(rep.Debug, strings.Join([]string{"A", a.DateUTC, a.DealID, a.Epic, a.Type, a.Status, a.Source,
+				a.Direction, num(a.Size), num(a.Level), st, pf, fmt.Sprint(a.Raw["details"])}, " | "))
+		}
+		for _, t := range txs {
+			rep.Debug = append(rep.Debug, strings.Join([]string{"T", t.Date, t.DealID, t.Type, num(t.Amount), t.Currency,
+				t.Reference, t.Instrument, t.Note}, " | "))
+		}
+	}
 	open := map[string]capital.Position{}
 	if ps, err := b.Positions(ctx); err == nil {
 		for _, p := range ps {
@@ -236,6 +256,15 @@ func (e *Engine) reconcileHuman(ctx context.Context, uid string, b brokers.Clien
 	}
 	return rep, nil
 }
+
+type humanDebugKey struct{}
+
+// WithHumanDebug asks ReconcileHuman to list what the broker returned.
+func WithHumanDebug(ctx context.Context) context.Context {
+	return context.WithValue(ctx, humanDebugKey{}, true)
+}
+
+func humanDebug(ctx context.Context) bool { v, _ := ctx.Value(humanDebugKey{}).(bool); return v }
 
 // humanCompliance checks a human trade against the owner's policy: a stop at
 // entry, and the money at risk within the per-trade limit (when it can be

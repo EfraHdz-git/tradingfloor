@@ -472,7 +472,11 @@ func run() error {
 			http.Error(w, "no owner", http.StatusConflict)
 			return
 		}
-		rep, err := autopilot.ReconcileHuman(r.Context())
+		ctx := r.Context()
+		if r.URL.Query().Get("debug") == "1" {
+			ctx = auto.WithHumanDebug(ctx)
+		}
+		rep, err := autopilot.ReconcileHuman(ctx)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return

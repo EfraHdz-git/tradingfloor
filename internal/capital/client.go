@@ -497,23 +497,40 @@ func (c *Client) Activity(ctx context.Context, from, to time.Time) ([]Activity, 
 	for _, a := range r.Activities {
 		x := Activity{DateUTC: str(a, "dateUTC", "dateUtc", "date"), Epic: str(a, "epic"), DealID: str(a, "dealId"),
 			Source: str(a, "source"), Type: str(a, "type"), Status: str(a, "status"), Raw: a}
-		if d, ok := a["details"].(map[string]any); ok {
-			x.Direction, x.Size, x.Level = str(d, "direction"), num(d, "size"), num(d, "level")
-			if _, ok := d["stopLevel"]; ok && d["stopLevel"] != nil {
-				v := num(d, "stopLevel")
-				x.Stop = &v
+		// The fields sit at the top level (as TradeLab read them) or, with
+		// detailed=true, also under details: read either.
+		d, _ := a["details"].(map[string]any)
+		pick := func(k string) (any, bool) {
+			if v, ok := a[k]; ok && v != nil {
+				return v, true
 			}
-			if _, ok := d["profitLevel"]; ok && d["profitLevel"] != nil {
-				v := num(d, "profitLevel")
-				x.Profit = &v
+			if v, ok := d[k]; ok && v != nil {
+				return v, true
 			}
-			if acts, ok := d["actions"].([]any); ok {
-				for _, ai := range acts {
-					if am, ok := ai.(map[string]any); ok {
-						x.Actions = append(x.Actions, str(am, "actionType"))
-						if id := str(am, "affectedDealId"); id != "" {
-							x.Affected = append(x.Affected, id)
-						}
+			return nil, false
+		}
+		if v, ok := pick("direction"); ok {
+			x.Direction = fmt.Sprint(v)
+		}
+		for k, dst := range map[string]*float64{"size": &x.Size, "level": &x.Level} {
+			if v, ok := pick(k); ok {
+				*dst = num(map[string]any{k: v}, k)
+			}
+		}
+		if v, ok := pick("stopLevel"); ok {
+			f := num(map[string]any{"v": v}, "v")
+			x.Stop = &f
+		}
+		if v, ok := pick("profitLevel"); ok {
+			f := num(map[string]any{"v": v}, "v")
+			x.Profit = &f
+		}
+		if acts, ok := d["actions"].([]any); ok {
+			for _, ai := range acts {
+				if am, ok := ai.(map[string]any); ok {
+					x.Actions = append(x.Actions, str(am, "actionType"))
+					if id := str(am, "affectedDealId"); id != "" {
+						x.Affected = append(x.Affected, id)
 					}
 				}
 			}
