@@ -169,7 +169,11 @@ confirmation said WAIT) becomes a candidate: `waiting_for_price` ->
 `under_review` (fresh CONFIRM / WAIT / INVALIDATE by the owning team's
 confirmation agent) -> Risk Engine -> Execution Service. Candidates expire
 after 4 hours or 8 reviews; every state change is kept in the candidate's
-history. ChatGPT's `propose_trade` enters as the `chatgpt` contender of the
+history. The autopilot's own candidates enter only inside the entry window:
+when it closes (11:00 Mexico City, and the Friday cut-off) the waiting ones
+are cancelled, and their paper trades with them. ChatGPT's setups and rounds
+the owner asked for from the chat keep the owner's exception: they may enter
+during broker hours until their own expiry. ChatGPT's `propose_trade` enters as the `chatgpt` contender of the
 next round and follows the same path; it is never executed directly.
 Paper trades wait for their entry range the same way.
 

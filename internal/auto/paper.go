@@ -189,9 +189,29 @@ func (e *Engine) enterWaiting(ctx context.Context, b brokers.Client, waiting []*
 		}
 	}
 	rechecks := 0
+	var pol Policy
+	if len(waiting) > 0 {
+		pol, _ = loadPolicy(ctx, e.Store, waiting[0].UserID)
+	}
+	rounds := map[string]*store.Round{}
+	roundOf := func(id string) *store.Round {
+		if r, ok := rounds[id]; ok {
+			return r
+		}
+		r, _ := e.Store.Round(ctx, id)
+		rounds[id] = r
+		return r
+	}
 	for _, p := range waiting {
 		if p.HoldUntil != nil && !now.Before(*p.HoldUntil) {
 			p.PaperStatus, p.ExitReason, p.HoldUntil = "missed", "entry range not reached in time", nil
+			_ = e.Store.SaveProposal(ctx, p)
+			continue
+		}
+		// Paper follows the live rule: the autopilot's own setups don't enter
+		// once the entry window has closed.
+		if pol.Timezone != "" && !pol.InEntryWindow(now) && !ownerAsked(p.Team, roundOf(p.RoundID)) {
+			p.PaperStatus, p.ExitReason, p.HoldUntil = "missed", "entry window closed", nil
 			_ = e.Store.SaveProposal(ctx, p)
 			continue
 		}

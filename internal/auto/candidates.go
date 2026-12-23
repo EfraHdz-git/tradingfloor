@@ -106,6 +106,13 @@ func (e *Engine) liveOrCandidate(ctx context.Context, uid string, b brokers.Clie
 	r.LiveStatus, r.LiveNote = "candidate", c.Status+" ("+c.ID+")"
 }
 
+// ownerAsked: a setup the owner sent from ChatGPT, or one from a round the
+// owner asked for from the chat; these may enter outside the entry window
+// (broker hours only), decided 2026-12-21.
+func ownerAsked(team string, r *store.Round) bool {
+	return team == ChatGPTTeam || (r != nil && r.Trigger == "chatgpt")
+}
+
 // CandidateReport says what one pass over due candidates did.
 type CandidateReport struct {
 	Checked, Reviewed, Executed, Expired, Invalidated int
@@ -160,6 +167,13 @@ func (e *Engine) processCandidate(ctx context.Context, c *store.Candidate, now t
 	}
 	if st.Mode != ModeLive {
 		return finish(CandCancelled, "autopilot is no longer LIVE")
+	}
+	// The autopilot's own setups enter only inside the entry window (Friday's
+	// cut-off included); ChatGPT's setups and rounds asked for from the chat
+	// keep the owner's exception and run until their own expiry.
+	if pol, err := loadPolicy(ctx, e.Store, c.UserID); err == nil && !ownerAsked(c.Team, r) && !pol.InEntryWindow(now) {
+		return finish(CandCancelled, fmt.Sprintf("entry window closed (new autopilot trades only %s-%s %s)",
+			pol.EntryWindowStart, pol.EntryWindowEnd, pol.Timezone))
 	}
 	b, err := e.Brokers.For(ctx, c.UserID)
 	if err != nil {

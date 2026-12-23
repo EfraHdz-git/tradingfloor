@@ -752,3 +752,45 @@ func TestPaperWaitNeedsAFreshConfirmation(t *testing.T) {
 		t.Fatalf("re-check asked %v, %d open", asked, len(got))
 	}
 }
+
+func TestTeamSetupsStopAtTheEntryWindowChatGPTsDont(t *testing.T) {
+	ctx := context.Background()
+	x, eb := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	b := &seasonBroker{execBroker: *eb}
+	e := &Engine{Store: st, Brokers: oneBroker{b}, AI: ai.NewGateway(&scripted{name: "google"}, &scripted{name: "openai"},
+		&scripted{name: "anthropic"}), Exec: x}
+	after := time.Date(2026, 12, 22, 17, 30, 0, 0, time.UTC) // 11:30 Mexico City: past the 22:00-11:00 window, broker open
+	e.Now = func() time.Time { return after }
+	_ = st.PutSetting(ctx, user.ID, "autopilot_state", State{Mode: ModeLive})
+	_ = st.PutSetting(ctx, user.ID, "autopilot_policy", testPolicy())
+	mk := func(team, trigger string) *store.Candidate {
+		r := &store.Round{UserID: user.ID, Season: 1, Epic: "GOLD", Trigger: trigger, Status: "decided", WinnerTeam: team,
+			Labels: map[string]string{}}
+		if err := st.SaveRound(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		next := after.Add(-time.Minute)
+		c := &store.Candidate{UserID: user.ID, Source: "round", Epic: "GOLD", Direction: "BUY", EntryMin: 2640, EntryMax: 2660,
+			Stop: 2630, Target: 2690, MaxReviews: 8, ExpiresAt: after.Add(2 * time.Hour), RoundID: r.ID, Team: team, NextAt: &next}
+		c.Log(after.Add(-time.Hour), CandWaitingPrice, "waiting")
+		if err := st.CreateCandidate(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	team := mk("gemini", "screener")
+	asked := mk("openai", "chatgpt") // a round the owner asked for from the chat
+	b.markets["GOLD"].Bid, b.markets["GOLD"].Offer = 2649.7, 2650 // in range
+	e.ProcessCandidates(ctx)
+	team, _ = st.Candidate(ctx, team.ID)
+	if team.Status != CandCancelled || !strings.Contains(team.LastReason, "entry window closed") {
+		t.Fatalf("the autopilot's own setup after 11:00: %s %q", team.Status, team.LastReason)
+	}
+	asked, _ = st.Candidate(ctx, asked.ID)
+	if asked.Status == CandCancelled {
+		t.Fatalf("a setup from a round the owner asked for was cancelled: %q", asked.LastReason)
+	}
+}
