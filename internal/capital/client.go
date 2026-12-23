@@ -466,19 +466,20 @@ func num(m map[string]any, keys ...string) float64 {
 // own actions on the platform or API, SYSTEM, SL/TP when a stop or target
 // closed it, DEALER).
 type Activity struct {
-	DateUTC   string   `json:"date_utc"`
-	Epic      string   `json:"epic"`
-	DealID    string   `json:"deal_id"`
-	Source    string   `json:"source"`
-	Type      string   `json:"type"`
-	Status    string   `json:"status"`
-	Direction string   `json:"direction,omitempty"`
-	Size      float64  `json:"size,omitempty"`
-	Level     float64  `json:"level,omitempty"`
-	Stop      *float64 `json:"stop_level,omitempty"`
-	Profit    *float64 `json:"profit_level,omitempty"`
-	Actions   []string `json:"actions,omitempty"`  // POSITION_OPENED, POSITION_CLOSED, STOP_LOSS_AMENDED...
-	Affected  []string `json:"affected,omitempty"` // the deal ids the actions touched
+	DateUTC   string         `json:"date_utc"`
+	Epic      string         `json:"epic"`
+	DealID    string         `json:"deal_id"`
+	Source    string         `json:"source"`
+	Type      string         `json:"type"`
+	Status    string         `json:"status"`
+	Direction string         `json:"direction,omitempty"`
+	Size      float64        `json:"size,omitempty"`
+	Level     float64        `json:"level,omitempty"`
+	Stop      *float64       `json:"stop_level,omitempty"`
+	Profit    *float64       `json:"profit_level,omitempty"`
+	Actions   []string       `json:"actions,omitempty"`  // POSITION_OPENED, POSITION_CLOSED, STOP_LOSS_AMENDED...
+	Affected  []string       `json:"affected,omitempty"` // the deal ids the actions touched
+	Raw       map[string]any `json:"-"`                  // as the broker sent it, for diagnosis
 }
 
 // Activity returns the account's activity history between from and to (at
@@ -495,7 +496,7 @@ func (c *Client) Activity(ctx context.Context, from, to time.Time) ([]Activity, 
 	out := make([]Activity, 0, len(r.Activities))
 	for _, a := range r.Activities {
 		x := Activity{DateUTC: str(a, "dateUTC", "dateUtc", "date"), Epic: str(a, "epic"), DealID: str(a, "dealId"),
-			Source: str(a, "source"), Type: str(a, "type"), Status: str(a, "status")}
+			Source: str(a, "source"), Type: str(a, "type"), Status: str(a, "status"), Raw: a}
 		if d, ok := a["details"].(map[string]any); ok {
 			x.Direction, x.Size, x.Level = str(d, "direction"), num(d, "size"), num(d, "level")
 			if _, ok := d["stopLevel"]; ok && d["stopLevel"] != nil {

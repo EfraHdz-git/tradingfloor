@@ -26,7 +26,8 @@ type HumanReport struct {
 	Seen, New, Updated, Closed int
 	Errors                     []string
 	// What the broker's history held, for diagnosis: activity count by kind.
-	Activities map[string]int `json:",omitempty"`
+	Activities map[string]int   `json:",omitempty"`
+	Samples    []map[string]any `json:",omitempty"` // one raw entry per kind
 }
 
 const humanLookback = 3 * 24 * time.Hour
@@ -102,7 +103,11 @@ func (e *Engine) reconcileHuman(ctx context.Context, uid string, b brokers.Clien
 	rep.Activities = map[string]int{}
 	for i := range acts {
 		a := acts[i]
-		rep.Activities[a.Type+"/"+a.Status+"/"+strings.Join(a.Actions, "+")]++
+		k := a.Type + "/" + a.Status + "/" + strings.Join(a.Actions, "+")
+		if rep.Activities[k] == 0 && a.Raw != nil {
+			rep.Samples = append(rep.Samples, a.Raw)
+		}
+		rep.Activities[k]++
 		if a.Status != "" && !strings.EqualFold(a.Status, "ACCEPTED") {
 			continue
 		}
