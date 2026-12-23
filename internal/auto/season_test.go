@@ -639,3 +639,64 @@ func TestReadinessStatesEachProposalsWatchWindow(t *testing.T) {
 		t.Fatalf("chatgpt: %s", got)
 	}
 }
+
+func TestSimpleRuleCompetesBlindButOnlyOnPaper(t *testing.T) {
+	ctx := context.Background()
+	x, eb := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	b := &seasonBroker{execBroker: *eb}
+	g, o, a := &scripted{name: "google"}, &scripted{name: "openai"}, &scripted{name: "anthropic"}
+	e := &Engine{Store: st, Brokers: oneBroker{b}, AI: ai.NewGateway(g, o, a), Exec: x}
+	season := Season{Number: 1, StartedAt: time.Now().Add(-time.Hour), Seed: "openai"}
+	picked := false
+	for i := 0; i < 12 && !picked; i++ {
+		opensBefore := b.opens
+		r, err := e.RunRound(ctx, user.ID, b, testPolicy(), State{Mode: ModeLive}, DefaultLineup(), season,
+			Hit{Epic: "GOLD", Reason: "range expansion through the hourly swing high", Trigger: "screener", Direction: "BUY"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, team := range r.Labels {
+			found = found || team == BaselineRule
+		}
+		if !found {
+			t.Fatalf("the rule has no blind label: %v", r.Labels)
+		}
+		if r.WinnerTeam == BaselineRule {
+			picked = true
+			if b.opens != opensBefore || !strings.Contains(r.LiveNote, "shadow") {
+				t.Fatalf("a shadow pick went live: opens %d->%d, %q", opensBefore, b.opens, r.LiveNote)
+			}
+		}
+		ps, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID})
+		kinds := map[string]int{}
+		for _, p := range ps {
+			kinds[p.Kind]++
+		}
+		if kinds[store.KindRule] != 1 || kinds[store.KindRuleConfirmed] != 1 || kinds[store.KindRuleManaged] != 1 {
+			t.Fatalf("rule study versions: %v", kinds)
+		}
+	}
+	if !picked {
+		t.Fatal("the committee never picked the rule in 12 rounds (the test committee picks the last BUY label)")
+	}
+	// Judges and committees never see that it's a rule.
+	for _, ps := range [][]string{g.prompts, o.prompts, a.prompts} {
+		for _, pr := range ps {
+			if i := strings.Index(pr, "Proposals:"); i >= 0 && regexp.MustCompile(`(?i)baseline|screener rule`).MatchString(pr[i:]) {
+				t.Fatal("the rule's identity leaked to a judge or the committee")
+			}
+		}
+	}
+	_ = st.PutSetting(ctx, user.ID, "autopilot_season", season)
+	lb, err := e.Leaderboard(ctx, user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lb.RuleStudy == nil || lb.RuleStudy.CommitteePicks < 1 || lb.RuleStudy.CommitteeShown < 1 {
+		t.Fatalf("rule study %+v", lb.RuleStudy)
+	}
+}

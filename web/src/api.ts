@@ -102,4 +102,5 @@ export const teamColor = (t: string) =>
 
 export const teamName = (t: string) =>
   ({ gemini: "Gemini", openai: "OpenAI", anthropic: "Anthropic", chatgpt: "ChatGPT", manual: "You",
-    "baseline-rule": "Simple rule", "baseline-random": "Coin flip" } as Record<string, string>)[t] ?? t;
+    "baseline-rule": "Simple rule", "baseline-random": "Coin flip", "baseline-rule+check": "Rule + AI check",
+    "baseline-rule+manager": "Rule + AI manager" } as Record<string, string>)[t] ?? t;

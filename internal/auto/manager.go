@@ -199,6 +199,10 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 	if err != nil {
 		return 0, 0, []string{err.Error()}
 	}
+	// the simple rule's managed copies, each managed by its study team's manager
+	if rm, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, PaperStatus: "open", Kind: store.KindRuleManaged}); err == nil {
+		open = append(open, rm...)
+	}
 	teams := map[string]Team{}
 	for _, t := range l.Teams {
 		teams[t.Name] = t
@@ -221,7 +225,7 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 		if n >= managerPerPass {
 			break
 		}
-		t, ok := teams[p.Team]
+		t, ok := teams[managingTeam(p)]
 		if !ok || !e.AI.Has(t.Manager.Provider) {
 			continue
 		}
@@ -342,9 +346,15 @@ func (e *Engine) askManager(ctx context.Context, uid string, r ai.Route, b broke
 			FridayClose(e.now()).Sub(e.now()).Round(time.Minute))
 	}
 	snap := shadow.MarketSnapshot(ctx, b, e.Intel, m, e.now())
-	res, err := e.AI.Call(ctx, r, ai.Request{Essential: true, Agent: p.Team + ":manager", Trace: p.RoundID, System: managerSystem, Prompt: snap + pos, Schema: managerSchema, MaxTokens: 4000,
+	// The rule study's copy is paper only: its manager calls stay within budgets
+	// and are recorded apart from the team's own management.
+	agent, essential := p.Team+":manager", true
+	if p.Kind == store.KindRuleManaged {
+		agent, essential = managingTeam(p)+":rule_manager", false
+	}
+	res, err := e.AI.Call(ctx, r, ai.Request{Essential: essential, Agent: agent, Trace: p.RoundID, System: managerSystem, Prompt: snap + pos, Schema: managerSchema, MaxTokens: 4000,
 		Timeout: 90 * time.Second})
-	e.record(ctx, uid, p.RoundID, p.Team+":manager", p.Epic, res, err)
+	e.record(ctx, uid, p.RoundID, agent, p.Epic, res, err)
 	if err != nil {
 		return res, d, err
 	}
@@ -352,6 +362,19 @@ func (e *Engine) askManager(ctx context.Context, uid string, r ai.Route, b broke
 		return res, d, err
 	}
 	return res, d, nil
+}
+
+// managingTeam is the team whose manager manages a position: its own team,
+// or for the simple rule's managed copy, the round's study team.
+func managingTeam(p *store.Proposal) string {
+	if p.Kind != store.KindRuleManaged {
+		return p.Team
+	}
+	var d struct {
+		Team string `json:"study_team"`
+	}
+	_ = json.Unmarshal(p.Detail, &d)
+	return d.Team
 }
 
 // managerRecord tells a team's manager how its past interventions compared

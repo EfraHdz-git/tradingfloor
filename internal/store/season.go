@@ -95,6 +95,10 @@ const (
 	// trade if it had to. Paper only, never judged or traded live; it
 	// measures the team's trading skill on the rounds it sits out.
 	KindForced = "forced"
+	// The simple rule's study: its idea as an AI confirmer adjusted it, and
+	// a copy an AI manager manages (the rule's own trade stays untouched).
+	KindRuleConfirmed = "rule_confirmed"
+	KindRuleManaged   = "rule_managed"
 )
 
 func jsonOr(b json.RawMessage, def string) string {

@@ -78,13 +78,22 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 			}
 		case store.KindRule, store.KindRandom:
 			kind = "benchmark"
+		case store.KindRuleConfirmed, store.KindRuleManaged:
+			kind = "benchmark" // the rule's AI-checked and AI-managed versions
 		default:
 			continue
 		}
 		if sc.Since.IsZero() || p.CreatedAt.Before(sc.Since) {
 			sc.Since = p.CreatedAt
 		}
-		c := card(p.Team, kind)
+		team := p.Team
+		switch p.Kind {
+		case store.KindRuleConfirmed:
+			team = BaselineRule + "+check"
+		case store.KindRuleManaged:
+			team = BaselineRule + "+manager"
+		}
+		c := card(team, kind)
 		if p.Winner {
 			c.Picked++
 		}

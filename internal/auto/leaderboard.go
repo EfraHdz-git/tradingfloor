@@ -92,6 +92,8 @@ type Leaderboard struct {
 	// Evaluations are mean rubric scores (1-5) per team from cross-provider evaluators.
 	Evaluations map[string]map[string]float64 `json:"evaluations,omitempty"`
 	Evaluated   map[string]int                `json:"evaluated_decisions,omitempty"`
+	// RuleStudy: the simple rule as a shadow contender, and its AI-checked and AI-managed versions.
+	RuleStudy *RuleStudy `json:"rule_study,omitempty"`
 }
 
 // BaselineStats are a baseline's paper results.
@@ -329,6 +331,7 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 	}
 	lb.Champion = champ
 	lb.Baselines = baselineStats(base)
+	lb.RuleStudy = ruleStudyStats(all, rounds)
 	lb.Roles = e.roleStats(ctx, uid, s, all)
 	lb.Evaluations, lb.Evaluated, _ = e.Store.EvaluationAverages(ctx, uid, s.StartedAt)
 

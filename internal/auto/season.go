@@ -710,6 +710,9 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 // openPaper opens a paper trade at the live bid/offer, or marks it missed
 // when the price is outside its entry range.
 func openPaper(p *store.Proposal, q *capital.Quote, qerr error, now time.Time) {
+	if p.Action == "NONE" {
+		return // a version that decided not to trade
+	}
 	if qerr != nil || q == nil {
 		p.PaperStatus, p.ExitReason = "missed", "no quote"
 		return
@@ -817,6 +820,8 @@ func decisionKind(winner *store.Proposal, r *store.Round) string {
 		return "NONE"
 	case winner.Action == "NONE":
 		return "NO_TRADE"
+	case winner.Team == BaselineRule:
+		return "SHADOW" // the simple rule won: paper only
 	case r.LiveStatus == "candidate":
 		return "WAIT"
 	}
@@ -941,6 +946,16 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	if cand != nil {
 		contenders = append(contenders, ChatGPTTeam)
 	}
+	// The simple rule competes blind too, as a shadow contender (paper only):
+	// would the committee pick it, and does AI improve it?
+	base := e.baselines(ctx, b, r, uid, h, m)
+	var ruleP *store.Proposal
+	for _, x := range base {
+		if x.Kind == store.KindRule {
+			ruleP = x
+			contenders = append(contenders, BaselineRule)
+		}
+	}
 	// Random blind labels.
 	for i := len(contenders) - 1; i > 0; i-- {
 		j := randInt(i + 1)
@@ -954,6 +969,9 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	}
 	if err := e.Store.SaveRound(ctx, r); err != nil {
 		return nil, err
+	}
+	for _, x := range base {
+		x.RoundID = r.ID // built before the round had its id
 	}
 	e.live("round.started", map[string]any{"round_id": r.ID, "epic": r.Epic, "trigger": r.Trigger, "teams": contenders})
 
@@ -999,11 +1017,19 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 			answers = append(answers, p)
 		}
 	}
+	if ruleP != nil {
+		ruleP.Label = label[BaselineRule]
+		ruleP.Confidence = 0.5
+		ruleP.Thesis = "Momentum setup in the direction of the move: " + h.Reason
+		answers = append(answers, ruleP)
+		sort.Slice(answers, func(i, j int) bool { return answers[i].Label < answers[j].Label })
+	}
+	ruleStudy := e.ruleStudy(ctx, uid, r, l, ruleP, snap, m)
 
 	// Blind cross-judging: each team's judge grades the other teams' answers.
 	scores := map[string][]float64{}
 	judgeDetail := map[string]any{}
-	if len(trading) > 0 {
+	if len(trading) > 0 || ruleP != nil {
 		for _, t := range l.Teams {
 			if !e.AI.Has(t.Judge.Provider) {
 				continue
@@ -1072,7 +1098,7 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	var winner *store.Proposal
 	deciderProvider := ""
 	panel := l.Committees
-	if len(trading) > 0 && len(panel) > 0 {
+	if (len(trading) > 0 || ruleP != nil) && len(panel) > 0 {
 		labels := make([]string, len(answers))
 		for i, p := range answers {
 			labels[i] = p.Label
@@ -1175,7 +1201,8 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 			extra = append(extra, o)
 		}
 	}
-	extra = append(extra, e.baselines(ctx, b, r, uid, h, m)...)
+	extra = append(extra, base...)
+	extra = append(extra, ruleStudy...)
 	for _, p := range append(append([]*store.Proposal{}, trading...), extra...) {
 		openPaper(p, q, qerr, now)
 	}
@@ -1237,6 +1264,8 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		r.LiveNote = "no proposal chosen"
 	case winner.Action == "NONE":
 		r.LiveNote = winner.Team + "'s decision not to trade was chosen"
+	case winner.Team == BaselineRule:
+		r.LiveNote = "the simple rule's idea was chosen (shadow contender: paper only)"
 	case st.Mode != ModeLive:
 		r.LiveNote = "paper mode"
 	default:
