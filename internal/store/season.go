@@ -28,6 +28,7 @@ type Round struct {
 	LivePnL      *float64          `json:"live_pnl,omitempty"`
 	LiveR        *float64          `json:"live_r,omitempty"`
 	LiveClosedAt *time.Time        `json:"live_closed_at,omitempty"`
+	LiveAttempt  string            `json:"-"` // a later try of the round's order (not stored)
 	CostUSD      float64           `json:"cost_usd"`
 	CreatedAt    time.Time         `json:"created_at"`
 	UpdatedAt    time.Time         `json:"updated_at"`

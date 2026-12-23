@@ -3,6 +3,7 @@ package auto
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -78,29 +79,52 @@ func (e *Engine) UpdateRegimes(ctx context.Context, uid string, b brokers.Client
 	var cur Regimes
 	_, _ = e.Store.Setting(ctx, uid, "autopilot_regime", &cur)
 	now := e.now().UTC()
-	route := l.Regime
+	routes := []ai.Route{l.Regime}
 	if len(l.Regimes) > 0 {
-		route = l.Regimes[int(now.Unix()/int64(regimeEvery.Seconds()))%len(l.Regimes)] // rotate providers per 4-hour slot
+		// rotate providers per 4-hour slot; the others stand by if this one is out of budget
+		first := int(now.Unix()/int64(regimeEvery.Seconds())) % len(l.Regimes)
+		routes = nil
+		for i := range l.Regimes {
+			routes = append(routes, l.Regimes[(first+i)%len(l.Regimes)])
+		}
 	}
-	if now.Sub(cur.At) < regimeEvery-time.Minute || !e.AI.Has(route.Provider) {
+	if now.Sub(cur.At) < regimeEvery-time.Minute {
 		return 0, nil
 	}
 	text, markets := regimeSummary(ctx, b, pol.Markets)
 	if len(markets) == 0 {
 		return 0, nil
 	}
-	res, err := e.AI.Call(ctx, route, ai.Request{Agent: "regime", System: regimeSystem, Prompt: text,
-		Schema: regimeSchema(markets), MaxTokens: 6000, Timeout: 3 * time.Minute})
-	e.record(ctx, uid, "", "regime", "", res, err)
+	var res *ai.Result
+	var err error
+	var route ai.Route
+	var cost float64
+	for _, route = range routes {
+		if !e.AI.Has(route.Provider) {
+			continue
+		}
+		res, err = e.AI.Call(ctx, route, ai.Request{Agent: "regime", System: regimeSystem, Prompt: text,
+			Schema: regimeSchema(markets), MaxTokens: 16000, Timeout: 3 * time.Minute})
+		e.record(ctx, uid, "", "regime", "", res, err)
+		if res != nil {
+			cost += res.CostUSD
+		}
+		if err == nil || !errors.Is(err, ai.ErrBudget) {
+			break
+		}
+	}
+	if res == nil {
+		return cost, err
+	}
 	if err != nil {
-		return res.CostUSD, err
+		return cost, err
 	}
 	var out Regimes
 	if err := json.Unmarshal(res.JSON, &out); err != nil {
-		return res.CostUSD, err
+		return cost, err
 	}
 	out.At, out.Model = now, route.Provider+"/"+route.Model
-	return res.CostUSD, e.Store.PutSetting(ctx, uid, "autopilot_regime", out)
+	return cost, e.Store.PutSetting(ctx, uid, "autopilot_regime", out)
 }
 
 // regimeLine is the desk's view of one market for the snapshot.

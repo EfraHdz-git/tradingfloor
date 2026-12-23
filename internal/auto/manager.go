@@ -314,9 +314,18 @@ func (e *Engine) askManager(ctx context.Context, uid string, r ai.Route, b broke
 	if live {
 		kind = "live position (real money)"
 	}
-	pos := fmt.Sprintf("\n\nYour %s: %s %s from %s. Stop %s (initially %s), target %s. Exit price now %s: %.0f%% of the way to "+
-		"the target, %+.2fR. Held %s, %s.\nWhy it was opened: %s\n", kind, p.Action, p.Epic, num(p.Entry), num(p.Stop),
-		num(initialStop(p)), num(p.Target), num(exitPx), prog*100, rNow, held, left, p.Thesis)
+	side := "BID (a long closes at the bid)"
+	if p.Action == "SELL" {
+		side = "OFFER (a short closes at the offer)"
+	}
+	pos := fmt.Sprintf("\n\nYour %s: %s %s from %s. Stop %s (initially %s), target %s. Held %s, %s.\n"+
+		"CLOSING NOW would fill at about %s, the %s: %+.2fR (computed for you; use these numbers, not the bid or offer "+
+		"in the snapshot, and don't compute R yourself). That is %.0f%% of the way to the target.\nWhy it was opened: %s\n",
+		kind, p.Action, p.Epic, num(p.Entry), num(p.Stop), num(initialStop(p)), num(p.Target), held, left,
+		num(exitPx), side, rNow, prog*100, p.Thesis)
+	if rec := e.managerRecord(ctx, uid, p.Team); rec != "" {
+		pos += rec
+	}
 	funding := m.FundingLongPct
 	if p.Action == "SELL" {
 		funding = m.FundingShortPct
@@ -343,6 +352,37 @@ func (e *Engine) askManager(ctx context.Context, uid string, r ai.Route, b broke
 		return res, d, err
 	}
 	return res, d, nil
+}
+
+// managerRecord tells a team's manager how its past interventions compared
+// with leaving the trade alone (each team trade has an untouched twin).
+func (e *Engine) managerRecord(ctx context.Context, uid, team string) string {
+	ps, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, PaperStatus: "closed"})
+	if err != nil {
+		return ""
+	}
+	twins := map[string]*store.Proposal{}
+	for _, p := range ps {
+		if p.Kind == store.KindUnmanaged && p.Team == team && p.R != nil {
+			twins[p.RoundID] = p
+		}
+	}
+	var n int
+	var diff float64
+	for _, p := range ps {
+		if p.Kind != store.KindTeam || p.Team != team || p.R == nil {
+			continue
+		}
+		if u := twins[p.RoundID]; u != nil && math.Abs(*p.R-*u.R) > 0.01 {
+			n++
+			diff += *p.R - *u.R
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("YOUR RECORD: on the %d closed trades where your actions changed the outcome, the result was %+.2fR "+
+		"against leaving the trade untouched (original stop and target).\n", n, diff)
 }
 
 // applyManager applies a valid decision to the paper position and, for the

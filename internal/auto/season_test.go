@@ -481,10 +481,22 @@ func TestChatGPTSetupCompetesThenWaitsForEntry(t *testing.T) {
 	if c.Status != CandWaitingPrice || c.RoundID != r.ID {
 		t.Fatalf("candidate %s %s", c.Status, c.LastReason)
 	}
-	// Price pulls back into 2640-2642: re-confirmed, risk-checked, executed once.
+	// The price is in the range at the re-check but has left it when the
+	// order goes out: a market condition, so the idea waits again.
 	b.markets["GOLD"].Bid, b.markets["GOLD"].Offer = 2641, 2641.3
-	b.quotes["GOLD"].Bid, b.quotes["GOLD"].Offer = 2641, 2641.3
+	b.quotes["GOLD"].Bid, b.quotes["GOLD"].Offer = 2646, 2646.3
 	e.Now = func() time.Time { return base.Add(2 * time.Minute) }
+	if rep := e.ProcessCandidates(ctx); b.opens != 0 || rep.Executed != 0 {
+		t.Fatalf("an out-of-range order was sent: %+v opens %d", rep, b.opens)
+	}
+	c, _ = st.Candidate(ctx, c.ID)
+	if c.Status != CandWaitingPrice {
+		t.Fatalf("after the price moved away: %s %s", c.Status, c.LastReason)
+	}
+	// Price pulls back into 2640-2642: re-confirmed, risk-checked, executed once
+	// (a new attempt, so the first try's idempotency key doesn't block it).
+	b.quotes["GOLD"].Bid, b.quotes["GOLD"].Offer = 2641, 2641.3
+	e.Now = func() time.Time { return base.Add(4 * time.Minute) }
 	rep := e.ProcessCandidates(ctx)
 	if len(rep.Errors) > 0 || rep.Executed != 1 || b.opens != 1 {
 		t.Fatalf("candidates %+v opens %d", rep, b.opens)

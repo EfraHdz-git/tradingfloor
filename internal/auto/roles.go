@@ -20,7 +20,9 @@ type RoleStats struct {
 
 	Calls        int     `json:"calls"`
 	SchemaOKPct  float64 `json:"schema_ok_pct"`
-	ErrorPct     float64 `json:"error_pct"`
+	ErrorPct     float64 `json:"error_pct"`            // provider errors, schema failures, timeouts
+	BudgetPct    float64 `json:"budget_blocked_pct"`   // refused because a budget was spent
+	SecurityPct  float64 `json:"security_blocked_pct"` // stopped by Model Armor (or screening unavailable)
 	CostUSD      float64 `json:"cost_usd"`
 	CostPerCall  float64 `json:"cost_per_call_usd"`
 	LatencyP50Ms int64   `json:"latency_p50_ms"`
@@ -88,7 +90,7 @@ func (e *Engine) roleStats(ctx context.Context, uid string, s Season, props []*s
 	lat := map[roleKey][]int64{}
 	reason := map[roleKey]int{}
 	ok := map[roleKey]int{}
-	errs := map[roleKey]int{}
+	errs, budget, security := map[roleKey]int{}, map[roleKey]int{}, map[roleKey]int{}
 	who := map[string]roleKey{} // round|team|role -> the route that played it
 	verdicts := map[string]string{}
 	for _, d := range decs {
@@ -108,7 +110,13 @@ func (e *Engine) roleStats(ctx context.Context, uid string, s Season, props []*s
 		if d.SchemaStatus == "PASS" {
 			ok[k]++
 		}
-		if d.Status != "ok" {
+		switch d.Status {
+		case "ok":
+		case "blocked":
+			budget[k]++
+		case "security_blocked":
+			security[k]++
+		default:
 			errs[k]++
 		}
 		who[d.CandidateID+"|"+d.Team+"|"+d.Role] = k
@@ -249,6 +257,8 @@ func (e *Engine) roleStats(ctx context.Context, uid string, s Season, props []*s
 		if a.Calls > 0 {
 			a.SchemaOKPct = round(100*float64(ok[k])/float64(a.Calls), 1)
 			a.ErrorPct = round(100*float64(errs[k])/float64(a.Calls), 1)
+			a.BudgetPct = round(100*float64(budget[k])/float64(a.Calls), 1)
+			a.SecurityPct = round(100*float64(security[k])/float64(a.Calls), 1)
 			a.CostPerCall = round(a.CostUSD/float64(a.Calls), 5)
 			a.AvgReasonTok = round(float64(reason[k])/float64(a.Calls), 0)
 		}

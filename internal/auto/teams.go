@@ -89,7 +89,7 @@ func DefaultLineup() Lineup {
 }
 
 // PromptVersion is recorded with every decision so results stay comparable.
-const PromptVersion = "v2.8"
+const PromptVersion = "v2.9"
 
 func strict(props map[string]any) map[string]any {
 	req := make([]string, 0, len(props))

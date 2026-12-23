@@ -66,8 +66,11 @@ func (e *Engine) liveOrCandidate(ctx context.Context, uid string, b brokers.Clie
 		_, ok = inRange(w.Action, q.Bid, q.Offer, w.EntryMin, w.EntryMax)
 	}
 	if ok && waitMin == 0 {
-		e.goLive(ctx, uid, b, pol, r, w)
-		return
+		e.goLive(ctx, uid, b, pol, r, w, "")
+		if r.LiveStatus != LiveOutsideEntry {
+			return
+		}
+		// the price moved away while the order was prepared: wait for it as a candidate
 	}
 	now := e.now().UTC()
 	c := &store.Candidate{UserID: uid, Source: "round", Epic: w.Epic, Direction: w.Action, EntryMin: w.EntryMin,
@@ -250,9 +253,16 @@ func (e *Engine) processCandidate(ctx context.Context, c *store.Candidate, now t
 	if err != nil {
 		return err
 	}
-	e.goLive(ctx, c.UserID, b, pol, r, &live)
+	e.goLive(ctx, c.UserID, b, pol, r, &live, fmt.Sprintf(":cand:%s:%d", c.ID, c.Reviews))
 	if err := e.Store.SaveRound(ctx, r); err != nil {
 		return err
+	}
+	if r.LiveStatus == LiveOutsideEntry {
+		// still valid, the price just moved: back to waiting for it
+		next := now.Add(time.Minute)
+		c.NextAt = &next
+		c.Log(now, CandWaitingPrice, "the price left the entry range before the order went out; waiting for it again")
+		return e.Store.UpdateCandidate(ctx, c)
 	}
 	status := map[string]string{"open": CandOpen, "awaiting_approval": CandAwaiting, "refused": CandRefused}[r.LiveStatus]
 	if status == "" {

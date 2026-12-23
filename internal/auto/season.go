@@ -1236,6 +1236,9 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	return r, nil
 }
 
+// LiveOutsideEntry: the price left the entry range before the order went out.
+const LiveOutsideEntry = "outside_entry"
+
 // OverrideAction is the approval that lets one autopilot trade exceed the
 // margin or daily-loss limit. Normal trades never ask.
 const OverrideAction = "autopilot_override"
@@ -1245,7 +1248,11 @@ type overrideData struct {
 	Exceptions []string `json:"exceptions"`
 }
 
-func (e *Engine) goLive(ctx context.Context, uid string, b brokers.Client, pol Policy, r *store.Round, w *store.Proposal) {
+// goLive sends a round winner to the Risk Engine and the Execution Service.
+// attempt distinguishes later tries of the same round (a candidate's
+// re-checks) so each gets its own idempotency key.
+func (e *Engine) goLive(ctx context.Context, uid string, b brokers.Client, pol Policy, r *store.Round, w *store.Proposal, attempt string) {
+	r.LiveAttempt = attempt
 	v, err := e.liveOpen(ctx, uid, b, pol, r, w, nil)
 	if err != nil || v == nil || v.Allowed || len(v.Reasons) > 0 || len(v.Exceptions) == 0 {
 		return
@@ -1300,12 +1307,17 @@ func (e *Engine) liveOpen(ctx context.Context, uid string, b brokers.Client, pol
 		r.LiveNote = strings.Join(append(append([]string{}, v.Reasons...), v.ExceptionMsg...), "; ")
 		return v, nil
 	}
-	x, err := e.Exec.Open(ctx, b, OpenOrder{UserID: uid, Key: "round:" + r.ID, CandidateID: w.ID, Epic: w.Epic,
+	x, err := e.Exec.Open(ctx, b, OpenOrder{UserID: uid, Key: "round:" + r.ID + r.LiveAttempt, CandidateID: w.ID, Epic: w.Epic,
 		Direction: w.Action, Size: v.Size, Stop: w.Stop, Target: w.Target, EntryMin: w.EntryMin, EntryMax: w.EntryMax})
 	if err != nil {
 		r.LiveStatus, r.LiveNote = "failed", err.Error()
 		if x != nil && x.Status == ExecUnknown {
 			r.LiveStatus = "unknown"
+		}
+		// The price moved out of the range between the decision and the order:
+		// a market condition, not a failure; the idea waits for its price again.
+		if strings.Contains(err.Error(), "outside the entry range") {
+			r.LiveStatus = LiveOutsideEntry
 		}
 		return v, err
 	}
