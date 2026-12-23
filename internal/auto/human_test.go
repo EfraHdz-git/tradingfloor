@@ -50,22 +50,26 @@ func TestReconcileHuman(t *testing.T) {
 	now := time.Now().UTC()
 	at := func(h int) string { return now.Add(time.Duration(-h) * time.Hour).Format("2006-01-02T15:04:05.000") }
 	b := &humanBroker{riskBroker: *newRiskBroker()}
+	closing := map[string]any{"details": map[string]any{"openPrice": 1.0}}
+	// As Capital.com sent today's trades: POSITION entries for the opening and
+	// the close (the close carries openPrice), stop/target edits, working orders.
 	b.acts = []capital.Activity{
-		// The owner's Natural Gas short, opened and closed on Capital.com.
-		{DateUTC: at(10), Epic: "NATURALGAS", DealID: "ng1", Source: "USER", Status: "ACCEPTED", Direction: "SELL", Size: 1000,
-			Level: 4.10, Stop: fp(4.20), Actions: []string{"POSITION_OPENED"}, Affected: []string{"ng1"}},
-		{DateUTC: at(9), Epic: "NATURALGAS", DealID: "ng1", Source: "USER", Status: "ACCEPTED", Stop: fp(4.15),
-			Actions: []string{"STOP_LOSS_AMENDED"}, Affected: []string{"ng1"}},
-		{DateUTC: at(8), Epic: "NATURALGAS", DealID: "ng1c", Source: "USER", Status: "ACCEPTED", Level: 4.05,
-			Actions: []string{"POSITION_CLOSED"}, Affected: []string{"ng1"}},
-		// A USD/JPY long with no stop, closed by its target.
-		{DateUTC: at(7), Epic: "USDJPY", DealID: "uj1", Source: "USER", Status: "ACCEPTED", Direction: "BUY", Size: 5000,
-			Level: 150.00, Actions: []string{"POSITION_OPENED"}, Affected: []string{"uj1"}},
-		{DateUTC: at(6), Epic: "USDJPY", DealID: "uj1c", Source: "TP", Status: "ACCEPTED", Level: 150.20,
-			Actions: []string{"POSITION_CLOSED"}, Affected: []string{"uj1"}},
+		{DateUTC: at(10), Epic: "NATURALGAS", DealID: "ng1", Source: "USER", Type: "POSITION", Status: "ACCEPTED",
+			Direction: "SELL", Size: 1000, Level: 3.163},
+		{DateUTC: at(10), Epic: "NATURALGAS", DealID: "ng1o", Source: "USER", Type: "WORKING_ORDER", Status: "EXECUTED",
+			Direction: "SELL", Size: 1000},
+		{DateUTC: at(9), Epic: "NATURALGAS", DealID: "ng1", Source: "USER", Type: "EDIT_STOP_AND_LIMIT", Status: "ACCEPTED",
+			Direction: "SELL", Size: 1000, Level: 3.163, Stop: fp(3.1855)},
+		{DateUTC: at(8), Epic: "NATURALGAS", DealID: "ng1", Source: "USER", Type: "POSITION", Status: "ACCEPTED",
+			Direction: "BUY", Size: 1000, Level: 3.154, Stop: fp(3.1855), Raw: closing},
+		// USD/JPY with no stop, closed by its target.
+		{DateUTC: at(7), Epic: "USDJPY", DealID: "uj1", Source: "USER", Type: "POSITION", Status: "ACCEPTED",
+			Direction: "BUY", Size: 5000, Level: 161.686},
+		{DateUTC: at(6), Epic: "USDJPY", DealID: "uj1", Source: "TP", Type: "POSITION", Status: "ACCEPTED",
+			Direction: "SELL", Size: 5000, Level: 161.787, Raw: closing},
 		// The autopilot's own trade: never a human one.
-		{DateUTC: at(5), Epic: "GOLD", DealID: "ap1", Source: "USER", Status: "ACCEPTED", Direction: "BUY", Size: 0.1,
-			Level: 2650, Actions: []string{"POSITION_OPENED"}, Affected: []string{"ap1"}},
+		{DateUTC: at(5), Epic: "GOLD", DealID: "ap1", Source: "USER", Type: "POSITION", Status: "ACCEPTED",
+			Direction: "BUY", Size: 0.1, Level: 2650},
 	}
 	b.txs = []capital.Transaction{
 		{Date: at(8), Type: "TRADE", DealID: "ng1", Amount: 177.35, Currency: "MXN"},
@@ -87,8 +91,9 @@ func TestReconcileHuman(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ng.Channel != store.ChannelUnclassified || ng.Origin != "broker" || ng.Size != 1000 || ng.Stop != 4.20 ||
-		ng.PnL == nil || *ng.PnL != 177.35 || ng.R == nil || *ng.R != 0.5 || len(ng.Events) != 3 {
+	if ng.Channel != store.ChannelUnclassified || ng.Origin != "broker" || ng.Size != 1000 || ng.Stop != 3.1855 ||
+		ng.PnL == nil || *ng.PnL != 177.35 || ng.R == nil || *ng.R != 0.4 || len(ng.Events) != 3 ||
+		ng.Compliance["stop_set_after_minutes"] != 60.0 || ng.Exit != 3.154 {
 		t.Fatalf("natural gas: %+v", ng)
 	}
 	if _, err := st.HumanTradeByDeal(ctx, user.ID, "ap1"); err == nil {
@@ -118,7 +123,7 @@ func TestReconcileHuman(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if board.All.Closed != 2 || board.All.Money != 238.87 || *board.All.WinRate != 1 || board.All.CumR != 0.5 ||
+	if board.All.Closed != 2 || board.All.Money != 238.87 || *board.All.WinRate != 1 || board.All.CumR != 0.4 ||
 		len(board.Channels) != 2 || *board.All.Compliance != 0 {
 		t.Fatalf("board: %+v", board.All)
 	}

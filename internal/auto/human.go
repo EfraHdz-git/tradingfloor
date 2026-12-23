@@ -131,29 +131,24 @@ func (e *Engine) reconcileHuman(ctx context.Context, uid string, b brokers.Clien
 		if a.Status != "" && !strings.EqualFold(a.Status, "ACCEPTED") {
 			continue
 		}
-		opened, closed := has(a.Actions, "POSITION_OPENED"), has(a.Actions, "POSITION_CLOSED") || has(a.Actions, "POSITION_PARTIALLY_CLOSED")
-		switch {
-		case opened:
-			id := a.DealID
-			if len(a.Affected) > 0 {
-				id = a.Affected[0]
-			}
-			if l := get(id); l.open == nil {
+		// Capital.com's history (seen 2026-12-23): a position's opening and its
+		// close are POSITION entries under its deal id, the close carrying the
+		// opening price (openPrice) and the exit as its level; stop and target
+		// changes are EDIT_STOP_AND_LIMIT. Working orders carry another id and
+		// are skipped. Action lists, when the broker sends them, also count.
+		switch humanKind(a) {
+		case "OPENED":
+			if l := get(a.DealID); l.open == nil {
 				l.open = &acts[i]
 			}
-		case closed:
+		case "CLOSED":
 			id := a.DealID
-			if len(a.Affected) > 0 {
+			if len(a.Affected) > 0 && has(a.Actions, "POSITION_CLOSED") {
 				id = a.Affected[0]
 			}
 			get(id).closes = append(get(id).closes, a)
-		default:
-			for _, id := range append([]string{a.DealID}, a.Affected...) {
-				if id != "" {
-					get(id).other = append(get(id).other, a)
-					break
-				}
-			}
+		case "STOP/TARGET":
+			get(a.DealID).other = append(get(a.DealID).other, a)
 		}
 	}
 	// Realized money and costs per deal.
@@ -191,13 +186,18 @@ func (e *Engine) reconcileHuman(ctx context.Context, uid string, b brokers.Clien
 		}
 		o := l.open
 		h.Epic, h.Direction, h.Size, h.Entry = o.Epic, o.Direction, o.Size, o.Level
-		if o.Stop != nil {
-			h.Stop = *o.Stop
-		}
-		if o.Profit != nil {
-			h.Target = *o.Profit
-		}
 		h.OpenedAt = parseUTC(o.DateUTC, now)
+		// The first stop and target set (at the opening or soon after): R is
+		// measured against that stop, and a stop set late is noted.
+		stopDelay := -1.0
+		for _, a := range append([]capital.Activity{*o}, l.other...) {
+			if a.Stop != nil && *a.Stop > 0 && h.Stop == 0 {
+				h.Stop, stopDelay = *a.Stop, parseUTC(a.DateUTC, now).Sub(h.OpenedAt).Minutes()
+			}
+			if a.Profit != nil && *a.Profit > 0 && h.Target == 0 {
+				h.Target = *a.Profit
+			}
+		}
 		if p, ok := placed[id]; ok {
 			h.Origin, h.RequestedSize = "tradingfloor", p.Size
 			if aid, _ := p.Meta["approval"].(string); aid != "" {
@@ -239,7 +239,7 @@ func (e *Engine) reconcileHuman(ctx context.Context, uid string, b brokers.Clien
 			r := round((h.Exit-h.Entry)*sign/math.Abs(h.Entry-h.Stop), 3)
 			h.R = &r
 		}
-		h.Compliance = humanCompliance(h, pol, ref)
+		h.Compliance = humanCompliance(h, pol, ref, stopDelay)
 		if err := e.Store.SaveHumanTrade(ctx, h); err != nil {
 			rep.Errors = append(rep.Errors, err.Error())
 			continue
@@ -269,14 +269,16 @@ func humanDebug(ctx context.Context) bool { v, _ := ctx.Value(humanDebugKey{}).(
 // humanCompliance checks a human trade against the owner's policy: a stop at
 // entry, and the money at risk within the per-trade limit (when it can be
 // known: from the realized result per point).
-func humanCompliance(h *store.HumanTrade, pol Policy, ref float64) map[string]any {
+func humanCompliance(h *store.HumanTrade, pol Policy, ref, stopDelay float64) map[string]any {
 	c := map[string]any{}
 	if v, ok := h.Compliance["approved_exception"]; ok {
 		c["approved_exception"] = v
 	}
 	var violations []string
 	if h.Stop == 0 {
-		violations = append(violations, "no stop loss at entry")
+		violations = append(violations, "no stop loss")
+	} else if stopDelay >= 1 {
+		c["stop_set_after_minutes"] = round(stopDelay, 1)
 	}
 	if h.Stop > 0 && h.PnL != nil && h.Exit > 0 && h.Exit != h.Entry && ref > 0 {
 		perPoint := math.Abs(*h.PnL / (h.Exit - h.Entry))
@@ -298,10 +300,7 @@ func mergeEvents(have []store.HumanEvent, acts []capital.Activity) []store.Human
 		seen[e.At.Format(time.RFC3339)+e.Action] = true
 	}
 	for _, a := range acts {
-		action := strings.Join(a.Actions, ",")
-		if action == "" {
-			action = a.Type
-		}
+		action := humanKind(a)
 		at := parseUTC(a.DateUTC, time.Now())
 		if seen[at.Format(time.RFC3339)+action] {
 			continue
@@ -311,6 +310,29 @@ func mergeEvents(have []store.HumanEvent, acts []capital.Activity) []store.Human
 	}
 	sort.Slice(have, func(i, j int) bool { return have[i].At.Before(have[j].At) })
 	return have
+}
+
+// humanKind names a broker activity: OPENED, CLOSED, STOP/TARGET or "".
+func humanKind(a capital.Activity) string {
+	if a.Status != "" && !strings.EqualFold(a.Status, "ACCEPTED") {
+		return ""
+	}
+	switch {
+	case has(a.Actions, "POSITION_OPENED"):
+		return "OPENED"
+	case has(a.Actions, "POSITION_CLOSED"), has(a.Actions, "POSITION_PARTIALLY_CLOSED"):
+		return "CLOSED"
+	}
+	switch strings.ToUpper(a.Type) {
+	case "POSITION":
+		if d, _ := a.Raw["details"].(map[string]any); d != nil && d["openPrice"] != nil {
+			return "CLOSED"
+		}
+		return "OPENED"
+	case "EDIT_STOP_AND_LIMIT":
+		return "STOP/TARGET"
+	}
+	return ""
 }
 
 // who reads Capital.com's activity source.
