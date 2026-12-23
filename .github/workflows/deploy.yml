@@ -76,7 +76,7 @@ jobs:
     env:
       REGION: ${{ vars.GCP_REGION }}
       REGISTRY: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/tradingbud
-      SITE: https://tradingbud.codetrend.com
+      SITE: https://tradingfloor.codetrend.com
     steps:
       - uses: actions/checkout@v4
 
@@ -115,7 +115,7 @@ jobs:
         run: |
           for i in $(seq 1 80); do
             m=$(( 10#$(date -u +%M) % 15 ))
-            running=$(curl -fsS "${{ vars.PUBLIC_URL || 'https://tradingbud.codetrend.com' }}/api/app/floor" | jq '[.recent[]? | select(.running == true)] | length' || echo 0)
+            running=$(curl -fsS "${{ vars.PUBLIC_URL || 'https://tradingfloor.codetrend.com' }}/api/app/floor" | jq '[.recent[]? | select(.running == true)] | length' || echo 0)
             if [ "$running" = "0" ] && [ "$m" -ge 3 ] && [ "$m" -le 12 ]; then
               echo "No round running (minute $m of the pass cycle): deploying."
               exit 0

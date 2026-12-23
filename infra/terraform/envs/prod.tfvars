@@ -2,8 +2,8 @@
 project_id    = "codetrend-personal-tradelab"
 env           = "prod"
 image         = "us-central1-docker.pkg.dev/codetrend-personal-tradelab/tradingbud/tradingbud:latest"
-public_url    = "https://tradingbud.codetrend.com"
-domain        = "tradingbud.codetrend.com"
+public_url    = "https://tradingfloor.codetrend.com"
+domain        = "tradingfloor.codetrend.com"
 min_instances = 1
 anthropic_federation = {
   rule_id         = "fdrl_0137Ci4NJTvFJFB51hP2uEcz"
@@ -14,14 +14,8 @@ anthropic_federation = {
 openai_key_secret = "tradingbud-openai-key"
 generate_secrets  = false
 # Kept from the SQLite days (read only for a one-time restore).
-# While the site moves to tradingfloor.codetrend.com it answers on both
-# addresses; new passkeys are made on the new one.
-extra_env = {
-  LITESTREAM_BUCKET = "codetrend-personal-tradelab-tradingbud-db"
-  ALSO_URLS         = "https://tradingfloor.codetrend.com"
-  PASSKEY_MOVE_TO   = "https://tradingfloor.codetrend.com"
-}
-# The repository is being renamed to tradingfloor; both names may deploy meanwhile.
-github_repo       = "EfraHdz-git/tradingfloor"
-github_repos_also = ["EfraHdz-git/tradingbud"]
-domains_also      = ["tradingfloor.codetrend.com"]
+# Kept from the SQLite days (read only for a one-time restore).
+extra_env = { LITESTREAM_BUCKET = "codetrend-personal-tradelab-tradingbud-db" }
+# The site moved to tradingfloor.codetrend.com on 2026-12-23 (the old
+# tradingbud address was retired the same day).
+github_repo = "EfraHdz-git/tradingfloor"

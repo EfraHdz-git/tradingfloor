@@ -174,7 +174,7 @@ resource "google_workflows_workflow" "autopilot" {
   region          = var.region
   service_account = google_service_account.workflows.id
   source_contents = replace(replace(file("${path.module}/../../deploy/workflows/autopilot.yaml"),
-    "https://tradingbud.codetrend.com", var.public_url),
+    "https://tradingfloor.codetrend.com", var.public_url),
   "tradingbud-monitor-token", google_secret_manager_secret.s["monitor-token"].secret_id)
 }
 

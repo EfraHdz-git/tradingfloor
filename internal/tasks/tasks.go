@@ -17,7 +17,7 @@ import (
 
 type Scheduler struct {
 	Queue   string // projects/P/locations/L/queues/Q
-	BaseURL string // the service receiving the tasks, e.g. https://tradingbud.codetrend.com
+	BaseURL string // the service receiving the tasks, e.g. https://tradingfloor.codetrend.com
 	Token   string // bearer token the internal endpoints expect
 	API     string // https://cloudtasks.googleapis.com, overridable in tests
 	HTTP    *http.Client

@@ -42,7 +42,7 @@ variable "image" {
 }
 
 variable "public_url" {
-  description = "Public URL of the main service, e.g. https://tradingbud.codetrend.com (staging: its run.app URL or a subdomain)."
+  description = "Public URL of the main service, e.g. https://tradingfloor.codetrend.com (staging: its run.app URL or a subdomain)."
   type        = string
 }
 
