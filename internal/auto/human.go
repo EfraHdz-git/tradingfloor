@@ -547,3 +547,13 @@ func humanStats(channel string, hs []*store.HumanTrade, paper map[string]*float6
 	s.Money, s.Costs, s.CumR, s.MaxDrawdown = round(s.Money, 2), round(s.Costs, 2), round(s.CumR, 3), round(s.MaxDrawdown, 2)
 	return s
 }
+
+// ClearHumanNotes removes the owner's notes from a trade.
+func (e *Engine) ClearHumanNotes(ctx context.Context, uid, dealID string) (*store.HumanTrade, error) {
+	h, err := e.Store.HumanTradeByDeal(ctx, uid, dealID)
+	if err != nil {
+		return nil, err
+	}
+	h.Notes = nil
+	return h, e.Store.SaveHumanTrade(ctx, h)
+}

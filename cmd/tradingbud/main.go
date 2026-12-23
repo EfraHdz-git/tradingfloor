@@ -465,7 +465,7 @@ func run() error {
 		_ = json.NewEncoder(w).Encode(map[string]any{"monthly": l.Budgets, "daily": l.DailyBudgets, "roles": l.RoleBudgets})
 	}))
 	// The owner's own trades: reconcile from the broker now, then the board;
-	// with deal and note, annotate first.
+	// with deal and channel (and round), classify; with deal and note, annotate.
 	mux.HandleFunc("POST /internal/human/reconcile", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
 		owners, _ := st.Owners(r.Context())
 		if len(owners) == 0 {
@@ -482,6 +482,18 @@ func run() error {
 			return
 		}
 		q := r.URL.Query()
+		if q.Get("deal") != "" && q.Get("clear_notes") == "1" {
+			if _, err := autopilot.ClearHumanNotes(r.Context(), owners[0], q.Get("deal")); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		if q.Get("deal") != "" && q.Get("channel") != "" {
+			if _, err := autopilot.ClassifyHuman(r.Context(), owners[0], q.Get("deal"), q.Get("channel"), q.Get("round")); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
 		if q.Get("deal") != "" && q.Get("note") != "" {
 			if _, err := autopilot.AnnotateHuman(r.Context(), owners[0], q.Get("deal"), q.Get("note")); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)

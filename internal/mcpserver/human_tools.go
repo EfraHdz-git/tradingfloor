@@ -23,7 +23,8 @@ type humanOut struct {
 
 type annotateIn struct {
 	DealID string `json:"deal_id" jsonschema:"the Capital.com deal id of the trade"`
-	Note   string `json:"note" jsonschema:"the owner's note"`
+	Note   string `json:"note,omitempty" jsonschema:"the owner's note"`
+	Clear  bool   `json:"clear,omitempty" jsonschema:"remove the trade's notes instead"`
 }
 
 type classifyIn struct {
@@ -69,11 +70,18 @@ func (s *Server) addHumanTools(srv *mcp.Server) {
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "annotate_trade", Annotations: change,
-		Description: "Owner only: add the owner's note to one of their own trades (a reason, a mistake, a lesson)."},
+		Description: "Owner only: add the owner's note to one of their own trades (a reason, a mistake, a lesson), or clear its notes."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in annotateIn) (*mcp.CallToolResult, *humanTradeOut, error) {
 			uid, err := s.owner(ctx, req)
 			if err != nil {
 				return toolErr(err), nil, nil
+			}
+			if in.Clear {
+				h, err := e.ClearHumanNotes(ctx, uid, strings.TrimSpace(in.DealID))
+				if err != nil {
+					return toolErr(err), nil, nil
+				}
+				return nil, &humanTradeOut{Message: "Notes removed.", Trade: h}, nil
 			}
 			h, err := e.AnnotateHuman(ctx, uid, strings.TrimSpace(in.DealID), in.Note)
 			if err != nil {
