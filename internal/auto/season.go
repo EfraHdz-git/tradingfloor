@@ -1189,6 +1189,28 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		winner.Winner = true
 		r.WinnerTeam = winner.Team
 	}
+	// When the simple rule wins, record the AI proposal the committee ranked
+	// best without it, so the committee's own results stay comparable.
+	if winner != nil && winner.Team == BaselineRule {
+		var best *store.Proposal
+		for _, p := range answers {
+			if p.Team != BaselineRule && p.CommitteeScore != nil && (best == nil || *p.CommitteeScore > *best.CommitteeScore) {
+				best = p
+			}
+		}
+		var c map[string]any
+		_ = json.Unmarshal(r.Committee, &c)
+		if c == nil {
+			c = map[string]any{}
+		}
+		if best != nil {
+			setDetail(best, "ai_only_pick", true)
+			c["ai_only_pick"] = map[string]any{"label": best.Label, "team": best.Team}
+		} else {
+			c["ai_only_pick"] = nil
+		}
+		r.Committee, _ = json.Marshal(c)
+	}
 
 	// Paper trades for every trading proposal (the winner's too), every
 	// counterfactual discovery idea, every forced setup of a team that said

@@ -182,31 +182,50 @@ func (e *Engine) processCandidate(ctx context.Context, c *store.Candidate, now t
 		c.Log(now, CandUnderReview, "price entered the entry range")
 		e.emit(ctx, store.EvCandidateEntry, c.ID, c.UserID, map[string]any{"epic": c.Epic, "round_id": c.RoundID})
 	}
-	// Fresh confirmation by the role that owns it.
+	// Fresh confirmation by the role that owns it (ChatGPT's setups: its
+	// confirmers in turn, so one provider's budget or outage doesn't stall it).
 	l := loadLineup(ctx, e.Store, c.UserID)
-	route := l.ChatGPT
+	routes := append([]ai.Route{l.ChatGPT}, l.ChatGPTConfirmers...)
 	for _, t := range l.Teams {
 		if t.Name == c.Team {
-			route = t.Confirmation
+			routes = []ai.Route{t.Confirmation}
 		}
 	}
 	cand, _ := json.Marshal(map[string]any{"direction": c.Direction, "entry_min": c.EntryMin, "entry_max": c.EntryMax,
 		"stop": c.Stop, "target": c.Target, "rationale": anonymize(c.Rationale), "reviews_so_far": c.Reviews})
 	snap := shadow.MarketSnapshot(ctx, b, e.Intel, m, now)
-	res, err := e.AI.Call(ctx, route, ai.Request{Agent: c.Team + ":candidate_review", Trace: c.RoundID, System: candidateSystem,
-		Prompt: snap + "\n\nCandidate (JSON):\n" + string(cand) +
-			levelsLine(idea{Action: c.Direction, EntryMin: c.EntryMin, EntryMax: c.EntryMax, Stop: c.Stop, Target: c.Target}, m.Bid, m.Offer),
-		Schema: candidateSchema, MaxTokens: 6000})
-	e.record(ctx, c.UserID, c.RoundID, c.Team+":candidate_review", c.Epic, res, err)
-	rep.CostUSD += res.CostUSD
-	c.Reviews++
+	var res *ai.Result
+	err = nil
+	for _, route := range routes {
+		if !e.AI.Has(route.Provider) {
+			continue
+		}
+		res, err = e.AI.Call(ctx, route, ai.Request{Agent: c.Team + ":candidate_review", Trace: c.RoundID, System: candidateSystem,
+			Prompt: snap + "\n\nCandidate (JSON):\n" + string(cand) +
+				levelsLine(idea{Action: c.Direction, EntryMin: c.EntryMin, EntryMax: c.EntryMax, Stop: c.Stop, Target: c.Target}, m.Bid, m.Offer),
+			Schema: candidateSchema, MaxTokens: 6000})
+		e.record(ctx, c.UserID, c.RoundID, c.Team+":candidate_review", c.Epic, res, err)
+		if res != nil {
+			rep.CostUSD += res.CostUSD
+		}
+		if err == nil || !errors.Is(err, ai.ErrBudget) {
+			break
+		}
+	}
 	rep.Reviewed++
-	if err != nil {
-		next := now.Add(5 * time.Minute)
+	if res == nil || err != nil {
+		// An operational failure (budget, outage) isn't a review: it doesn't use
+		// up the candidate's reviews; try again shortly.
+		next := now.Add(10 * time.Minute)
 		c.NextAt = &next
-		c.Log(now, CandUnderReview, "review failed: "+clipText(err.Error(), 200))
+		msg := "no reviewer available"
+		if err != nil {
+			msg = err.Error()
+		}
+		c.Log(now, CandUnderReview, "review not done: "+clipText(msg, 200))
 		return e.Store.UpdateCandidate(ctx, c)
 	}
+	c.Reviews++
 	var d struct {
 		Decision   string  `json:"decision"`
 		RetryAfter int     `json:"retry_after_minutes"`

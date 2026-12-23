@@ -355,7 +355,9 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 			if p.Action != "NONE" && p.PaperStatus != "missed" {
 				opts = append(opts, v)
 			}
-			if p.Winner {
+			// the committee's pick; when the simple rule won (paper only), the
+			// AI proposal it ranked best without the rule
+			if p.Winner || aiOnlyPick(p) {
 				pick = v
 			}
 			if p.Team == champ {
@@ -366,7 +368,7 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 			continue
 		}
 		c.Rounds++
-		if r.WinnerTeam != "" {
+		if r.WinnerTeam != "" && r.WinnerTeam != BaselineRule {
 			c.Picks++
 		}
 		c.CommitteeR += pick
@@ -492,4 +494,14 @@ func (e *Engine) champion(ctx context.Context, uid string, s Season) string {
 		return s.Seed
 	}
 	return lb.Champion
+}
+
+// aiOnlyPick: the AI proposal the committee would have picked had the
+// simple rule not been in the round.
+func aiOnlyPick(p *store.Proposal) bool {
+	var d struct {
+		Pick bool `json:"ai_only_pick"`
+	}
+	_ = json.Unmarshal(p.Detail, &d)
+	return d.Pick
 }

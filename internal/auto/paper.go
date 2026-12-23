@@ -3,13 +3,16 @@ package auto
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
 	"time"
 
+	"github.com/EfraHdz-git/tradingbud/internal/ai"
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
+	"github.com/EfraHdz-git/tradingbud/internal/shadow"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
 
@@ -185,6 +188,7 @@ func (e *Engine) enterWaiting(ctx context.Context, b brokers.Client, waiting []*
 			}
 		}
 	}
+	rechecks := 0
 	for _, p := range waiting {
 		if p.HoldUntil != nil && !now.Before(*p.HoldUntil) {
 			p.PaperStatus, p.ExitReason, p.HoldUntil = "missed", "entry range not reached in time", nil
@@ -211,8 +215,26 @@ func (e *Engine) enterWaiting(ctx context.Context, b brokers.Client, waiting []*
 			default:
 				continue // still waiting for its re-check, like the live order
 			}
-		} else if d.NotBefore > 0 && now.Unix() < d.NotBefore {
-			continue // its confirmation said WAIT: not before then
+		} else if d.NotBefore > 0 {
+			if now.Unix() < d.NotBefore || d.TwinOf != "" {
+				continue // its confirmation said WAIT (a twin follows its trade's re-check)
+			}
+			if !TradingHours(now) {
+				continue
+			}
+			q, ok := quotes[p.Epic]
+			if !ok {
+				q, _ = b.Quote(ctx, p.Epic)
+				quotes[p.Epic] = q
+			}
+			if q == nil {
+				continue
+			}
+			if _, in := inRange(p.Action, q.Bid, q.Offer, p.EntryMin, p.EntryMax); in && rechecks < maxPaperRechecksPerPass {
+				rechecks++
+				e.paperRecheck(ctx, b, p, q, waiting, now) // a fresh confirmation, like the live order's re-check
+			}
+			continue
 		}
 		if !TradingHours(now) {
 			continue
@@ -308,4 +330,101 @@ func (e *Engine) winner(ctx context.Context, r *store.Round) *store.Proposal {
 		}
 	}
 	return nil
+}
+
+// maxPaperRechecksPerPass bounds the AI re-checks of waiting paper trades
+// each minute.
+const maxPaperRechecksPerPass = 4
+
+// paperRecheck gives a paper trade that was told WAIT the same fresh
+// confirmation a live candidate gets, once its wait has passed and the price
+// is in its range: CONFIRM opens it (and its untouched twin), WAIT holds it
+// again, INVALIDATE drops both. It never opens on its own.
+func (e *Engine) paperRecheck(ctx context.Context, b brokers.Client, p *store.Proposal, q *capital.Quote,
+	waiting []*store.Proposal, now time.Time) {
+	var twins []*store.Proposal
+	for _, w := range waiting {
+		var d struct {
+			TwinOf string `json:"twin_of"`
+		}
+		if json.Unmarshal(w.Detail, &d) == nil && d.TwinOf == p.ID {
+			twins = append(twins, w)
+		}
+	}
+	both := append([]*store.Proposal{p}, twins...)
+	var d struct {
+		Rechecks  int    `json:"paper_rechecks"`
+		StudyTeam string `json:"study_team"`
+	}
+	_ = json.Unmarshal(p.Detail, &d)
+	if d.Rechecks >= 6 {
+		for _, x := range both {
+			x.PaperStatus, x.ExitReason, x.HoldUntil = "missed", "never confirmed after WAIT", nil
+			_ = e.Store.SaveProposal(ctx, x)
+		}
+		return
+	}
+	l := loadLineup(ctx, e.Store, p.UserID)
+	team := p.Team
+	if d.StudyTeam != "" {
+		team = d.StudyTeam
+	}
+	routes := l.ChatGPTConfirmers
+	for _, t := range l.Teams {
+		if t.Name == team {
+			routes = []ai.Route{t.Confirmation}
+		}
+	}
+	m, err := b.Market(ctx, p.Epic)
+	if err != nil {
+		return
+	}
+	snap := shadow.MarketSnapshot(ctx, b, e.Intel, m, now)
+	in := idea{Action: p.Action, EntryMin: p.EntryMin, EntryMax: p.EntryMax, Stop: p.Stop, Target: p.Target}
+	cand, _ := json.Marshal(map[string]any{"direction": p.Action, "entry_min": p.EntryMin, "entry_max": p.EntryMax,
+		"stop": p.Stop, "target": p.Target, "rationale": anonymize(p.Thesis), "reviews_so_far": d.Rechecks})
+	var res *ai.Result
+	for _, route := range routes {
+		if !e.AI.Has(route.Provider) {
+			continue
+		}
+		res, err = e.AI.Call(ctx, route, ai.Request{Agent: team + ":paper_recheck", Trace: p.RoundID, System: candidateSystem,
+			Prompt: snap + "\n\nCandidate (JSON):\n" + string(cand) + levelsLine(in, m.Bid, m.Offer), Schema: candidateSchema,
+			MaxTokens: 6000})
+		e.record(ctx, p.UserID, p.RoundID, team+":paper_recheck", p.Epic, res, err)
+		if err == nil || !errors.Is(err, ai.ErrBudget) {
+			break
+		}
+	}
+	var out struct {
+		Decision   string  `json:"decision"`
+		RetryAfter int     `json:"retry_after_minutes"`
+		EntryMin   float64 `json:"entry_min"`
+		EntryMax   float64 `json:"entry_max"`
+		Stop       float64 `json:"stop"`
+		Target     float64 `json:"target"`
+	}
+	if res == nil || err != nil || json.Unmarshal(res.JSON, &out) != nil {
+		for _, x := range both { // not a review: try again later
+			setDetail(x, "not_before", now.Add(10*time.Minute).Unix())
+			_ = e.Store.SaveProposal(ctx, x)
+		}
+		return
+	}
+	for _, x := range both {
+		setDetail(x, "paper_rechecks", d.Rechecks+1)
+		switch out.Decision {
+		case "CONFIRM":
+			adj := idea{Action: x.Action, EntryMin: out.EntryMin, EntryMax: out.EntryMax, Stop: out.Stop, Target: out.Target}
+			if out.EntryMin > 0 && out.Stop > 0 && out.Target > 0 && levelsOK(adj, q.Bid, q.Offer) == nil {
+				x.EntryMin, x.EntryMax, x.Stop, x.Target = out.EntryMin, out.EntryMax, out.Stop, out.Target
+			}
+			openPaper(x, q, nil, now)
+		case "INVALIDATE":
+			x.PaperStatus, x.ExitReason, x.HoldUntil = "missed", "the re-check invalidated it", nil
+		default: // WAIT
+			setDetail(x, "not_before", now.Add(time.Duration(min(max(out.RetryAfter, 5), 120))*time.Minute).Unix())
+		}
+		_ = e.Store.SaveProposal(ctx, x)
+	}
 }

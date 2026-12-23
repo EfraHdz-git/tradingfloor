@@ -3,6 +3,7 @@ package auto
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"sync"
@@ -698,5 +699,56 @@ func TestSimpleRuleCompetesBlindButOnlyOnPaper(t *testing.T) {
 	}
 	if lb.RuleStudy == nil || lb.RuleStudy.CommitteePicks < 1 || lb.RuleStudy.CommitteeShown < 1 {
 		t.Fatalf("rule study %+v", lb.RuleStudy)
+	}
+}
+
+func TestPaperWaitNeedsAFreshConfirmation(t *testing.T) {
+	ctx := context.Background()
+	x, eb := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	b := &seasonBroker{execBroker: *eb}
+	g := &scripted{name: "google"}
+	e := &Engine{Store: st, Brokers: oneBroker{b}, AI: ai.NewGateway(g, &scripted{name: "openai"}, &scripted{name: "anthropic"}), Exec: x}
+	base := time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)
+	e.Now = func() time.Time { return base }
+	r := &store.Round{UserID: user.ID, Season: 1, Epic: "GOLD", Status: "decided", Labels: map[string]string{}}
+	if err := st.SaveRound(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	until := base.Add(4 * time.Hour)
+	p := &store.Proposal{RoundID: r.ID, UserID: user.ID, Season: 1, Team: "gemini", Epic: "GOLD", Action: "BUY", EntryMin: 2640,
+		EntryMax: 2652, Stop: 2630, Target: 2680, MaxHoldMin: 120, Valid: true, PaperStatus: "waiting", HoldUntil: &until,
+		Kind: store.KindTeam, Detail: []byte(fmt.Sprintf(`{"wait_minutes":15,"not_before":%d}`, base.Add(15*time.Minute).Unix()))}
+	if err := st.SaveProposal(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	twin := *p
+	twin.ID, twin.Kind = "", store.KindUnmanaged
+	twin.Detail = []byte(fmt.Sprintf(`{"not_before":%d,"twin_of":%q}`, base.Add(15*time.Minute).Unix(), p.ID))
+	if err := st.SaveProposal(ctx, &twin); err != nil {
+		t.Fatal(err)
+	}
+	b.quotes["GOLD"].Bid, b.quotes["GOLD"].Offer = 2649.7, 2650 // in range
+	// Before the wait has passed: nothing happens, no AI call.
+	if err := e.Track(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID, PaperStatus: "open"}); len(got) != 0 || len(g.prompts) != 0 {
+		t.Fatalf("opened before the wait passed: %d open, %d prompts", len(got), len(g.prompts))
+	}
+	// After it: a fresh re-check (here CONFIRM) opens the trade and its twin together.
+	e.Now = func() time.Time { return base.Add(16 * time.Minute) }
+	if err := e.Track(ctx); err != nil {
+		t.Fatal(err)
+	}
+	asked := false
+	for _, pr := range g.prompts {
+		asked = asked || strings.Contains(pr, "Candidate (JSON)")
+	}
+	got, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID, PaperStatus: "open"})
+	if !asked || len(got) != 2 {
+		t.Fatalf("re-check asked %v, %d open", asked, len(got))
 	}
 }

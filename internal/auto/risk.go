@@ -40,8 +40,8 @@ type Verdict struct {
 	ExceptionMsg []string  `json:"exception_details,omitempty"`
 	At           time.Time `json:"at"`
 	// DailyRoom is what today could still lose before the new trade: the
-	// daily budget plus today's realized result minus open positions' losses
-	// at their stops. SizedForDay says the size was cut to fit it.
+	// daily budget minus today's realized losses (profits don't add to it) and
+	// open positions' losses at their stops. SizedForDay: cut to fit it.
 	DailyRoom   float64 `json:"daily_room_account_ccy"`
 	SizedForDay bool    `json:"sized_for_daily_room,omitempty"`
 }
@@ -215,8 +215,8 @@ func evaluate(ctx context.Context, b brokers.Client, pol Policy, pr Proposal, to
 		}
 	}
 	// Daily loss room, before opening (not only after the limit is hit): the
-	// budget from start-of-day equity, plus today's realized result, minus
-	// what open positions lose at their stops. The new trade's loss at its
+	// budget from start-of-day equity, minus today's realized losses and what
+	// open positions lose at their stops (a hard ceiling: profits add nothing). The new trade's loss at its
 	// stop, with spread, conversion and a slippage allowance, must fit: the
 	// size shrinks to fit, the stop never moves, and a trade that can't fit
 	// even at the broker's minimum asks for the passkey.
@@ -225,7 +225,8 @@ func evaluate(ctx context.Context, b brokers.Client, pol Policy, pr Proposal, to
 		if ref <= 0 {
 			ref = acct.Balance
 		}
-		room := ref*pol.MaxDailyLossPct/100 + todayPnL - openRisk
+		// A hard ceiling: today's realized losses reduce the room, profits don't add to it.
+		room := ref*pol.MaxDailyLossPct/100 + math.Min(0, todayPnL) - openRisk
 		v.DailyRoom = round(math.Max(0, room), 2)
 		worst := (stopDist + (m.Offer - m.Bid) + dailySlippage*stopDist) * rate // per unit
 		if size*worst > room {
