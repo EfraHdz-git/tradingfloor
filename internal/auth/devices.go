@@ -55,7 +55,13 @@ func (a *Auth) deviceLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = a.store.Audit(r.Context(), u.ID, "user:"+u.ID, "device_link.created", nil)
-	link := a.url + "/add-device?code=" + url.QueryEscape(code)
+	// While the site moves to a new address, a new device's passkey is made
+	// on the new one (a passkey belongs to a single address).
+	base := a.url
+	if a.moveTo != "" {
+		base = a.moveTo
+	}
+	link := base + "/add-device?code=" + url.QueryEscape(code)
 	qr, err := qrcode.New(link, qrcode.Medium)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
@@ -74,7 +80,7 @@ func (a *Auth) deviceLink(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, b.String())
 	}
-	writeJSON(w, map[string]any{"code": code, "expires_at": exp, "url": a.url + "/add-device", "link": link, "qr": rows})
+	writeJSON(w, map[string]any{"code": code, "expires_at": exp, "url": base + "/add-device", "link": link, "qr": rows})
 }
 
 func (a *Auth) deviceBegin(w http.ResponseWriter, r *http.Request) {
@@ -101,7 +107,7 @@ func (a *Auth) deviceBegin(w http.ResponseWriter, r *http.Request) {
 	for _, c := range user.WebAuthnCredentials() {
 		exclude = append(exclude, c.Descriptor())
 	}
-	creation, session, err := a.wa.BeginRegistration(user,
+	creation, session, err := a.waFor(r).BeginRegistration(user,
 		webauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired),
 		webauthn.WithExclusions(exclude),
 		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
@@ -130,7 +136,7 @@ func (a *Auth) deviceFinish(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "user not active")
 		return
 	}
-	cred, err := a.wa.FinishRegistration(user, cer.session, r)
+	cred, err := a.waFor(r).FinishRegistration(user, cer.session, r)
 	if err != nil {
 		fail(w, http.StatusBadRequest, "the passkey could not be verified")
 		return

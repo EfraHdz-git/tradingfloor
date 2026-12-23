@@ -19,6 +19,18 @@ variable "manage_foundation" {
   default     = true
 }
 
+variable "github_repos_also" {
+  description = "Other repository names trusted to deploy (while the repository is renamed)."
+  type        = list(string)
+  default     = []
+}
+
+variable "domains_also" {
+  description = "Other custom domains mapped to the main service (while the site moves to a new address)."
+  type        = list(string)
+  default     = []
+}
+
 variable "github_repo" {
   type    = string
   default = "EfraHdz-git/tradingbud"

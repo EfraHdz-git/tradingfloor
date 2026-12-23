@@ -1,13 +1,13 @@
-# TradingBud: trading from Claude or ChatGPT
+# TradingFloor: trading from Claude or ChatGPT
 
 **Model:** the user decides entries and exits; Claude or ChatGPT is the
-interface; TradingBud is one small MCP server on Google Cloud Run. No UI.
+interface; TradingFloor is one small MCP server on Google Cloud Run. No UI.
 
 ## Decisions (2026-12-17)
 
 | Topic | Decision |
 |---|---|
-| Name | **TradingBud** (renamed from CodeTrade to avoid confusion with the company CodeTrend) |
+| Name | **TradingFloor** (renamed from CodeTrade to avoid confusion with the company CodeTrend) |
 | Stops | **No automatic stop.** A `set_stop` / `remove_stop` tool lets the user add or remove a broker-side stop from chat when wanted. (Recommended against by Claude; the user's call.) |
 | Users | Single user (the owner) |
 | Hosting | One small container on **Cloud Run**: the MCP server and the alert monitor in the same process; `min-instances=1`, `max-instances=1`, CPU always allocated |
@@ -21,7 +21,7 @@ interface; TradingBud is one small MCP server on Google Cloud Run. No UI.
 ## Why this design
 - The strategy research (`training-protocol.md`) found no systematic edge that
   survives Capital.com's costs apart from one thin daily strategy. The user
-  trades manually; TradingBud provides information, execution, safety and honest
+  trades manually; TradingFloor provides information, execution, safety and honest
   measurement.
 - Exit rules can't create an edge (`research-cfd.md`; TradeLab's monitor did
   worse than a plain bracket). Alerts inform; the user decides.
@@ -31,7 +31,7 @@ interface; TradingBud is one small MCP server on Google Cloud Run. No UI.
 ## Architecture
 
 ```
-Claude / ChatGPT ──MCP (Streamable HTTP, OAuth 2.1 + passkey)──▶ TradingBud (Cloud Run, 1 instance)
+Claude / ChatGPT ──MCP (Streamable HTTP, OAuth 2.1 + passkey)──▶ TradingFloor (Cloud Run, 1 instance)
                                                                    ├─ MCP tools ──▶ Capital.com REST / WebSocket
                                                                    ├─ monitor (every 60 s) ──▶ MCP Events / Claude routine
                                                                    ├─ Model Armor (screens untrusted tool output)
@@ -115,7 +115,7 @@ US$10–25 a month.
   `tb_monitor_duration`, `tb_capital_failures`, `tb_event_failures`, `tb_approval_failures`. Uptime
   check on `/readyz` every 5 min from Oregon, Virginia and Iowa. Seven alert policies (down, monitor
   stopped, monitor errors, Capital.com errors, updates not delivered, approved action failed, 5xx) email
-  efraim.hernandez@codetrend.com; about US$0.70/month at $0.10 per condition. Dashboard "TradingBud".
+  efraim.hernandez@codetrend.com; about US$0.70/month at $0.10 per condition. Dashboard "TradingFloor".
   The owner's `system_status` tool reports the same counters since the last restart.
 - Cloud Run reserves `/healthz`; use `/health` (liveness) and `/readyz` (database).
 - Broker credentials are per user, entered on `/connect`, sealed with AES-256-GCM in

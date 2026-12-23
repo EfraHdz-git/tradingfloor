@@ -200,7 +200,7 @@ func (s *Service) monitorUser(ctx context.Context, uid string, rep *MonitorRepor
 				continue
 			}
 			rep.Closed++
-			if st.TP[id] == "closed" { // reported when TradingBud closed it
+			if st.TP[id] == "closed" { // reported when TradingFloor closed it
 				continue
 			}
 			s.reportClosed(ctx, rep, uid, b, id, sn)

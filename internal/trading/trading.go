@@ -78,7 +78,7 @@ func New(st *store.Store, b BrokerSource, pub Publisher, publicURL string, log *
 // Limits are the user's guardrails. Zero disables a limit.
 type Limits struct {
 	MaxOpenPositions  int     `json:"max_open_positions" jsonschema:"most positions open at once"`
-	MaxTradesPerDay   int     `json:"max_trades_per_day" jsonschema:"most trades opened through TradingBud per UTC day"`
+	MaxTradesPerDay   int     `json:"max_trades_per_day" jsonschema:"most trades opened through TradingFloor per UTC day"`
 	DailyLossLimitPct float64 `json:"daily_loss_limit_pct" jsonschema:"block new trades after losing this % of the balance today (realized P&L and funding, UTC day)"`
 	MaxMarginPct      float64 `json:"max_margin_pct" jsonschema:"largest estimated margin for one trade, as % of available funds"`
 	Timezone          string  `json:"timezone" jsonschema:"IANA time zone that defines the trading day for the daily limits, e.g. America/Mexico_City"`
@@ -348,7 +348,7 @@ func (s *Service) checkRisk(ctx context.Context, userID string, b brokers.Client
 			sort.Strings(parts)
 			vs = append(vs, Violation{"daily_loss", fmt.Sprintf("today's loss %.2f %s (since midnight %s) reached the daily limit "+
 				"of %.2f (%.1f%% of balance); it is the whole Capital.com account: %d closed trade(s) %.2f [%s] and overnight "+
-				"funding %.2f, including trades placed outside TradingBud (get_trade_history with days=1 lists them)",
+				"funding %.2f, including trades placed outside TradingFloor (get_trade_history with days=1 lists them)",
 				-today, acct.Currency, tz, limit, l.DailyLossLimitPct, n, trades, strings.Join(parts, ", "), funding)})
 		}
 	}
@@ -671,8 +671,8 @@ func (s *Service) RequestAutoTakeProfit(ctx context.Context, userID string, pct 
 	p.Title = fmt.Sprintf("Automatic take-profit at %+.2f%%", pct)
 	p.Summary = []string{
 		fmt.Sprintf("Every open position without a take-profit gets one at %.2f%% price move in its favour from its entry, "+
-			"placed at Capital.com (it fills even if TradingBud is down).", pct),
-		"Applies to positions opened anywhere (TradingBud or the Capital.com app), checked every minute.",
+			"placed at Capital.com (it fills even if TradingFloor is down).", pct),
+		"Applies to positions opened anywhere (TradingFloor or the Capital.com app), checked every minute.",
 		"A position already past that level is closed at market.",
 		"Positions where you set or remove a take-profit yourself are left alone. You'll get a message for every action."}
 	if cur.Pct > 0 {
@@ -693,7 +693,7 @@ func (s *Service) RequestApproveAccess(ctx context.Context, ownerID, targetID st
 	p := Payload{Title: "Approve access for " + r.Name, Target: targetID, Summary: []string{
 		"Name: " + r.Name, "Email (self-reported): " + r.Email,
 		"Requested: " + r.CreatedAt.Format("2006-01-02 15:04 UTC"),
-		"They become a member: their assistant can use TradingBud and they can connect their own Capital.com account."}}
+		"They become a member: their assistant can use TradingFloor and they can connect their own Capital.com account."}}
 	if r.Note != "" {
 		p.Summary = append(p.Summary[:2], append([]string{"Note (from them): " + r.Note}, p.Summary[2:]...)...)
 	}
@@ -795,9 +795,9 @@ func (s *Service) Execute(ctx context.Context, a *store.Approval) (any, error) {
 			return nil, err
 		}
 		if s.pub != nil {
-			s.pub.Publish(ctx, p.Target, events.Update{Kind: "access_approved", Title: "Welcome to TradingBud",
+			s.pub.Publish(ctx, p.Target, events.Update{Kind: "access_approved", Title: "Welcome to TradingFloor",
 				Text: "Your access was approved. Connect your Capital.com account at " + s.publicURL + "/connect " +
-					"(never type keys or passwords in the chat), then ask your assistant what TradingBud can do."})
+					"(never type keys or passwords in the chat), then ask your assistant what TradingFloor can do."})
 		}
 		return Result{Message: "Access approved."}, nil
 	case "set_setting":

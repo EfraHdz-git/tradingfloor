@@ -26,7 +26,7 @@ func (s *Store) CopyFrom(ctx context.Context, src *Store) (map[string]int, error
 	if err != nil {
 		return nil, err
 	}
-	// Only TradingBud's own tables (Litestream adds bookkeeping tables).
+	// Only TradingFloor's own tables (Litestream adds bookkeeping tables).
 	var tables []string
 	for _, t := range all {
 		var n int

@@ -117,7 +117,7 @@ type historyOut struct {
 }
 
 const ngEvidence = "NATURALGAS daily EMA21 bounce, stop 1 ATR, target 3 ATR, fixed exit, one position at a time: " +
-	"the only strategy that held up in TradingBud's research (2018–2026 backtest with Capital.com costs): about 11 " +
+	"the only strategy that held up in TradingFloor's research (2018–2026 backtest with Capital.com costs): about 11 " +
 	"trades a year, average +0.35R per trade, 38% winners (wins are about 3R), profitable in 8 of 9 years. " +
 	"Statistically thin (88–98 trades); past results don't guarantee future ones. Daily bars are UTC days built from hourly candles."
 
@@ -134,7 +134,7 @@ func (s *Server) addAnalysisTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "get_indicators", Annotations: readOnly,
 		Description: "Latest EMA 9/21/50, RSI(14), ATR(14), trend and recent swing highs/lows for a market and timeframe, " +
-			"computed exactly as in TradingBud's backtests."},
+			"computed exactly as in TradingFloor's backtests."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in indicatorsIn) (*mcp.CallToolResult, *indicatorsOut, error) {
 			b, err := s.broker(ctx, req)
 			if err != nil {
@@ -182,7 +182,7 @@ func (s *Server) addAnalysisTools(srv *mcp.Server) {
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "scan_setups", Annotations: readOnly,
-		Description: "Check daily EMA 9/21/50 bounces (TradingBud's tested rule) on the last closed UTC day and the last 30 days. " +
+		Description: "Check daily EMA 9/21/50 bounces (TradingFloor's tested rule) on the last closed UTC day and the last 30 days. " +
 			"For NATURALGAS an EMA21 bounce is the one strategy that held up in research; then a stop/target plan is included. Informational only."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in setupsIn) (*mcp.CallToolResult, *setupsOut, error) {
 			b, err := s.broker(ctx, req)
@@ -198,7 +198,7 @@ func (s *Server) addAnalysisTools(srv *mcp.Server) {
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "scan_all_setups", Annotations: readOnly,
-		Description: "Run scan_setups on every TradingBud market (" + strings.Join(marketEpics(), ", ") + ") and list the ones with " +
+		Description: "Run scan_setups on every TradingFloor market (" + strings.Join(marketEpics(), ", ") + ") and list the ones with " +
 			"an EMA bounce on the last closed daily bar. Only the NATURALGAS EMA21 bounce is a tested strategy; the rest are " +
 			"untested context. Use when the user asks for setups on all or several markets."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ emptyIn) (*mcp.CallToolResult, *allSetupsOut, error) {

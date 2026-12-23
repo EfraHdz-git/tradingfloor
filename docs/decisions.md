@@ -12,7 +12,7 @@
 | 2026-12-15 | LLM year-one targets | See llm-charter.md. |
 | 2026-12-15 | Choose the champion on the 2026 replay, verified against live trades | Live trades alone are too few; stored backtests overlap training data. |
 | 2026-12-15 | Don't adopt USOII or QUINI as-is; retrain US100 with a profit-based label on closed candles | 2026 replay: US500 negative everywhere, US100 marginal and unstable across thresholds. See model-selection.md. |
-| 2026-12-15 | TradingBud decides only on closed candles | TradeLab scored a ~2-minute-old forming candle at hh:02. |
+| 2026-12-15 | TradingFloor decides only on closed candles | TradeLab scored a ~2-minute-old forming candle at hh:02. |
 | 2026-12-15 | No champion yet: round 1 (H1) and round 2 (H4/D) produced no model that survives the protocol and the 2026 holdout | See training-protocol.md. Stop searching the same features. |
 | 2026-12-15 | Round 3 (natural gas fundamentals) produced no pass | See training-protocol.md. Stop running new ML rounds on these features. |
 | 2026-12-17 | Stop tuning: spend reached MX$3,150 against a MX$2,000 budget | Cost estimates were 3–4× too low. Any further paid run needs a confirmed price and the user's approval. |
@@ -26,5 +26,5 @@
 | 2026-12-17 | Cost-aware trend on CFDs fails (best Sharpe 0.19); Gemini removed from trading decisions | Trend profits come from long index/gold positions, the ones funding taxes most. User: fundamentals don't matter for trend following. |
 | 2026-12-17 | Intraday momentum on US indices rejected: reversed in 2024–26 on 15-minute data | Round 12. Remaining candidate: NATURALGAS daily EMA21 bounce. |
 | 2026-12-17 | 5-minute opening-range breakout rejected (US100 +0.03R, t 0.24; US500 -0.21R) | Round 14. Search concluded; see the summary in training-protocol.md. |
-| 2026-12-17 | Rename to TradingBud; pivot to a manual-trading assistant over MCP (Claude/ChatGPT), no UI | Avoid confusion with CodeTrend; the user decides entries and exits. See mcp-plan.md. |
+| 2026-12-17 | Rename to TradingFloor; pivot to a manual-trading assistant over MCP (Claude/ChatGPT), no UI | Avoid confusion with CodeTrend; the user decides entries and exits. See mcp-plan.md. |
 | 2026-12-17 | No automatic stop (stop tools on request); single user; Cloud Run + SQLite/Litestream; Secret Manager; Model Armor; passkey approvals; ntfy alerts | User's decisions. Claude recommended an automatic emergency stop; recorded as declined. |

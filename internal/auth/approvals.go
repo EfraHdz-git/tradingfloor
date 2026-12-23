@@ -71,7 +71,7 @@ func (a *Auth) approvalBegin(w http.ResponseWriter, r *http.Request) {
 	challenge := make([]byte, 16, 48)
 	_, _ = rand.Read(challenge)
 	challenge = append(challenge, binding(ap)...)
-	assertion, session, err := a.wa.BeginLogin(user, webauthn.WithChallenge(challenge),
+	assertion, session, err := a.waFor(r).BeginLogin(user, webauthn.WithChallenge(challenge),
 		webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
@@ -93,7 +93,7 @@ func (a *Auth) approvalFinish(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, "user not active")
 		return
 	}
-	cred, err := a.wa.FinishLogin(user, cer.session, r)
+	cred, err := a.waFor(r).FinishLogin(user, cer.session, r)
 	if err != nil {
 		a.log.Warn("approval passkey check failed", "approval", id, "err", err)
 		fail(w, http.StatusUnauthorized, "passkey check failed")

@@ -14,4 +14,14 @@ anthropic_federation = {
 openai_key_secret = "tradingbud-openai-key"
 generate_secrets  = false
 # Kept from the SQLite days (read only for a one-time restore).
-extra_env = { LITESTREAM_BUCKET = "codetrend-personal-tradelab-tradingbud-db" }
+# While the site moves to tradingfloor.codetrend.com it answers on both
+# addresses; new passkeys are made on the new one.
+extra_env = {
+  LITESTREAM_BUCKET = "codetrend-personal-tradelab-tradingbud-db"
+  ALSO_URLS         = "https://tradingfloor.codetrend.com"
+  PASSKEY_MOVE_TO   = "https://tradingfloor.codetrend.com"
+}
+# The repository is being renamed to tradingfloor; both names may deploy meanwhile.
+github_repo       = "EfraHdz-git/tradingfloor"
+github_repos_also = ["EfraHdz-git/tradingbud"]
+domains_also      = ["tradingfloor.codetrend.com"]

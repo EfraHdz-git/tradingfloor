@@ -40,7 +40,7 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
 
-// EventName is the one event TradingBud publishes.
+// EventName is the one event TradingFloor publishes.
 const EventName = "trading.update"
 
 const (

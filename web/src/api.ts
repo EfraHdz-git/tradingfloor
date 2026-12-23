@@ -1,4 +1,4 @@
-// Data from the TradingBud server: JSON endpoints and the live event stream.
+// Data from the TradingFloor server: JSON endpoints and the live event stream.
 import { useEffect, useRef, useState } from "react";
 
 export type Position = {

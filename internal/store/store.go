@@ -1,4 +1,4 @@
-// Package store is TradingBud's database: schema migrations, users and
+// Package store is TradingFloor's database: schema migrations, users and
 // invites, the hash-chained audit log, trading and autopilot records. It runs
 // on PostgreSQL (Cloud SQL) in production and on SQLite in tests and locally.
 package store

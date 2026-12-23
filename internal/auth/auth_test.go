@@ -43,7 +43,7 @@ func setup(t *testing.T) *fixture {
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
 	f.base = strings.Replace(f.srv.URL, "127.0.0.1", "localhost", 1)
-	a, err := New(st, f.base, slog.New(slog.NewTextHandler(testLogOut, nil)))
+	a, err := New(st, f.base, slog.New(slog.NewTextHandler(testLogOut, nil)), nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

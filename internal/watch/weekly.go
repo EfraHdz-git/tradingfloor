@@ -24,7 +24,7 @@ func (w *Watcher) Weekly(ctx context.Context) (int, error) {
 			continue
 		}
 		if w.pub != nil {
-			w.pub.Publish(ctx, uid, events.Update{Kind: "weekly_summary", Title: "TradingBud weekly summary", Text: text})
+			w.pub.Publish(ctx, uid, events.Update{Kind: "weekly_summary", Title: "TradingFloor weekly summary", Text: text})
 		}
 		sent++
 	}

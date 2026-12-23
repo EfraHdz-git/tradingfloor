@@ -150,7 +150,7 @@ func (s *Store) PutSetting(ctx context.Context, userID, key string, v any) error
 	return err
 }
 
-// Trade is a deal placed through TradingBud.
+// Trade is a deal placed through TradingFloor.
 type Trade struct {
 	ID              string
 	UserID          string
@@ -184,14 +184,14 @@ func (s *Store) RecordTrade(ctx context.Context, t *Trade) error {
 	return err
 }
 
-// MarkTradeClosed records that a TradingBud-tracked deal was closed.
+// MarkTradeClosed records that a TradingFloor-tracked deal was closed.
 func (s *Store) MarkTradeClosed(ctx context.Context, userID, dealID string, exitPrice float64) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE trades SET status = 'closed', exit_price = ?, exit_at = ?
 		WHERE user_id = ? AND deal_id = ? AND status = 'open'`, exitPrice, time.Now().UTC().Unix(), userID, dealID)
 	return err
 }
 
-// TradesOpenedSince counts trades placed through TradingBud since t.
+// TradesOpenedSince counts trades placed through TradingFloor since t.
 func (s *Store) TradesOpenedSince(ctx context.Context, userID string, t time.Time) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM trades WHERE user_id = ? AND created_at >= ?`, userID, t.Unix()).Scan(&n)

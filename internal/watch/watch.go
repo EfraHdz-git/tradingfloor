@@ -269,7 +269,7 @@ func describe(p *capital.Position) string {
 func setupText(l setupLine) string {
 	t := fmt.Sprintf("%s daily close %s: %s bounce on the %s", l.Day, num(l.Close), l.Direction, l.EMA)
 	if l.Tested {
-		t += fmt.Sprintf(". This is TradingBud's tested NATURALGAS rule (about +0.35R per trade historically, ~11 a year, not guaranteed): "+
+		t += fmt.Sprintf(". This is TradingFloor's tested NATURALGAS rule (about +0.35R per trade historically, ~11 a year, not guaranteed): "+
 			"stop %s (1 ATR), target %s (3 ATR)", num(l.Stop), num(l.Target))
 	} else {
 		t += " (untested for trading; context only)"

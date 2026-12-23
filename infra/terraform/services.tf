@@ -153,8 +153,8 @@ resource "google_cloud_run_v2_service" "main" {
 }
 
 resource "google_cloud_run_domain_mapping" "main" {
-  count    = var.domain == "" ? 0 : 1
-  name     = var.domain
+  for_each = toset(compact(concat([var.domain], var.domains_also)))
+  name     = each.value
   location = var.region
   metadata {
     namespace = var.project_id

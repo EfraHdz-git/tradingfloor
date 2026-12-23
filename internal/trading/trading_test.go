@@ -311,7 +311,7 @@ func TestAutoTakeProfitPlacesClosesAndRespectsUser(t *testing.T) {
 		{DealID: "S1", Epic: "NATURALGAS", Direction: "SELL", Size: 100, Level: 3.3, Bid: 3.195, Offer: 3.2, UPL: 200},
 		// Has its own take-profit: left alone.
 		{DealID: "D1", Epic: "NATURALGAS", Direction: "SELL", Size: 150, Level: 3.1505, Bid: 3.10, Offer: 3.105, ProfitLevel: ptr(2.9)},
-		// The user removed its take-profit through TradingBud: left alone.
+		// The user removed its take-profit through TradingFloor: left alone.
 		{DealID: "M1", Epic: "NATURALGAS", Direction: "BUY", Size: 100, Level: 3.0, Bid: 3.01, Offer: 3.015},
 	}
 	_ = s.markManualTP(ctx, uid, "M1", true)

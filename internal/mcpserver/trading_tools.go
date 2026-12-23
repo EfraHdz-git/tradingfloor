@@ -199,7 +199,7 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: "set_auto_take_profit", Annotations: risky,
 		Description: "Prepare the standing automatic take-profit rule: every open position without a take-profit (opened anywhere) " +
 			"gets one at Capital.com at this % price move from entry; positions already past it are closed at market. " +
-			"TradingBud then reports each action and each closed position as an update." + approvalNote},
+			"TradingFloor then reports each action and each closed position as an update." + approvalNote},
 		func(ctx context.Context, req *mcp.CallToolRequest, in autoTPIn) (*mcp.CallToolResult, *trading.Pending, error) {
 			p, err := t.RequestAutoTakeProfit(ctx, userID(req), in.Pct)
 			return toolErr(err), p, nil
@@ -207,7 +207,7 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "set_trailing_stop", Annotations: risky,
 		Description: "Prepare a Capital.com trailing stop on one open position: the stop follows the price at a fixed distance as " +
-			"it moves in the position's favour, never back, and works even if TradingBud is down. Give exactly one of: distance " +
+			"it moves in the position's favour, never back, and works even if TradingFloor is down. Give exactly one of: distance " +
 			"(price units), atr (multiples of the hourly ATR, e.g. 1.5) or pct (% of price). Replaces a fixed stop; keeps the " +
 			"take-profit. Only when the user asks." + approvalNote},
 		func(ctx context.Context, req *mcp.CallToolRequest, in trailIn) (*mcp.CallToolResult, *trading.Pending, error) {
@@ -217,7 +217,7 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "set_breakeven", Annotations: risky,
 		Description: "Prepare a breakeven rule on one open position: once it is trigger_pct in profit (price move from entry), " +
-			"TradingBud moves its stop to the entry price and tells the user. One-time. Only when the user asks." + approvalNote},
+			"TradingFloor moves its stop to the entry price and tells the user. One-time. Only when the user asks." + approvalNote},
 		func(ctx context.Context, req *mcp.CallToolRequest, in breakevenIn) (*mcp.CallToolResult, *trading.Pending, error) {
 			p, err := t.RequestBreakeven(ctx, userID(req), in.DealID, in.TriggerPct)
 			return toolErr(err), p, nil
@@ -322,7 +322,7 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 		kinds = append(kinds, k+": "+v)
 	}
 	mcp.AddTool(srv, &mcp.Tool{Name: "set_alert", Annotations: change,
-		Description: "Notify the user once when a condition is met (checked every minute; one-shot), as a TradingBud update " +
+		Description: "Notify the user once when a condition is met (checked every minute; one-shot), as a TradingFloor update " +
 			"to their assistant (ChatGPT event subscription or Claude routine). Informational only: it never trades. " +
 			"No approval needed. Kinds: " + strings.Join(sortStrings(kinds), "; ") + "."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in alertIn) (*mcp.CallToolResult, *store.Alert, error) {
@@ -349,7 +349,7 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "get_updates", Annotations: readOnly,
-		Description: "Recent TradingBud updates, newest first: approval results, take-profits placed or taken, positions closed " +
+		Description: "Recent TradingFloor updates, newest first: approval results, take-profits placed or taken, positions closed " +
 			"(with realized P&L), alerts fired. Use it when checking in on the user's trading or when they ask what happened; " +
 			"report new items in plain words."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in updatesIn) (*mcp.CallToolResult, *updatesOut, error) {

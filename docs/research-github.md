@@ -23,7 +23,7 @@ Nov–Dec 2026.
 | Capital.com official: [Postman collection](https://github.com/capital-com-sv/capital-api-postman), [Java samples](https://github.com/capital-com-sv/api-java-samples) | small | Official API references (live and demo) | Authoritative endpoint reference. |
 | Capital.com community clients (Python and Go, e.g. `iribeirocampos/capital`, `gromson/capitalcom`, `SimonTarara62/capitalcom-cli`) | 0–10 stars each | Unofficial wrappers | Read only for reference; we own our Go client. |
 
-## Lessons for TradingBud
+## Lessons for TradingFloor
 
 1. **Automated bias checks in CI**:
    - Look-ahead: rerun on truncated data and compare. We have this for features

@@ -1,4 +1,4 @@
-// Package mcpserver exposes TradingBud's tools to AI assistants (Claude,
+// Package mcpserver exposes TradingFloor's tools to AI assistants (Claude,
 // ChatGPT) over the Model Context Protocol.
 package mcpserver
 
@@ -53,7 +53,7 @@ func (s *Server) broker(ctx context.Context, req *mcp.CallToolRequest) (brokers.
 	return s.brokers.For(ctx, userID)
 }
 
-const instructions = "TradingBud connects you to the user's Capital.com CFD account. The user makes every " +
+const instructions = "TradingFloor connects you to the user's Capital.com CFD account. The user makes every " +
 	"trading decision; you inform, analyse and execute only what they ask. Market epics: NATURALGAS, OIL_CRUDE, " +
 	"GOLD, SILVER, COPPER, US100, US500, EURUSD, GBPUSD, USDJPY, AUDUSD (others may exist). Prices are CFD mid " +
 	"prices; times are UTC unless stated. Never ask the user to type API keys, passwords or other credentials into the " +
@@ -63,7 +63,7 @@ const instructions = "TradingBud connects you to the user's Capital.com CFD acco
 	"(levels, patterns, your own entries) clearly as untested and discretionary, and never invent statistics for it. " +
 	"Trading tools only prepare requests that the user approves with their passkey: never claim a trade was placed, " +
 	"closed or changed until get_approval reports executed. Never place, close or change trades on your own initiative, " +
-	"and never add a stop unless the user asks. TradingBud sends trading.update events (positions closed, take-profits " +
+	"and never add a stop unless the user asks. TradingFloor sends trading.update events (positions closed, take-profits " +
 	"placed or taken, alerts): tell the user, and don't trade because of them unless the user asks."
 
 // aliases maps common names to Capital.com epics, so "gas" or "nasdaq" work.
@@ -119,7 +119,7 @@ func (s *Server) Handler() http.Handler {
 
 // build creates the MCP server with every tool.
 func (s *Server) build() *mcp.Server {
-	srv := mcp.NewServer(&mcp.Implementation{Name: "tradingbud", Title: "TradingBud", Version: httpserver.Version},
+	srv := mcp.NewServer(&mcp.Implementation{Name: "tradingbud", Title: "TradingFloor", Version: httpserver.Version},
 		&mcp.ServerOptions{Instructions: instructions})
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 

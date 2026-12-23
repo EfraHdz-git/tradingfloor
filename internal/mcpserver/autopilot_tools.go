@@ -150,7 +150,7 @@ func (s *Server) addAutopilotTools(srv *mcp.Server) {
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "autopilot_status", Annotations: readOnly,
-		Description: "Owner only: the autopilot (TradingBud V2). Mode (PAUSED, PAPER, LIVE), risk policy, instrument sizes, " +
+		Description: "Owner only: the autopilot (TradingFloor V2). Mode (PAUSED, PAPER, LIVE), risk policy, instrument sizes, " +
 			"entry window, the team lineup (models and reasoning effort per role), AI spend per provider against its budget, " +
 			"today's rounds, open autopilot positions and the season. Teams (gemini, openai, anthropic) compete: each round " +
 			"they propose independently, judges grade blind, a committee picks one or none, and only that pick can trade live."},

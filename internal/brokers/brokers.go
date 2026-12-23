@@ -1,6 +1,6 @@
 // Package brokers resolves each user's broker connection. Credentials are
 // stored encrypted in the database (sealer) and entered by the user on a
-// signed-in TradingBud page, never in the chat.
+// signed-in TradingFloor page, never in the chat.
 package brokers
 
 import (

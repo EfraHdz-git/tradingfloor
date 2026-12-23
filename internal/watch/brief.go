@@ -62,7 +62,7 @@ func (w *Watcher) Brief(ctx context.Context, userID, epic string) (*Briefing, er
 		return nil, err
 	}
 	br := &Briefing{Epic: epic, Price: round5((q.Bid + q.Offer) / 2), DayChange: q.ChangePct,
-		Watching: "TradingBud checks every minute and sends an update only when something meaningful happens: setups after each " +
+		Watching: "TradingFloor checks every minute and sends an update only when something meaningful happens: setups after each " +
 			"daily close, moves of about one hourly ATR, breakeven, new best or giving back half of it, structure breaks, " +
 			"nearing a stop or take-profit, storage reports and weather shifts (gas), high-impact US releases 30 min ahead, " +
 			"and a status every 4 hours with a position there (else daily). It never trades."}

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -38,8 +39,10 @@ const (
 
 type Auth struct {
 	store  *store.Store
-	wa     *webauthn.WebAuthn
-	url    string // public base URL, e.g. https://tradingbud-xyz.run.app
+	was    map[string]*webauthn.WebAuthn // passkeys per accepted host (a passkey belongs to one address)
+	bases  map[string]string             // accepted host -> its base URL
+	url    string                        // the main public base URL, used for links
+	moveTo string                        // where new passkeys are made while the address moves (add-device links)
 	secure bool
 	log    *slog.Logger
 	cer    *ceremonies
@@ -50,18 +53,56 @@ type Auth struct {
 	accessRequested func(ctx context.Context, r store.AccessRequest)
 }
 
-func New(st *store.Store, publicURL string, log *slog.Logger) (*Auth, error) {
-	u, err := url.Parse(strings.TrimRight(publicURL, "/"))
-	if err != nil || u.Host == "" {
+// New sets up sign-in for publicURL (the main address) and any other
+// addresses it should also answer on (while the site moves to a new name).
+// moveTo, when set, is where add-device links send new passkeys.
+func New(st *store.Store, publicURL string, log *slog.Logger, also []string, moveTo string) (*Auth, error) {
+	a := &Auth{store: st, was: map[string]*webauthn.WebAuthn{}, bases: map[string]string{}, log: log,
+		cer: &ceremonies{m: map[string]*ceremony{}}, limit: &limiter{hits: map[string]*window{}}}
+	for i, raw := range append([]string{publicURL}, also...) {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		u, err := url.Parse(strings.TrimRight(raw, "/"))
+		if err != nil || u.Host == "" {
+			return nil, fmt.Errorf("%q must be an absolute URL", raw)
+		}
+		base := u.Scheme + "://" + u.Host
+		wa, err := webauthn.New(&webauthn.Config{RPID: u.Hostname(), RPDisplayName: "TradingFloor", RPOrigins: []string{base}})
+		if err != nil {
+			return nil, err
+		}
+		host := strings.ToLower(u.Host)
+		a.was[host], a.bases[host] = wa, base
+		if i == 0 {
+			a.url, a.secure = base, u.Scheme == "https"
+		}
+	}
+	if a.url == "" {
 		return nil, errors.New("PUBLIC_URL must be an absolute URL")
 	}
-	base := u.Scheme + "://" + u.Host
-	wa, err := webauthn.New(&webauthn.Config{RPID: u.Hostname(), RPDisplayName: "TradingBud", RPOrigins: []string{base}})
-	if err != nil {
-		return nil, err
+	if moveTo = strings.TrimRight(strings.TrimSpace(moveTo), "/"); moveTo != "" {
+		a.moveTo = moveTo
 	}
-	return &Auth{store: st, wa: wa, url: base, secure: u.Scheme == "https", log: log,
-		cer: &ceremonies{m: map[string]*ceremony{}}, limit: &limiter{hits: map[string]*window{}}}, nil
+	return a, nil
+}
+
+// waFor is the passkey setup for the address the request came in on.
+func (a *Auth) waFor(r *http.Request) *webauthn.WebAuthn {
+	if wa, ok := a.was[strings.ToLower(r.Host)]; ok {
+		return wa
+	}
+	return a.was[strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(a.url, "https://"), "http://"))]
+}
+
+// baseFor is the base URL of the address the request came in on (if it is
+// one this site answers on), else the main one.
+func (a *Auth) baseFor(r *http.Request) string {
+	if b, ok := a.bases[strings.ToLower(r.Host)]; ok {
+		return b
+	}
+	return a.url
 }
 
 // Routes registers the sign-in pages, their API and the OAuth endpoints.
@@ -97,9 +138,21 @@ func (a *Auth) RequireBearer(next http.Handler) http.Handler {
 		}
 		return &mcpauth.TokenInfo{UserID: uid, Scopes: []string{Scope}, Expiration: exp}, nil
 	}
-	return mcpauth.RequireBearerToken(verify, &mcpauth.RequireBearerTokenOptions{
-		ResourceMetadataURL: a.url + "/.well-known/oauth-protected-resource", Scopes: []string{Scope},
-	})(next)
+	// one guard per address, each pointing at its own resource metadata
+	guards := map[string]http.Handler{}
+	for host, base := range a.bases {
+		guards[host] = mcpauth.RequireBearerToken(verify, &mcpauth.RequireBearerTokenOptions{
+			ResourceMetadataURL: base + "/.well-known/oauth-protected-resource", Scopes: []string{Scope},
+		})(next)
+	}
+	main := guards[strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(a.url, "https://"), "http://"))]
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if g, ok := guards[strings.ToLower(r.Host)]; ok {
+			g.ServeHTTP(w, r)
+			return
+		}
+		main.ServeHTTP(w, r)
+	})
 }
 
 // --- passkey ceremonies (begin -> finish), kept in memory: one instance ---
@@ -165,7 +218,7 @@ func (a *Auth) joinBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := store.NewWAUser(store.NewID("usr"), name)
-	creation, session, err := a.wa.BeginRegistration(u,
+	creation, session, err := a.waFor(r).BeginRegistration(u,
 		webauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired),
 		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
 			ResidentKey: protocol.ResidentKeyRequirementRequired, UserVerification: protocol.VerificationRequired}))
@@ -183,7 +236,7 @@ func (a *Auth) joinFinish(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "this registration expired; reload the page and try again")
 		return
 	}
-	cred, err := a.wa.FinishRegistration(store.NewWAUser(cer.userID, cer.name), cer.session, r)
+	cred, err := a.waFor(r).FinishRegistration(store.NewWAUser(cer.userID, cer.name), cer.session, r)
 	if err != nil {
 		fail(w, http.StatusBadRequest, "the passkey could not be verified")
 		return
@@ -211,7 +264,7 @@ func (a *Auth) signinBegin(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusTooManyRequests, "too many attempts; wait a minute")
 		return
 	}
-	assertion, session, err := a.wa.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
+	assertion, session, err := a.waFor(r).BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
@@ -231,7 +284,7 @@ func (a *Auth) signinFinish(w http.ResponseWriter, r *http.Request) {
 		found = u
 		return u, err
 	}
-	_, cred, err := a.wa.FinishPasskeyLogin(handler, cer.session, r)
+	_, cred, err := a.waFor(r).FinishPasskeyLogin(handler, cer.session, r)
 	if err != nil || found == nil {
 		fail(w, http.StatusUnauthorized, "that passkey is not registered here")
 		return
@@ -282,20 +335,22 @@ func (a *Auth) me(w http.ResponseWriter, r *http.Request) {
 
 // --- OAuth 2.1: metadata, registration, consent, token ---
 
-func (a *Auth) asMetadata(w http.ResponseWriter, _ *http.Request) {
+func (a *Auth) asMetadata(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
+	base := a.baseFor(r)
 	writeJSON(w, map[string]any{
-		"issuer": a.url, "authorization_endpoint": a.url + "/oauth/authorize", "token_endpoint": a.url + "/oauth/token",
-		"registration_endpoint": a.url + "/oauth/register", "scopes_supported": []string{Scope},
+		"issuer": base, "authorization_endpoint": base + "/oauth/authorize", "token_endpoint": base + "/oauth/token",
+		"registration_endpoint": base + "/oauth/register", "scopes_supported": []string{Scope},
 		"response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"},
 		"code_challenge_methods_supported": []string{"S256"}, "token_endpoint_auth_methods_supported": []string{"none"},
 	})
 }
 
-func (a *Auth) resourceMetadata(w http.ResponseWriter, _ *http.Request) {
+func (a *Auth) resourceMetadata(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	writeJSON(w, map[string]any{"resource": a.url + "/mcp", "authorization_servers": []string{a.url},
-		"scopes_supported": []string{Scope}, "bearer_methods_supported": []string{"header"}, "resource_name": "TradingBud"})
+	base := a.baseFor(r)
+	writeJSON(w, map[string]any{"resource": base + "/mcp", "authorization_servers": []string{base},
+		"scopes_supported": []string{Scope}, "bearer_methods_supported": []string{"header"}, "resource_name": "TradingFloor"})
 }
 
 func validRedirect(u string) bool {
@@ -407,7 +462,7 @@ func (a *Auth) consent(w http.ResponseWriter, r *http.Request) {
 	if p.State != "" {
 		q.Set("state", p.State)
 	}
-	q.Set("iss", a.url)
+	q.Set("iss", a.baseFor(r))
 	dst.RawQuery = q.Encode()
 	writeJSON(w, map[string]string{"redirect": dst.String()})
 }
@@ -469,7 +524,7 @@ func (a *Auth) SameOrigin(h http.HandlerFunc) http.HandlerFunc { return a.sameOr
 
 func (a *Auth) sameOrigin(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if o := r.Header.Get("Origin"); o != "" && o != a.url {
+		if o := r.Header.Get("Origin"); o != "" && o != a.baseFor(r) {
 			fail(w, http.StatusForbidden, "cross-site request refused")
 			return
 		}

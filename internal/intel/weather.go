@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Cities are the gas-demand cities used in TradingBud's research.
+// Cities are the gas-demand cities used in TradingFloor's research.
 var Cities = []struct {
 	Name     string
 	Lat, Lon float64

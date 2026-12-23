@@ -27,7 +27,7 @@ func (s *Server) addWatchTools(srv *mcp.Server) {
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "watch_market", Annotations: change,
 		Description: "Subscribe to a market (\"watch natural gas\", \"keep an eye on my gas trade\"): returns a briefing now, then " +
-			"TradingBud sends trading.update events when something meaningful happens there: new daily setups, important moves " +
+			"TradingFloor sends trading.update events when something meaningful happens there: new daily setups, important moves " +
 			"and structure on the user's open positions in it, storage and weather changes (gas), high-impact US releases, and a " +
 			"periodic status. Informational only: it never trades."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in watchIn) (*mcp.CallToolResult, *watch.Briefing, error) {

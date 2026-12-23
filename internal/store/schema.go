@@ -3,7 +3,7 @@ package store
 // migrations are applied in order, once each, and never edited after release:
 // a schema change is a new entry at the end.
 //
-// The schema is multi-user from the start even though TradingBud begins with a
+// The schema is multi-user from the start even though TradingFloor begins with a
 // single owner. People join only through an expiring invite code and sign in
 // with a passkey; there are no passwords. Every user-owned row carries user_id.
 // Broker credentials are never stored here: broker_accounts.secret_ref names a
@@ -115,7 +115,7 @@ CREATE TABLE trades (
     pnl               REAL,
     currency          TEXT,
     status            TEXT NOT NULL CHECK (status IN ('pending', 'open', 'closed', 'rejected')),
-    source            TEXT NOT NULL DEFAULT 'mcp', -- mcp or platform (placed outside TradingBud)
+    source            TEXT NOT NULL DEFAULT 'mcp', -- mcp or platform (placed outside TradingFloor)
     meta              TEXT NOT NULL DEFAULT '{}',
     created_at        INTEGER NOT NULL,
     UNIQUE (broker_account_id, deal_id)

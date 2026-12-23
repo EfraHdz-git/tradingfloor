@@ -6,7 +6,7 @@ tool.
 
 ## Mission
 
-Make TradingBud's US100 and US500 trading better than the ML champion can on its
+Make TradingFloor's US100 and US500 trading better than the ML champion can on its
 own, measured in R (multiples of the risk taken), **without adding risk**. The ML
 is not an opponent to defeat. The job is to find what it can't see, and prove it
 with outcomes.

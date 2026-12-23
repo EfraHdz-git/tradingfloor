@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TradingBud</title>
+<title>TradingFloor</title>
 <link rel="icon" href="/assets/logo.svg">
 <style>
   :root { --bg: #F7F5F0; --panel: #FFFFFF; --line: #E4E0D8; --text: #161513; --muted: #6B6760; --accent: #2E5E4E; --soft: #EFEBE3; }
@@ -32,7 +32,7 @@
 </head>
 <body>
 <main>
-  <a class="brand" href="/"><img src="/assets/logo.svg" alt=""><span>TradingBud</span></a>
+  <a class="brand" href="/"><img src="/assets/logo.svg" alt=""><span>TradingFloor</span></a>
 
   <section id="join" hidden>
     <p>Join with your invite code. You'll create a passkey (Face ID, fingerprint or your device PIN); there is no password.</p>
@@ -48,7 +48,7 @@
   </section>
 
   <section id="request" hidden>
-    <p>TradingBud is invite-only. Tell us who you are and create a passkey (Face ID, fingerprint or device PIN; no password).
+    <p>TradingFloor is invite-only. Tell us who you are and create a passkey (Face ID, fingerprint or device PIN; no password).
       You can connect your assistant right away; its tools start working once your request is approved.</p>
     <label for="rqName">Name</label><input id="rqName" autocomplete="name">
     <label for="rqEmail">Email</label><input id="rqEmail" type="email" autocomplete="email">
@@ -58,7 +58,7 @@
   </section>
 
   <section id="consent" hidden>
-    <p><span class="who" id="client"></span> wants to use TradingBud on your behalf: read your market data, account and positions,
+    <p><span class="who" id="client"></span> wants to use TradingFloor on your behalf: read your market data, account and positions,
       and prepare trades. Every trade still needs your passkey approval.</p>
     <p>It will receive access at <span class="who" id="host"></span>.</p>
     <button id="allowBtn">Allow</button>
@@ -87,12 +87,12 @@
     <button id="apBtn">Approve with passkey</button>
     <button id="apDeny" class="secondary">Reject</button>
     <p style="font-size:14px">Is it asking for a QR code? If you opened this inside the ChatGPT app, open it in Chrome or Safari
-      instead (in-app browsers often can't use your saved passkeys). If this device really has no TradingBud passkey, open
+      instead (in-app browsers often can't use your saved passkeys). If this device really has no TradingFloor passkey, open
       <b>/devices</b> on a device that has one and choose "Add a device".</p>
   </section>
 
   <section id="devices" hidden>
-    <p>Your passkeys. To use TradingBud on another device (for example your phone), add a passkey there.</p>
+    <p>Your passkeys. To use TradingFloor on another device (for example your phone), add a passkey there.</p>
     <ul class="sum" id="dvList"></ul>
     <button id="dvAdd">Add a device</button>
     <div id="dvCode" hidden>
@@ -104,7 +104,7 @@
   </section>
 
   <section id="adddevice" hidden>
-    <p>Add this device to your TradingBud account. Enter the code shown on your other device (TradingBud &rarr; Devices &rarr; Add a device).</p>
+    <p>Add this device to your TradingFloor account. Enter the code shown on your other device (TradingFloor &rarr; Devices &rarr; Add a device).</p>
     <label for="adCode">Code</label><input id="adCode" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX">
     <label for="adName">Name for this device</label><input id="adName" autocomplete="off" placeholder="My phone">
     <button id="adBtn">Create a passkey on this device</button>
@@ -112,10 +112,10 @@
 
   <section id="claude" hidden>
     <p>Updates (positions closed, take-profits placed or taken, alerts) go to your assistant.
-      <b>ChatGPT</b> subscribes by itself through the TradingBud connector. For <b>Claude</b>, connect a routine:</p>
+      <b>ChatGPT</b> subscribes by itself through the TradingFloor connector. For <b>Claude</b>, connect a routine:</p>
     <ol class="sum">
-      <li>At claude.ai/code/routines create a routine with the TradingBud connector and an <b>API trigger</b>.</li>
-      <li>Prompt it, for example: "A TradingBud update arrived (below). Use TradingBud to check the position and send me a one-line summary. Never place, close or change trades."</li>
+      <li>At claude.ai/code/routines create a routine with the TradingFloor connector and an <b>API trigger</b>.</li>
+      <li>Prompt it, for example: "A TradingFloor update arrived (below). Use TradingFloor to check the position and send me a one-line summary. Never place, close or change trades."</li>
       <li>Turn on notifications for the routine, then paste its id and token here.</li>
     </ol>
     <p id="clStatus"></p>
@@ -177,7 +177,7 @@ function requestView() {
         note: $('rqNote').value, website: $('rqWebsite').value });
       await api('/api/access/finish?ceremony=' + begin.ceremony, await createPasskey(begin));
       if (afterSignIn) { afterSignIn(); return; }
-      finished('Request sent. You will be able to use TradingBud from your assistant once it is approved.', true);
+      finished('Request sent. You will be able to use TradingFloor from your assistant once it is approved.', true);
     } catch (e) { failed(e); } finally { $('rqBtn').disabled = false; }
   };
 }
@@ -286,10 +286,10 @@ function addDeviceView() {
     try {
       const begin = await api('/api/devices/begin', { code: $('adCode').value, device: $('adName').value });
       const r = await api('/api/devices/finish?ceremony=' + begin.ceremony, await createPasskey(begin));
-      finished('Done: "' + r.device + '" now has its own passkey. You can approve TradingBud requests here.', true);
+      finished('Done: "' + r.device + '" now has its own passkey. You can approve TradingFloor requests here.', true);
     } catch (e) {
       if (e && e.name === 'InvalidStateError') {
-        finished('This device already has your TradingBud passkey (passkeys sync through Google Password Manager or iCloud Keychain), ' +
+        finished('This device already has your TradingFloor passkey (passkeys sync through Google Password Manager or iCloud Keychain), ' +
           'so it can approve already. If an approval asks for a QR code, open the link in Chrome or Safari instead of inside the ChatGPT app.', true);
       } else { failed(e); }
     } finally { $('adBtn').disabled = false; }

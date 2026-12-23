@@ -14,7 +14,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       <header className="topbar">
         <a className="brand" href="/">
           <img src="/assets/logo.svg" alt="" />
-          TradingBud
+          TradingFloor
         </a>
         <nav className="nav">
           <NavLink to="/app/floor">Floor</NavLink>

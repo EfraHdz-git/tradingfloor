@@ -57,7 +57,7 @@ func (a *Auth) accessBegin(w http.ResponseWriter, r *http.Request) {
 		in.Note = in.Note[:300]
 	}
 	u := store.NewWAUser(store.NewID("usr"), in.Name)
-	creation, session, err := a.wa.BeginRegistration(u,
+	creation, session, err := a.waFor(r).BeginRegistration(u,
 		webauthn.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired),
 		webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
 			ResidentKey: protocol.ResidentKeyRequirementRequired, UserVerification: protocol.VerificationRequired}))
@@ -76,7 +76,7 @@ func (a *Auth) accessFinish(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "this request expired; try again")
 		return
 	}
-	cred, err := a.wa.FinishRegistration(store.NewWAUser(cer.userID, cer.name), cer.session, r)
+	cred, err := a.waFor(r).FinishRegistration(store.NewWAUser(cer.userID, cer.name), cer.session, r)
 	if err != nil {
 		fail(w, http.StatusBadRequest, "the passkey could not be verified")
 		return

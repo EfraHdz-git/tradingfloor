@@ -1,4 +1,4 @@
-# TradingBud infrastructure (Terraform)
+# TradingFloor infrastructure (Terraform)
 
 One state per environment, in a GCS bucket:
 

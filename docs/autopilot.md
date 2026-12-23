@@ -1,4 +1,4 @@
-# Autopilot (TradingBud V2)
+# Autopilot (TradingFloor V2)
 
 How the system is built and orchestrated (services, schedules, workflow,
 data, security) is in [architecture.md](architecture.md).

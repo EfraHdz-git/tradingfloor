@@ -6,7 +6,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Market is one of the markets TradingBud knows well (TradeLab's 11).
+// Market is one of the markets TradingFloor knows well (TradeLab's 11).
 type Market struct {
 	Epic  string `json:"epic"`
 	Name  string `json:"name"`
@@ -43,7 +43,7 @@ type marketsOut struct {
 
 func (s *Server) addMarketTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: "list_markets", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-		Description: "The markets TradingBud knows well, with what moves them. Any other Capital.com epic also works in the tools."},
+		Description: "The markets TradingFloor knows well, with what moves them. Any other Capital.com epic also works in the tools."},
 		func(context.Context, *mcp.CallToolRequest, emptyIn) (*mcp.CallToolResult, *marketsOut, error) {
 			return nil, &marketsOut{Markets: Markets, Note: "Common names work too: gas, oil, gold, silver, copper, nasdaq, " +
 				"S&P 500, euro, pound or cable, yen, aussie, or pairs like EUR/USD."}, nil

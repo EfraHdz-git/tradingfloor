@@ -180,7 +180,7 @@ func (e *Engine) season(ctx context.Context, uid string, l Lineup) (Season, erro
 		return s, err
 	}
 	if e.Pub != nil {
-		e.Pub.Publish(ctx, uid, events.Update{Kind: "season_started", Title: "TradingBud season 1 started",
+		e.Pub.Publish(ctx, uid, events.Update{Kind: "season_started", Title: "TradingFloor season 1 started",
 			Text: fmt.Sprintf("Teams: %s. Seed champion (random, breaks committee ties until there is evidence): %s.",
 				teamNames(l.Teams), s.Seed)})
 	}

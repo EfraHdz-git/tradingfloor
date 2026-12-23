@@ -1,4 +1,4 @@
-# TradingBud architecture
+# TradingFloor architecture
 
 How the system is built and how its parts work together. What the autopilot
 decides and why (risk policy, rounds, evaluation) is in

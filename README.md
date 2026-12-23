@@ -1,10 +1,10 @@
-# TradingBud
+# TradingFloor
 
 A trading assistant for Capital.com CFDs, used from ChatGPT or Claude through
 MCP, live at <https://tradingbud.codetrend.com>. It has two modes of use:
 
 - **Manual (V1, in use):** the user decides and the assistant executes.
-  TradingBud provides market data, analysis, alerts, a market watcher and
+  TradingFloor provides market data, analysis, alerts, a market watcher and
   weekly summaries. Every trade, close and stop change is approved with the
   user's passkey.
 - **Autopilot (V2, LIVE):** three AI teams (Gemini, OpenAI, Anthropic), plus

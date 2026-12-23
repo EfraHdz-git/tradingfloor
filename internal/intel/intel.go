@@ -56,7 +56,7 @@ func (s *Service) get(ctx context.Context, url string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; TradingBud/1.0)")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; TradingFloor/1.0)")
 	resp, err := s.http.Do(req)
 	if err != nil {
 		return nil, err

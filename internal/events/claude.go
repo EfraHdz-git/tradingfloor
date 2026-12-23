@@ -132,7 +132,7 @@ func (h *Hub) Routes(mux *http.ServeMux, session SessionUser, sameOrigin func(ht
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 		defer cancel()
-		if err := h.FireRoutine(ctx, u.ID, "TradingBud test: your Claude routine is connected. Trading updates "+
+		if err := h.FireRoutine(ctx, u.ID, "TradingFloor test: your Claude routine is connected. Trading updates "+
 			"(positions closed, take-profits, alerts) will arrive here."); err != nil {
 			_ = h.SetRoutine(r.Context(), u.ID, "", "")
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})

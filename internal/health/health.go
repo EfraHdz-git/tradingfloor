@@ -1,4 +1,4 @@
-// Package health keeps running counters of what TradingBud does (monitor
+// Package health keeps running counters of what TradingFloor does (monitor
 // passes, Capital.com calls, event deliveries, approvals) for the
 // system_status tool. Log lines written alongside them feed Cloud Monitoring
 // log-based metrics and alerts. Counters reset when the server restarts.

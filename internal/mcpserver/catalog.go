@@ -77,11 +77,11 @@ func (s *Server) AnnounceChanges(ctx context.Context, pub Publisher, publicURL s
 				if len(removed) > 0 {
 					parts = append(parts, "Removed: "+strings.Join(removed, ", ")+".")
 				}
-				text := "TradingBud was updated. " + strings.Join(parts, " ") +
-					" Refresh the TradingBud connector (ChatGPT: Settings > Apps > TradingBud > Refresh; Claude: reconnect it) " +
+				text := "TradingFloor was updated. " + strings.Join(parts, " ") +
+					" Refresh the TradingFloor connector (ChatGPT: Settings > Apps > TradingFloor > Refresh; Claude: reconnect it) " +
 					"so the assistant sees the new tools."
 				if pub != nil {
-					pub.Publish(ctx, uid, events.Update{Kind: "server_updated", Title: "TradingBud was updated", Text: text,
+					pub.Publish(ctx, uid, events.Update{Kind: "server_updated", Title: "TradingFloor was updated", Text: text,
 						Link: publicURL})
 				}
 				sent++

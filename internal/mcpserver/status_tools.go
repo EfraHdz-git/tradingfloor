@@ -42,7 +42,7 @@ func Status(snap health.Snapshot, now time.Time) statusOut {
 
 func (s *Server) addStatusTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{Name: "system_status", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
-		Description: "Owner only: is TradingBud healthy? Last monitor run and its duration, Capital.com call errors and latency, " +
+		Description: "Owner only: is TradingFloor healthy? Last monitor run and its duration, Capital.com call errors and latency, " +
 			"update deliveries, approvals, and any current problems."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ emptyIn) (*mcp.CallToolResult, *statusOut, error) {
 			if s.store != nil {

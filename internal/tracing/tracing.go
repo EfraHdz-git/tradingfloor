@@ -1,5 +1,5 @@
 // Package tracing sets up OpenTelemetry with the Cloud Trace exporter and
-// gives the rest of TradingBud a small helper for spans. Without Setup the
+// gives the rest of TradingFloor a small helper for spans. Without Setup the
 // global provider is a no-op, so tests and local runs pay nothing.
 package tracing
 

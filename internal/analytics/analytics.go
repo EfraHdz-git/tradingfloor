@@ -1,4 +1,4 @@
-// Package analytics copies TradingBud's evaluation data to BigQuery, so
+// Package analytics copies TradingFloor's evaluation data to BigQuery, so
 // teams, roles, models, costs and latency can be compared with SQL.
 //
 // Rows are appended as versions: a changed row (a proposal that closed, a

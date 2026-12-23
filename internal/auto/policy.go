@@ -1,4 +1,4 @@
-// Package auto is TradingBud V2's autopilot: AI agents discover and confirm
+// Package auto is TradingFloor V2's autopilot: AI agents discover and confirm
 // trades, a deterministic Risk Engine sizes and authorizes them, and the
 // Execution Service (the only part of the autopilot that writes to the
 // broker) places them with a mandatory stop and target. Agents own market

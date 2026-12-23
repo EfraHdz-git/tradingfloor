@@ -4,7 +4,7 @@ Compiled from web searches of papers' abstracts and summary pages, not full
 readings. Citations were found in that search; verify details before relying on
 any single number.
 
-## Bottom line for TradingBud
+## Bottom line for TradingFloor
 
 Our results match the literature:
 - ML filters on technical setups usually lose their edge after costs and out of

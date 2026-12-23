@@ -166,7 +166,7 @@ func (s *Service) RequestBreakeven(ctx context.Context, userID, dealID string, t
 	pl := Payload{DealID: dealID, Epic: p.Epic, Pct: &triggerPct,
 		Title: fmt.Sprintf("Breakeven at %+.2f%% on %s", triggerPct, describe(p)),
 		Summary: []string{
-			fmt.Sprintf("When the price reaches about %s (%.2f%% in your favour), TradingBud moves the stop to your entry %s.",
+			fmt.Sprintf("When the price reaches about %s (%.2f%% in your favour), TradingFloor moves the stop to your entry %s.",
 				fmtNum(trigger), triggerPct, fmtNum(p.Level)),
 			"Checked every minute; you get a message when it happens. One-time: it ends once applied or when the position closes.",
 		}}
