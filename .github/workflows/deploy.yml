@@ -108,6 +108,23 @@ jobs:
           echo "execution=$prevx" >> "$GITHUB_OUTPUT"
           echo "Live before deploy: $prev, execution service $prevx"
 
+      # A deploy replaces the running instance and would cut a round in
+      # progress: wait (up to 20 minutes) until no round is running and the
+      # next 15-minute autopilot pass isn't about to start.
+      - name: Wait for a quiet moment
+        run: |
+          for i in $(seq 1 80); do
+            m=$(( 10#$(date -u +%M) % 15 ))
+            running=$(curl -fsS "${{ vars.PUBLIC_URL || 'https://tradingbud.codetrend.com' }}/api/app/floor" | jq '[.recent[]? | select(.running == true)] | length' || echo 0)
+            if [ "$running" = "0" ] && [ "$m" -ge 3 ] && [ "$m" -le 12 ]; then
+              echo "No round running (minute $m of the pass cycle): deploying."
+              exit 0
+            fi
+            echo "Waiting: $running round(s) running, minute $m of the 15-minute cycle."
+            sleep 15
+          done
+          echo "Still busy after 20 minutes; deploying anyway."
+
       # The image only changes: env vars, secrets, scaling and the service account are kept.
       # The execution service (the only broker writer) goes first, so the main
       # service never sends it a request it doesn't understand.

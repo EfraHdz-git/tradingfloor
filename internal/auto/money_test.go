@@ -2,7 +2,9 @@ package auto
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
@@ -31,3 +33,30 @@ func TestPaperRiskMatchesTheRiskEngine(t *testing.T) {
 }
 
 func ptr(v float64) *float64 { return &v }
+
+func TestPaperRespectsAWaitVerdict(t *testing.T) {
+	// The natural gas case: price inside the range, but the confirmation said
+	// WAIT (re-check in 15 min). The paper trade must not open at once.
+	now := time.Date(2026, 12, 23, 15, 31, 0, 0, time.UTC)
+	p := &store.Proposal{Action: "SELL", EntryMin: 3.195, EntryMax: 3.205, Stop: 3.222, Target: 3.14, MaxHoldMin: 240,
+		Detail: []byte(`{"wait_minutes":15}`)}
+	openPaper(p, &capital.Quote{Bid: 3.2005, Offer: 3.2055}, nil, now)
+	if p.PaperStatus != "waiting" {
+		t.Fatalf("paper opened despite WAIT: %s", p.PaperStatus)
+	}
+	var d struct {
+		NB int64 `json:"not_before"`
+	}
+	_ = json.Unmarshal(p.Detail, &d)
+	if d.NB != now.Add(15*time.Minute).Unix() {
+		t.Fatalf("not_before %v", d.NB)
+	}
+	// Once held back, a later entry in range opens normally.
+	if openPaper(p, &capital.Quote{Bid: 3.2, Offer: 3.205}, nil, now.Add(16*time.Minute)); p.PaperStatus != "open" {
+		t.Fatalf("after the wait: %s", p.PaperStatus)
+	}
+	// Computed reward/risk for the confirmer: 0.0905 / 0.0395 = 2.29 from 3.2005.
+	if got := levelsLine(idea{Action: "SELL", EntryMin: 3.2005, EntryMax: 3.2005, Stop: 3.24, Target: 3.11}, 3.2005, 3.2055); !strings.Contains(got, "reward/risk 2.29") {
+		t.Fatalf("levels: %s", got)
+	}
+}

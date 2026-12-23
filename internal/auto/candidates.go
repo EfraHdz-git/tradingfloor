@@ -194,7 +194,9 @@ func (e *Engine) processCandidate(ctx context.Context, c *store.Candidate, now t
 		"stop": c.Stop, "target": c.Target, "rationale": anonymize(c.Rationale), "reviews_so_far": c.Reviews})
 	snap := shadow.MarketSnapshot(ctx, b, e.Intel, m, now)
 	res, err := e.AI.Call(ctx, route, ai.Request{Agent: c.Team + ":candidate_review", Trace: c.RoundID, System: candidateSystem,
-		Prompt: snap + "\n\nCandidate (JSON):\n" + string(cand), Schema: candidateSchema, MaxTokens: 6000})
+		Prompt: snap + "\n\nCandidate (JSON):\n" + string(cand) +
+			levelsLine(idea{Action: c.Direction, EntryMin: c.EntryMin, EntryMax: c.EntryMax, Stop: c.Stop, Target: c.Target}, m.Bid, m.Offer),
+		Schema: candidateSchema, MaxTokens: 6000})
 	e.record(ctx, c.UserID, c.RoundID, c.Team+":candidate_review", c.Epic, res, err)
 	rep.CostUSD += res.CostUSD
 	c.Reviews++
@@ -372,7 +374,8 @@ func (e *Engine) chatgptProposal(ctx context.Context, uid string, l Lineup, r *s
 	for k := 0; k < len(confirmers); k++ {
 		confirmer := confirmers[(start+k)%len(confirmers)]
 		res, err = e.AI.Call(ctx, confirmer, ai.Request{Agent: ChatGPTTeam + ":confirmation", Trace: r.ID, System: confirmationSystem,
-			Prompt: snap + "\n\nYour colleague's proposal (JSON):\n" + string(prop), Schema: confirmationSchema, MaxTokens: 8000})
+			Prompt: snap + "\n\nYour colleague's proposal (JSON):\n" + string(prop) + levelsLine(d.idea, bid, offer),
+			Schema: confirmationSchema, MaxTokens: 8000})
 		e.record(ctx, uid, r.ID, ChatGPTTeam+":confirmation", r.Epic, res, err)
 		p.CostUSD += res.CostUSD
 		p.LatencyMs += res.Latency.Milliseconds()

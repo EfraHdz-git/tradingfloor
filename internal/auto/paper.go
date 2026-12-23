@@ -2,6 +2,7 @@ package auto
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -172,11 +173,46 @@ func (e *Engine) Track(ctx context.Context) error {
 func (e *Engine) enterWaiting(ctx context.Context, b brokers.Client, waiting []*store.Proposal) {
 	now := e.now().UTC()
 	quotes := map[string]*capital.Quote{}
+	// The round winners' candidates: their paper trades follow the same re-check
+	// as the live order.
+	byProposal := map[string]*store.Candidate{}
+	if len(waiting) > 0 {
+		if cs, err := e.Store.Candidates(ctx, waiting[0].UserID, nil, 300); err == nil {
+			for _, c := range cs {
+				if c.ProposalID != "" {
+					byProposal[c.ProposalID] = c
+				}
+			}
+		}
+	}
 	for _, p := range waiting {
 		if p.HoldUntil != nil && !now.Before(*p.HoldUntil) {
 			p.PaperStatus, p.ExitReason, p.HoldUntil = "missed", "entry range not reached in time", nil
 			_ = e.Store.SaveProposal(ctx, p)
 			continue
+		}
+		var d struct {
+			NotBefore int64  `json:"not_before"`
+			TwinOf    string `json:"twin_of"`
+		}
+		_ = json.Unmarshal(p.Detail, &d)
+		id := p.ID
+		if d.TwinOf != "" {
+			id = d.TwinOf
+		}
+		if c := byProposal[id]; c != nil {
+			switch c.Status {
+			case CandInvalidated, CandExpired, CandOperational, CandFailed:
+				p.PaperStatus, p.ExitReason, p.HoldUntil = "missed", "the re-check didn't confirm it ("+c.Status+")", nil
+				_ = e.Store.SaveProposal(ctx, p)
+				continue
+			case CandOpen, CandRefused, CandAwaiting:
+				// confirmed (a refusal or a pending approval is about live money, not the decision)
+			default:
+				continue // still waiting for its re-check, like the live order
+			}
+		} else if d.NotBefore > 0 && now.Unix() < d.NotBefore {
+			continue // its confirmation said WAIT: not before then
 		}
 		if !TradingHours(now) {
 			continue

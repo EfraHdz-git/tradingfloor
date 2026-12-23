@@ -180,9 +180,12 @@ func TestEvaluateCorrelatedAndAggregateRisk(t *testing.T) {
 	if v = eval(t, b, testPolicy(), short, 0); !v.Allowed {
 		t.Fatalf("opposite direction must pass: %+v", v)
 	}
-	// Aggregate: a position with no stop counts as a full 2% budget.
+	// Aggregate: a position with no stop counts as a full 2% budget. (The
+	// daily loss room is off here: it would shrink the trade first.)
 	b.positions = append(b.positions, capital.Position{Epic: "GOLD", Direction: "SELL", Size: 0.01, Level: 2650, Currency: "USD"})
-	v = eval(t, b, testPolicy(), Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2670}, 0)
+	noDay := testPolicy()
+	noDay.MaxDailyLossPct = 0
+	v = eval(t, b, noDay, Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2670}, 0)
 	if v.Allowed || !strings.Contains(strings.Join(v.Reasons, ";"), "open risk") {
 		t.Fatalf("aggregate above 5%% must be refused: %+v", v)
 	}
@@ -262,5 +265,34 @@ func TestFridayCloseAndWeekendReview(t *testing.T) {
 		if got := inWeekendReview(tm); got != want {
 			t.Errorf("weekend review %s: got %v want %v", in, got, want)
 		}
+	}
+}
+
+func TestDailyRoomSizesTheTradeBeforeTheLimitIsHit(t *testing.T) {
+	// The owner's example: 5% of 6451 = 322.55; realized -100 and 80 at risk
+	// in open positions leave 142.55 for the next trade.
+	b := newRiskBroker()
+	b.acct.Balance, b.acct.Available = 6451, 6451
+	stop := 21000 - 80/18.0/0.5 // 0.5 x US100 x (21000-stop) x 18 MXN = 80 MXN at its stop
+	b.positions = []capital.Position{{Epic: "US100", Direction: "BUY", Size: 0.5, Level: 21000, StopLevel: &stop, Currency: "USD"}}
+	pol := testPolicy()
+	pol.MaxRiskPerTradePct, pol.MaxAggregateRiskPct = 10, 50
+	p := Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2670, DayStartEquity: 6451}
+	v := eval(t, b, pol, p, -100)
+	if !v.Allowed || !v.SizedForDay {
+		t.Fatalf("want a trade sized to the day's room: %+v", v)
+	}
+	if v.DailyRoom < 142.4 || v.DailyRoom > 142.7 {
+		t.Fatalf("daily room %v, want 142.55", v.DailyRoom)
+	}
+	// Its loss at the stop with spread and the slippage allowance fits the room
+	// (the stop is unchanged; only the size shrank).
+	worst := v.Size * (10 + 0.3 + 0.05*10) * 18
+	if worst > v.DailyRoom+0.01 || v.RiskAcct > v.DailyRoom {
+		t.Fatalf("size %v risks %v (worst %v) over room %v", v.Size, v.RiskAcct, worst, v.DailyRoom)
+	}
+	// With no room left even the minimum size can't fit: passkey.
+	if v := eval(t, b, pol, p, -250); v.Allowed || !has(v.Exceptions, "daily_loss") {
+		t.Fatalf("want the daily_loss exception, got %+v", v)
 	}
 }

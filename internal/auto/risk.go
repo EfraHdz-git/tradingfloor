@@ -20,6 +20,9 @@ type Proposal struct {
 	Stop      float64
 	Target    float64
 	Overrides []string // limits the user approved bypassing for this trade (margin, daily_loss)
+	// DayStartEquity is the account's equity at the start of the day (the
+	// daily loss budget's reference); 0 uses the balance.
+	DayStartEquity float64
 }
 
 // Verdict is the Risk Engine's answer.
@@ -36,6 +39,11 @@ type Verdict struct {
 	Exceptions   []string  `json:"exceptions,omitempty"` // overridable with the passkey: margin, daily_loss
 	ExceptionMsg []string  `json:"exception_details,omitempty"`
 	At           time.Time `json:"at"`
+	// DailyRoom is what today could still lose before the new trade: the
+	// daily budget plus today's realized result minus open positions' losses
+	// at their stops. SizedForDay says the size was cut to fit it.
+	DailyRoom   float64 `json:"daily_room_account_ccy"`
+	SizedForDay bool    `json:"sized_for_daily_room,omitempty"`
 }
 
 // ExceptionList is the limits only a passkey can waive (for the event log).
@@ -206,6 +214,41 @@ func evaluate(ctx context.Context, b brokers.Client, pol Policy, pr Proposal, to
 			groupRisk += r
 		}
 	}
+	// Daily loss room, before opening (not only after the limit is hit): the
+	// budget from start-of-day equity, plus today's realized result, minus
+	// what open positions lose at their stops. The new trade's loss at its
+	// stop, with spread, conversion and a slippage allowance, must fit: the
+	// size shrinks to fit, the stop never moves, and a trade that can't fit
+	// even at the broker's minimum asks for the passkey.
+	if pol.MaxDailyLossPct > 0 && !has(pr.Overrides, "daily_loss") {
+		ref := pr.DayStartEquity
+		if ref <= 0 {
+			ref = acct.Balance
+		}
+		room := ref*pol.MaxDailyLossPct/100 + todayPnL - openRisk
+		v.DailyRoom = round(math.Max(0, room), 2)
+		worst := (stopDist + (m.Offer - m.Bid) + dailySlippage*stopDist) * rate // per unit
+		if size*worst > room {
+			fit := 0.0
+			if room > 0 && worst > 0 {
+				fit = room / worst
+				if inc > 0 {
+					fit = math.Floor(fit/inc+1e-9) * inc
+				}
+			}
+			if fit > 0 && (m.MinDealSize <= 0 || fit >= m.MinDealSize) {
+				size, v.SizedForDay = fit, true
+				v.Size = round(size, 6)
+				v.RiskAcct = round(size*unitRisk, 2)
+				v.RiskPct = round(100*v.RiskAcct/acct.Balance, 2)
+			} else {
+				v.Exceptions = append(v.Exceptions, "daily_loss")
+				v.ExceptionMsg = append(v.ExceptionMsg, fmt.Sprintf("today's loss room is %.2f %s (daily limit %.1f%% of %.2f, "+
+					"after today's result and open positions' risk at their stops); even the minimum size would risk more",
+					math.Max(0, room), acct.Currency, pol.MaxDailyLossPct, ref))
+			}
+		}
+	}
 	if agg := openRisk + v.RiskAcct; pol.MaxAggregateRiskPct > 0 && agg > acct.Balance*pol.MaxAggregateRiskPct/100 {
 		v.refuse("open risk would be %.2f %s (%.1f%% of balance; the limit is %.1f%%)", agg, acct.Currency,
 			100*agg/acct.Balance, pol.MaxAggregateRiskPct)
@@ -236,16 +279,25 @@ func evaluate(ctx context.Context, b brokers.Client, pol Policy, pr Proposal, to
 		}
 	}
 
-	// Daily loss, realized plus unrealized. Overridable with the passkey.
-	if lossToday := -(todayPnL + upl); pol.MaxDailyLossPct > 0 && lossToday >= acct.Balance*pol.MaxDailyLossPct/100 &&
-		!has(pr.Overrides, "daily_loss") {
+	// Daily loss already reached, realized plus unrealized (the circuit
+	// breaker behind the room check above). Overridable with the passkey.
+	dayRef := pr.DayStartEquity
+	if dayRef <= 0 {
+		dayRef = acct.Balance
+	}
+	if lossToday := -(todayPnL + upl); pol.MaxDailyLossPct > 0 && lossToday >= dayRef*pol.MaxDailyLossPct/100 &&
+		!has(pr.Overrides, "daily_loss") && !has(v.Exceptions, "daily_loss") {
 		v.Exceptions = append(v.Exceptions, "daily_loss")
 		v.ExceptionMsg = append(v.ExceptionMsg, fmt.Sprintf("today's loss is %.2f %s including open positions (limit %.1f%% = %.2f)",
-			lossToday, acct.Currency, pol.MaxDailyLossPct, acct.Balance*pol.MaxDailyLossPct/100))
+			lossToday, acct.Currency, pol.MaxDailyLossPct, dayRef*pol.MaxDailyLossPct/100))
 	}
 	v.Allowed = len(v.Reasons) == 0 && len(v.Exceptions) == 0
 	return v, nil
 }
+
+// dailySlippage is the slippage allowance in the daily room check, as a
+// fraction of the stop distance.
+const dailySlippage = 0.05
 
 func has(xs []string, x string) bool {
 	for _, y := range xs {

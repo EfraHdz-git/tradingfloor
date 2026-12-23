@@ -62,6 +62,7 @@ type Season struct {
 }
 
 type Engine struct {
+	liveMu  sync.Mutex // one live order at a time
 	Store   *store.Store
 	Brokers BrokerSource
 	Intel   *intel.Service
@@ -276,6 +277,7 @@ func (e *Engine) Plan(ctx context.Context) (TickReport, error) {
 	if err != nil {
 		return rep, err
 	}
+	e.dayStartEquity(ctx, uid, b, pol) // recorded early each day: the daily loss budget's reference
 	st, err := loadState(ctx, e.Store, uid)
 	if err != nil {
 		return rep, err
@@ -566,6 +568,26 @@ type confirmation struct {
 	RetryAfter int     `json:"retry_after_minutes"`
 }
 
+// levelsLine gives an agent the proposal's risk, reward and reward/risk,
+// computed by code (models get this arithmetic wrong), at the middle of the
+// entry range and at the current price.
+func levelsLine(i idea, bid, offer float64) string {
+	sign, px := 1.0, offer
+	if i.Action == "SELL" {
+		sign, px = -1, bid
+	}
+	at := func(entry float64) string {
+		risk, reward := (entry-i.Stop)*sign, (i.Target-entry)*sign
+		if risk <= 0 || reward <= 0 {
+			return fmt.Sprintf("from %s the stop or target is already on the wrong side", num(entry))
+		}
+		return fmt.Sprintf("from %s: risk %s, reward %s, reward/risk %.2f", num(entry), num(risk), num(reward), reward/risk)
+	}
+	mid := (i.EntryMin + i.EntryMax) / 2
+	return fmt.Sprintf("\nLevels, computed for you (use these; don't recompute): %s; %s (current %s).\n",
+		at(mid), at(px), map[bool]string{true: "bid", false: "offer"}[i.Action == "SELL"])
+}
+
 // levelsOK checks direction, stop and target against the entry range and the price.
 func levelsOK(i idea, bid, offer float64) error {
 	sign, px := 1.0, offer
@@ -637,7 +659,8 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 	}
 	prop, _ := json.Marshal(d)
 	res, err = e.AI.Call(ctx, t.Confirmation, ai.Request{Agent: t.Name + ":confirmation", Trace: r.ID, System: confirmationSystem,
-		Prompt: snap + "\n\nYour colleague's proposal (JSON):\n" + string(prop), Schema: confirmationSchema, MaxTokens: 8000})
+		Prompt: snap + "\n\nYour colleague's proposal (JSON):\n" + string(prop) + levelsLine(d.idea, m.Bid, m.Offer),
+		Schema: confirmationSchema, MaxTokens: 8000})
 	e.record(ctx, uid, r.ID, t.Name+":confirmation", r.Epic, res, err)
 	p.CostUSD += res.CostUSD
 	p.LatencyMs += res.Latency.Milliseconds()
@@ -695,15 +718,41 @@ func openPaper(p *store.Proposal, q *capital.Quote, qerr error, now time.Time) {
 	if p.Action == "SELL" {
 		px = q.Bid
 	}
-	if px < p.EntryMin || px > p.EntryMax {
-		// Like a live candidate, the paper trade waits for its entry range.
+	// A confirmation that said WAIT holds the paper trade back like the live
+	// one (until its re-check; see enterWaiting), and so does an entry range
+	// the price isn't in.
+	if px < p.EntryMin || px > p.EntryMax || paperWait(p) > 0 {
 		until := now.UTC().Add(candidateTTL)
+		if w := paperWait(p); w > 0 {
+			nb := now.UTC().Add(time.Duration(w) * time.Minute)
+			setDetail(p, "not_before", nb.Unix())
+		}
 		p.PaperStatus, p.HoldUntil, p.ExitReason = "waiting", &until, ""
 		return
 	}
 	hold := now.UTC().Add(time.Duration(p.MaxHoldMin) * time.Minute)
 	opened := now.UTC()
 	p.Entry, p.PaperStatus, p.HoldUntil, p.CheckedUntil, p.InitStop, p.InitTarget = px, "open", &hold, &opened, p.Stop, p.Target
+}
+
+// paperWait is the WAIT a proposal's confirmation asked for, in minutes (0: none).
+func paperWait(p *store.Proposal) int {
+	var d struct {
+		Wait float64 `json:"wait_minutes"`
+		NB   int64   `json:"not_before"`
+	}
+	if json.Unmarshal(p.Detail, &d) != nil || d.NB != 0 {
+		return 0 // already held back once
+	}
+	return int(d.Wait)
+}
+
+// setDetail sets one key of a proposal's detail.
+func setDetail(p *store.Proposal, k string, v any) {
+	d := map[string]any{}
+	_ = json.Unmarshal(p.Detail, &d)
+	d[k] = v
+	p.Detail, _ = json.Marshal(d)
 }
 
 // Baseline names on the leaderboard.
@@ -1134,6 +1183,15 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		if p.PaperStatus == "open" || p.PaperStatus == "waiting" {
 			twin := *p
 			twin.ID, twin.Kind, twin.Label, twin.Winner, twin.Detail = "", store.KindUnmanaged, "", false, nil
+			// the twin enters exactly when its team trade does
+			var d map[string]any
+			_ = json.Unmarshal(p.Detail, &d)
+			for _, k := range []string{"not_before", "wait_minutes", "candidate_id"} {
+				if v, ok := d[k]; ok {
+					setDetail(&twin, k, v)
+				}
+			}
+			setDetail(&twin, "twin_of", p.ID)
 			twin.JudgeScore, twin.CommitteeScore, twin.CostUSD, twin.LatencyMs = nil, nil, 0, 0
 			extra = append(extra, &twin)
 		}
@@ -1279,8 +1337,45 @@ func (e *Engine) goLive(ctx context.Context, uid string, b brokers.Client, pol P
 
 // liveOpen checks hedging and risk, then executes. It records the outcome on
 // the round and returns the risk verdict.
+// dayStartEquity is the account's equity when the day began (policy time
+// zone), recorded the first time it is asked for each day.
+func (e *Engine) dayStartEquity(ctx context.Context, uid string, b brokers.Client, pol Policy) float64 {
+	loc, err := time.LoadLocation(pol.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	day := e.now().In(loc).Format("2006-01-02")
+	var ds struct {
+		Day    string  `json:"day"`
+		Equity float64 `json:"equity"`
+	}
+	if ok, _ := e.Store.Setting(ctx, uid, "autopilot_day_start", &ds); ok && ds.Day == day && ds.Equity > 0 {
+		return ds.Equity
+	}
+	accts, err := b.Accounts(ctx)
+	if err != nil {
+		return 0
+	}
+	var a capital.Account
+	for _, x := range accts {
+		if x.Preferred || a.ID == "" {
+			a = x
+		}
+	}
+	if a.Balance <= 0 {
+		return 0
+	}
+	ds.Day, ds.Equity = day, round(a.Balance+a.ProfitLoss, 2)
+	_ = e.Store.PutSetting(ctx, uid, "autopilot_day_start", ds)
+	return ds.Equity
+}
+
 func (e *Engine) liveOpen(ctx context.Context, uid string, b brokers.Client, pol Policy, r *store.Round, w *store.Proposal,
 	overrides []string) (*Verdict, error) {
+	// One live order at a time: rounds run in parallel, and each must see the
+	// positions (and the daily loss room) the previous one used.
+	e.liveMu.Lock()
+	defer e.liveMu.Unlock()
 	if prefs, err := b.Preferences(ctx); err != nil || prefs == nil || !prefs.HedgingMode {
 		r.LiveStatus, r.LiveNote = "refused", "hedging mode is off or unreadable on the account; the autopilot trades only with hedging on"
 		return nil, errors.New(r.LiveNote)
@@ -1293,7 +1388,7 @@ func (e *Engine) liveOpen(ctx context.Context, uid string, b brokers.Client, pol
 	entry := (w.EntryMin + w.EntryMax) / 2
 	t0 := time.Now()
 	v, err := Evaluate(ctx, b, pol, Proposal{Epic: w.Epic, Direction: w.Action, Entry: entry, Stop: w.Stop, Target: w.Target,
-		Overrides: overrides}, pnl, trades, e.now())
+		Overrides: overrides, DayStartEquity: e.dayStartEquity(ctx, uid, b, pol)}, pnl, trades, e.now())
 	if v != nil {
 		_ = e.Store.SaveRiskCheck(ctx, &store.RiskCheck{UserID: uid, RoundID: r.ID, ProposalID: w.ID, Epic: w.Epic,
 			Direction: w.Action, Allowed: v.Allowed, Verdict: v, Overrides: overrides, LatencyUs: time.Since(t0).Microseconds()})
