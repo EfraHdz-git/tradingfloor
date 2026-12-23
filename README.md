@@ -113,8 +113,8 @@ Cloud configuration (also in `infra/terraform`): Cloud Run `tradingbud`
 - **Cloud Scheduler:** `tradingbud-monitor` and `tradingbud-candidates` every
   minute, `tradingbud-autopilot` (starts the workflow) every 15 minutes,
   `tradingbud-weekly` on Sundays.
-- **AI budgets (USD):** monthly Google 35, OpenAI 20, Anthropic 60; daily
-  2.50, 1, 3. Changed from ChatGPT (`autopilot_set_budget`).
+- **AI budgets (USD):** monthly Google 70, OpenAI 20, Anthropic 60; daily
+  3.50, 1, 3. Changed from ChatGPT (`autopilot_set_budget`).
 - **Location policy:** the project allows the organization's US locations
   plus `global` (for Vertex AI's managed evaluation).
 

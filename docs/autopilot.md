@@ -98,7 +98,7 @@ leaderboard leader and only breaks committee ties.
 
 ## Cost control
 
-- Per-provider monthly caps (Google $35, OpenAI $20, Anthropic $60) and daily caps ($2.50, $1, $3). A team whose provider is at
+- Per-provider monthly caps (Google $70, OpenAI $20, Anthropic $60) and daily caps ($3.50, $1, $3); support roles have daily caps too (committee $1.50, evaluator $0.60). A team whose provider is at
   its cap sits out.
 - Prices for every model are in `internal/ai`; an unpriced model is refused.
 - Every model call is recorded in `agent_decisions` with tokens, cost,
