@@ -253,7 +253,7 @@ function Human({ sc }: { sc: Scorecard }) {
         </div>
       </div>
       <section className="grid cards" style={{ marginBottom: 16 }}>
-        {[b.all, ...(b.channels ?? []).filter((c) => c.channel !== "HUMAN_UNCLASSIFIED")].map((c) => (
+        {[b.all, ...(b.channels ?? []).filter((c) => c.channel !== "HUMAN_UNCLASSIFIED" && c.trades < b.all.trades)].map((c) => (
           <div key={c.channel} className="panel">
             <div className="label">{channelName[c.channel] ?? c.channel}</div>
             <div className={`big ${c.money >= 0 ? "up" : "down"}`} style={{ marginTop: 6 }}>{money(c.money, cur, true)}</div>
