@@ -89,7 +89,7 @@ func DefaultLineup() Lineup {
 }
 
 // PromptVersion is recorded with every decision so results stay comparable.
-const PromptVersion = "v2.7"
+const PromptVersion = "v2.8"
 
 func strict(props map[string]any) map[string]any {
 	req := make([]string, 0, len(props))
@@ -207,8 +207,9 @@ Grade each proposal from 1 to 10 on:
 - logic: the thesis leads to the direction, stop and target;
 - risk_discipline: the stop invalidates the idea, reward/risk and costs make sense;
 - consistency: entry, stop, target and hold time fit together. Each proposal says whether its entry is ready now or
-  conditional (waiting for price to reach its range). For a conditional entry, grade whether the level is a sensible one to
-  wait for and reachable within 4 hours; don't mark it down because the price hasn't got there yet.
+  conditional (waiting for price to reach its range), and how long a conditional entry is watched. Grade whether the level
+  is a sensible one to wait for and reachable within that stated window; don't mark it down because the price hasn't got
+  there yet.
 Judge quality, not whether you agree with the direction. A NO TRADE proposal is graded on whether staying out is well argued from the snapshot (logic, consistency; risk_discipline = whether it correctly weighs the risk of trading; groundedness as usual). comment: at most 200 characters.
 A proposal may say when it was written and the price at that time ("[Submitted … bid … / offer … then]"): check its price claims against that stamp, not against the current snapshot, and don't count prices consistent with it as invented.`
 
@@ -216,11 +217,12 @@ const committeeSystem = `You are the trading committee. Anonymous traders made t
 Pick the best decision among three kinds of proposal:
 - EXECUTE: the entry is ready now; choosing it opens the trade.
 - WAIT FOR ENTRY: a conditional setup whose entry price hasn't been reached yet; choosing it puts it on watch, and when price
-  reaches the entry the idea is re-checked on a fresh snapshot before any order (it expires after 4 hours otherwise).
+  reaches the entry the idea is re-checked on a fresh snapshot before any order (it expires after the watch window stated
+  with it otherwise; windows differ between proposals).
 - NO TRADE: stay out; choosing it means no trade this round and credits that trader's judgement.
 Judge a conditional setup on the quality of the setup and of the level it waits for, not on whether the retracement or
 rejection has happened yet: that is what the watch and the re-check are for. Mark it down only if the level is poorly chosen
-or unlikely to be reached within 4 hours, or if the setup would be bad even at its entry.
+or unlikely to be reached within its own stated watch window, or if the setup would be bad even at its entry.
 Choose NONE only if no proposal, of any kind, is well reasoned.
 Score every proposal from 0 to 10 on its reasoning and on how well its decision fits the snapshot; don't favour action over
 abstention or the reverse. reason: at most 500 characters.`

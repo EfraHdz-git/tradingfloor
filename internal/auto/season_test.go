@@ -616,3 +616,14 @@ func (f *fakeManaged) Pointwise(_ context.Context, _ string, in map[string]strin
 	f.last = in
 	return 4, "grounded", nil
 }
+
+func TestReadinessStatesEachProposalsWatchWindow(t *testing.T) {
+	team := &store.Proposal{Action: "BUY", EntryMin: 2640, EntryMax: 2642}
+	if got := readiness(team, 2650, 2650.3); !strings.Contains(got, "watched for up to 4 hours") {
+		t.Fatalf("team: %s", got)
+	}
+	cg := &store.Proposal{Action: "BUY", EntryMin: 80, EntryMax: 81, Detail: []byte(`{"watch_minutes":480}`)}
+	if got := readiness(cg, 84, 84.03); !strings.Contains(got, "watched for up to 8 hours") {
+		t.Fatalf("chatgpt: %s", got)
+	}
+}

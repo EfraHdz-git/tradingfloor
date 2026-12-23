@@ -806,6 +806,23 @@ func blindText(ps []*store.Proposal, scores map[string]float64, bid, offer float
 	return sb.String()
 }
 
+// watchWindow is how long a conditional proposal is watched for its entry:
+// its own window when it has one (a ChatGPT submission's validity), else a
+// candidate's lifetime.
+func watchWindow(p *store.Proposal) string {
+	mins := int(candidateTTL.Minutes())
+	var d struct {
+		Watch int `json:"watch_minutes"`
+	}
+	if json.Unmarshal(p.Detail, &d) == nil && d.Watch > 0 {
+		mins = d.Watch
+	}
+	if mins%60 == 0 {
+		return fmt.Sprintf("%d hours", mins/60)
+	}
+	return fmt.Sprintf("%.1f hours", float64(mins)/60)
+}
+
 // readiness says whether a proposal can enter at the current price or waits
 // for its entry range (a conditional setup), and how far away that is.
 func readiness(p *store.Proposal, bid, offer float64) string {
@@ -823,8 +840,8 @@ func readiness(p *store.Proposal, bid, offer float64) string {
 	if px > p.EntryMax {
 		gap = px - p.EntryMax
 	}
-	return fmt.Sprintf("Entry readiness: WAIT FOR ENTRY (conditional: %s %s, %s (%.2f%%) from the entry range; watched up to 4 hours).",
-		side, num(px), num(gap), gap/px*100)
+	return fmt.Sprintf("Entry readiness: WAIT FOR ENTRY (conditional: %s %s, %s (%.2f%%) from the entry range; watched for up to %s).",
+		side, num(px), num(gap), gap/px*100, watchWindow(p))
 }
 
 // RunRound runs one round on one market.

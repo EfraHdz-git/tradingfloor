@@ -344,7 +344,9 @@ func (e *Engine) chatgptProposal(ctx context.Context, uid string, l Lineup, r *s
 		Valid: true, PaperStatus: "none", Kind: store.KindTeam, Confidence: 0.5, Thesis: c.Rationale}
 	d := discovery{idea: idea{Action: c.Direction, EntryMin: c.EntryMin, EntryMax: c.EntryMax, Stop: c.Stop, Target: c.Target,
 		MaxHold: c.MaxHoldMin, Confidence: 0.5, Thesis: c.Rationale}}
-	detail := map[string]any{"submitted": d, "candidate_id": c.ID}
+	// Its own watch window: what is left of the validity the owner gave it.
+	detail := map[string]any{"submitted": d, "candidate_id": c.ID,
+		"watch_minutes": max(15, int(c.ExpiresAt.Sub(e.now()).Minutes()))}
 	defer func() { p.Detail, _ = json.Marshal(detail) }()
 	prop, _ := json.Marshal(d)
 	// Rotating non-OpenAI confirmer; on an operational failure (budget,
