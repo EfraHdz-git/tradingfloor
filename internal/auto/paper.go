@@ -150,7 +150,7 @@ func (e *Engine) Track(ctx context.Context) error {
 		}
 		for _, p := range list {
 			qq := q
-			if !TradingHours(now) {
+			if !TradingHours(now) || !tradeable(q.MarketStatus) {
 				qq = nil // no time-limit exits while the market is shut
 			}
 			done := stepPaper(p, cs, (q.Offer-q.Bid)/2, qq, now)
@@ -247,7 +247,7 @@ func (e *Engine) enterWaiting(ctx context.Context, b brokers.Client, waiting []*
 				q, _ = b.Quote(ctx, p.Epic)
 				quotes[p.Epic] = q
 			}
-			if q == nil {
+			if q == nil || !tradeable(q.MarketStatus) {
 				continue
 			}
 			if _, in := inRange(p.Action, q.Bid, q.Offer, p.EntryMin, p.EntryMax); in && rechecks < maxPaperRechecksPerPass {
@@ -264,7 +264,7 @@ func (e *Engine) enterWaiting(ctx context.Context, b brokers.Client, waiting []*
 			q, _ = b.Quote(ctx, p.Epic)
 			quotes[p.Epic] = q
 		}
-		if q == nil {
+		if q == nil || !tradeable(q.MarketStatus) {
 			continue
 		}
 		if _, in := inRange(p.Action, q.Bid, q.Offer, p.EntryMin, p.EntryMax); in {

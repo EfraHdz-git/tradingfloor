@@ -10,6 +10,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/EfraHdz-git/tradingbud/internal/brokers"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
 
@@ -198,4 +199,29 @@ const weekendReviewWindow = time.Hour
 // inWeekendReview reports whether t is in the last hour before the Friday close.
 func inWeekendReview(t time.Time) bool {
 	return t.UTC().Weekday() == time.Friday && FridayClose(t).Sub(t) <= weekendReviewWindow && TradingHours(t)
+}
+
+// tradeable reads the broker's market status; unknown counts as open.
+func tradeable(status string) bool { return status == "" || status == "TRADEABLE" }
+
+// openMarkets are the markets the broker says are open now (holidays and
+// early closes vary by market, so the broker's word is the calendar). When
+// the broker can't be asked, every market counts as open.
+func openMarkets(ctx context.Context, b brokers.Client, markets []string) []string {
+	var out []string
+	failed := 0
+	for _, epic := range markets {
+		q, err := b.Quote(ctx, epic)
+		if err != nil {
+			failed++
+			continue
+		}
+		if tradeable(q.MarketStatus) {
+			out = append(out, epic)
+		}
+	}
+	if failed == len(markets) {
+		return markets
+	}
+	return out
 }

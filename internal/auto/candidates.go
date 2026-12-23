@@ -184,7 +184,7 @@ func (e *Engine) processCandidate(ctx context.Context, c *store.Candidate, now t
 		return err
 	}
 	_, ok := inRange(c.Direction, m.Bid, m.Offer, c.EntryMin, c.EntryMax)
-	if !ok || !TradingHours(now) {
+	if !ok || !TradingHours(now) || !tradeable(m.MarketStatus) {
 		next := now.Add(time.Minute)
 		c.NextAt = &next
 		if c.Status != CandWaitingPrice {

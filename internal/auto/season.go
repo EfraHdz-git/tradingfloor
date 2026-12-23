@@ -305,6 +305,16 @@ func (e *Engine) Plan(ctx context.Context) (TickReport, error) {
 			return rep, nil
 		}
 	}
+	// Holidays (Christmas, New Year...): the broker says its markets are shut,
+	// so nothing runs that would spend on AI calls: no regime view, no
+	// management, no rounds. Chat requests stay queued for the reopening.
+	markets := pol.Markets
+	if TradingHours(now) && len(pol.Markets) > 0 {
+		if markets = openMarkets(ctx, b, pol.Markets); len(markets) == 0 {
+			rep.Skipped = "markets closed (holiday)"
+			return rep, nil
+		}
+	}
 	// The 4-hourly regime view, then open positions (any broker hour).
 	if TradingHours(now) {
 		cost, err := e.UpdateRegimes(ctx, uid, b, pol, e.prepare(ctx, uid))
@@ -345,11 +355,11 @@ func (e *Engine) Plan(ctx context.Context) (TickReport, error) {
 		return rep, err
 	}
 	st.LastScreenAt = now
-	hits, views := Screen(ctx, b, pol.Markets)
+	hits, views := Screen(ctx, b, markets)
 	if pol.ScoutEveryMinutes > 0 && now.Sub(st.LastScoutAt) >= time.Duration(pol.ScoutEveryMinutes)*time.Minute-time.Minute &&
 		e.AI.Has(lineup.Scout.Provider) {
 		st.LastScoutAt = now
-		sh, cost, err := e.scout(ctx, uid, lineup.Scout, views, pol.Markets)
+		sh, cost, err := e.scout(ctx, uid, lineup.Scout, views, markets)
 		rep.CostUSD += cost
 		if err != nil {
 			rep.Errors = append(rep.Errors, "scout: "+err.Error())

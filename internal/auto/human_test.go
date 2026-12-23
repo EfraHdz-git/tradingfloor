@@ -130,3 +130,40 @@ func TestReconcileHuman(t *testing.T) {
 		t.Fatalf("annotate/classify: %+v", ng)
 	}
 }
+
+// On a holiday the broker reports every market shut: the pass spends nothing.
+func TestPlanSkipsHoliday(t *testing.T) {
+	ctx := context.Background()
+	x, _ := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, err := st.RedeemInvite(ctx, code, "", "Owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &humanBroker{riskBroker: *newRiskBroker()}
+	for _, m := range DefaultMarkets {
+		b.quotes[m] = &capital.Quote{Bid: 1, Offer: 1.01, MarketStatus: "CLOSED"}
+	}
+	if err := st.PutSetting(ctx, user.ID, "autopilot_state", State{Mode: ModePaper}); err != nil {
+		t.Fatal(err)
+	}
+	christmas := time.Date(2026, 12, 25, 15, 0, 0, 0, time.UTC) // a Friday, inside the weekly broker hours
+	e := &Engine{Store: st, Brokers: oneBroker{b}, Now: func() time.Time { return christmas }}
+	rep, err := e.Plan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Skipped != "markets closed (holiday)" || len(rep.Picked) != 0 {
+		t.Fatalf("want the holiday skip, got %+v", rep)
+	}
+	if !openMarketsOpen(ctx, b) {
+		t.Fatal("a market reopening was not seen")
+	}
+}
+
+func openMarketsOpen(ctx context.Context, b *humanBroker) bool {
+	b.quotes["GOLD"] = &capital.Quote{Bid: 2650, Offer: 2650.3, MarketStatus: "TRADEABLE"}
+	got := openMarkets(ctx, b, DefaultMarkets)
+	return len(got) == 1 && got[0] == "GOLD"
+}
