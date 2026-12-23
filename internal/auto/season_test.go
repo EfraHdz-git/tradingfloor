@@ -782,7 +782,7 @@ func TestTeamSetupsStopAtTheEntryWindowChatGPTsDont(t *testing.T) {
 		return c
 	}
 	team := mk("gemini", "screener")
-	asked := mk("openai", "chatgpt") // a round the owner asked for from the chat
+	asked := mk("openai", "chatgpt")                              // a round the owner asked for from the chat
 	b.markets["GOLD"].Bid, b.markets["GOLD"].Offer = 2649.7, 2650 // in range
 	e.ProcessCandidates(ctx)
 	team, _ = st.Candidate(ctx, team.ID)
