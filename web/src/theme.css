@@ -233,3 +233,7 @@ button { font: inherit; color: inherit; }
 .rpg-find-row.bullish span { color: #2fbf8a; }
 .rpg-find-row.bearish span { color: #f0616d; }
 .rpg-grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 16px; }
+
+.table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.table td { padding: 8px 10px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+.table tr:last-child td { border-bottom: 0; }

@@ -318,3 +318,35 @@ func (s *Store) PendingApprovals(ctx context.Context, userID, action string) ([]
 	}
 	return out, nil
 }
+
+// PlacedTrade is a trade placed through TradingFloor (place_trade): what the
+// owner asked for and what was approved.
+type PlacedTrade struct {
+	DealID, Epic, Direction string
+	Size                    float64
+	Meta                    map[string]any
+	CreatedAt               time.Time
+}
+
+// PlacedTrades are the trades placed through TradingFloor since t, by deal id.
+func (s *Store) PlacedTrades(ctx context.Context, userID string, since time.Time) (map[string]PlacedTrade, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT deal_id, epic, direction, size, meta, created_at FROM trades
+		WHERE user_id = ? AND created_at >= ?`, userID, since.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]PlacedTrade{}
+	for rows.Next() {
+		var p PlacedTrade
+		var meta string
+		var c int64
+		if err := rows.Scan(&p.DealID, &p.Epic, &p.Direction, &p.Size, &meta, &c); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(meta), &p.Meta)
+		p.CreatedAt = time.Unix(c, 0).UTC()
+		out[p.DealID] = p
+	}
+	return out, rows.Err()
+}

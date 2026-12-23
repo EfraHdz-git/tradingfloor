@@ -296,3 +296,7 @@ func TestDailyRoomSizesTheTradeBeforeTheLimitIsHit(t *testing.T) {
 		t.Fatalf("want the daily_loss exception, got %+v", v)
 	}
 }
+
+func (f *riskBroker) Activity(context.Context, time.Time, time.Time) ([]capital.Activity, error) {
+	return nil, nil
+}

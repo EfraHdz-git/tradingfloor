@@ -24,6 +24,7 @@ type Engine interface {
 	TodayRealized(ctx context.Context) (float64, int, error)
 	Tickers(ctx context.Context) ([]auto.Ticker, error)
 	Status(ctx context.Context, uid string) (*auto.StatusOut, error)
+	HumanBoard(ctx context.Context, uid string, since time.Time) (*auto.HumanBoard, error)
 }
 
 // API holds the handlers' dependencies.
@@ -103,6 +104,7 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/app/floor", a.floorState)
 	mux.HandleFunc("GET /api/app/tickers", a.tickerBoard)
 	mux.HandleFunc("GET /api/app/dashboard", a.dashboard)
+	mux.HandleFunc("GET /api/app/human", a.human)
 	mux.HandleFunc("POST /api/app/demo", a.demo)
 }
 
@@ -242,6 +244,26 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 			"max_daily_loss_pct": st.Policy.MaxDailyLossPct, "max_margin_pct": st.Policy.MaxMarginPct,
 			"max_aggregate_risk_pct": st.Policy.MaxAggregateRiskPct},
 	}, false)
+}
+
+// human is the owner's own trading board (owner only), with the account's
+// overall result: the autopilot's live trades plus the owner's.
+func (a *API) human(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil {
+		http.Error(w, "sign in", http.StatusUnauthorized)
+		return
+	}
+	if !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	b, err := a.Engine.HumanBoard(r.Context(), u.ID, time.Now().AddDate(-1, 0, 0))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, b, false)
 }
 
 // progress places the price between the stop (-1), the entry (0) and the target (1).

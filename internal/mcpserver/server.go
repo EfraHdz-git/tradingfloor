@@ -216,6 +216,7 @@ func (s *Server) build() *mcp.Server {
 	}
 	if s.autopilot != nil && s.store != nil && s.trading != nil {
 		s.addAutopilotTools(srv)
+		s.addHumanTools(srv)
 		s.addPipelineTools(srv)
 	}
 	if s.store != nil {

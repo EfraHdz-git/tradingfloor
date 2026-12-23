@@ -31,6 +31,9 @@ func (f *fakeEngine) FloorState(context.Context) (*auto.Floor, error) {
 func (f *fakeEngine) Tickers(context.Context) ([]auto.Ticker, error) {
 	return []auto.Ticker{{Epic: "GOLD", Bid: 2650.5, ChangePct: 0.4}}, nil
 }
+func (f *fakeEngine) HumanBoard(context.Context, string, time.Time) (*auto.HumanBoard, error) {
+	return &auto.HumanBoard{}, nil
+}
 func (f *fakeEngine) TodayRealized(context.Context) (float64, int, error) {
 	return 42, 1, nil
 }

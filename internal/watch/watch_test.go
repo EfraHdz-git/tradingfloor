@@ -170,3 +170,7 @@ func TestCurrencies(t *testing.T) {
 func (f *fake) Preferences(context.Context) (*capital.Preferences, error) {
 	return &capital.Preferences{Leverages: map[string]int{"COMMODITIES": 20}}, nil
 }
+
+func (f *fake) Activity(context.Context, time.Time, time.Time) ([]capital.Activity, error) {
+	return nil, nil
+}

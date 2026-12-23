@@ -112,3 +112,7 @@ func (f *fakeClient) SetTrailing(context.Context, string, float64, *float64) (*c
 func (f *fakeClient) Preferences(context.Context) (*capital.Preferences, error) {
 	return &capital.Preferences{Leverages: map[string]int{"COMMODITIES": 20}}, nil
 }
+
+func (f *fakeClient) Activity(context.Context, time.Time, time.Time) ([]capital.Activity, error) {
+	return nil, nil
+}

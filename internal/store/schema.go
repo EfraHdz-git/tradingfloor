@@ -547,4 +547,43 @@ CREATE TABLE processed_events (
     processed_at INTEGER NOT NULL
 );
 `,
+	// 21: the owner's own trades (human channel), reconciled from the broker
+	// and kept apart from the autopilot's records.
+	`
+CREATE TABLE human_trades (
+    id               TEXT PRIMARY KEY,
+    user_id          TEXT NOT NULL,
+    deal_id          TEXT NOT NULL,
+    epic             TEXT NOT NULL,
+    direction        TEXT NOT NULL,
+    size             REAL NOT NULL DEFAULT 0,        -- executed
+    requested_size   REAL NOT NULL DEFAULT 0,        -- what the owner asked for (0: unknown)
+    recommended_size REAL NOT NULL DEFAULT 0,        -- what the AI suggested (0: none)
+    entry            REAL NOT NULL DEFAULT 0,
+    stop             REAL NOT NULL DEFAULT 0,        -- at entry (0: none)
+    target           REAL NOT NULL DEFAULT 0,        -- at entry (0: none)
+    exit             REAL NOT NULL DEFAULT 0,
+    pnl              REAL,                           -- realized, account currency
+    costs            REAL NOT NULL DEFAULT 0,        -- funding and other charges
+    currency         TEXT NOT NULL DEFAULT '',
+    r                REAL,                           -- realized R against the stop at entry (null: no stop)
+    status           TEXT NOT NULL DEFAULT 'open',   -- open, closed
+    channel          TEXT NOT NULL DEFAULT 'HUMAN_UNCLASSIFIED',
+    origin           TEXT NOT NULL DEFAULT 'broker', -- broker (opened on Capital.com), tradingfloor (place_trade)
+    proposal_id      TEXT NOT NULL DEFAULT '',
+    round_id         TEXT NOT NULL DEFAULT '',
+    management       TEXT NOT NULL DEFAULT 'manual', -- manual, ai_recommend, ai_autonomous
+    compliance       TEXT NOT NULL DEFAULT '{}',     -- JSON: violations, approved exceptions
+    rationale        TEXT NOT NULL DEFAULT '',
+    snapshot         TEXT NOT NULL DEFAULT '',
+    events           TEXT NOT NULL DEFAULT '[]',     -- JSON: every open, change and close, with who did it
+    notes            TEXT NOT NULL DEFAULT '[]',     -- JSON: the owner's annotations
+    opened_at        INTEGER NOT NULL,
+    closed_at        INTEGER,
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL,
+    UNIQUE (user_id, deal_id)
+);
+CREATE INDEX human_trades_user ON human_trades(user_id, opened_at);
+`,
 }

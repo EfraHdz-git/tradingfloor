@@ -460,3 +460,64 @@ func num(m map[string]any, keys ...string) float64 {
 	}
 	return 0
 }
+
+// Activity is one entry of the account's activity history: an open, close
+// or change of a position, with who started it (Source: USER for the owner's
+// own actions on the platform or API, SYSTEM, SL/TP when a stop or target
+// closed it, DEALER).
+type Activity struct {
+	DateUTC   string   `json:"date_utc"`
+	Epic      string   `json:"epic"`
+	DealID    string   `json:"deal_id"`
+	Source    string   `json:"source"`
+	Type      string   `json:"type"`
+	Status    string   `json:"status"`
+	Direction string   `json:"direction,omitempty"`
+	Size      float64  `json:"size,omitempty"`
+	Level     float64  `json:"level,omitempty"`
+	Stop      *float64 `json:"stop_level,omitempty"`
+	Profit    *float64 `json:"profit_level,omitempty"`
+	Actions   []string `json:"actions,omitempty"`  // POSITION_OPENED, POSITION_CLOSED, STOP_LOSS_AMENDED...
+	Affected  []string `json:"affected,omitempty"` // the deal ids the actions touched
+}
+
+// Activity returns the account's activity history between from and to (at
+// most a few days per request, as Capital.com limits the range).
+func (c *Client) Activity(ctx context.Context, from, to time.Time) ([]Activity, error) {
+	var r struct {
+		Activities []map[string]any `json:"activities"`
+	}
+	q := url.Values{"from": {from.UTC().Format("2006-01-02T15:04:05")}, "to": {to.UTC().Format("2006-01-02T15:04:05")},
+		"detailed": {"true"}}
+	if err := c.get(ctx, "/api/v1/history/activity", q, &r); err != nil {
+		return nil, err
+	}
+	out := make([]Activity, 0, len(r.Activities))
+	for _, a := range r.Activities {
+		x := Activity{DateUTC: str(a, "dateUTC", "dateUtc", "date"), Epic: str(a, "epic"), DealID: str(a, "dealId"),
+			Source: str(a, "source"), Type: str(a, "type"), Status: str(a, "status")}
+		if d, ok := a["details"].(map[string]any); ok {
+			x.Direction, x.Size, x.Level = str(d, "direction"), num(d, "size"), num(d, "level")
+			if _, ok := d["stopLevel"]; ok && d["stopLevel"] != nil {
+				v := num(d, "stopLevel")
+				x.Stop = &v
+			}
+			if _, ok := d["profitLevel"]; ok && d["profitLevel"] != nil {
+				v := num(d, "profitLevel")
+				x.Profit = &v
+			}
+			if acts, ok := d["actions"].([]any); ok {
+				for _, ai := range acts {
+					if am, ok := ai.(map[string]any); ok {
+						x.Actions = append(x.Actions, str(am, "actionType"))
+						if id := str(am, "affectedDealId"); id != "" {
+							x.Affected = append(x.Affected, id)
+						}
+					}
+				}
+			}
+		}
+		out = append(out, x)
+	}
+	return out, nil
+}

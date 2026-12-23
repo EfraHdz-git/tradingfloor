@@ -278,6 +278,12 @@ func (e *Engine) Plan(ctx context.Context) (TickReport, error) {
 		return rep, err
 	}
 	e.dayStartEquity(ctx, uid, b, pol) // recorded early each day: the daily loss budget's reference
+	// The owner's own trades are recorded every pass, paused or not.
+	if hr, herr := e.reconcileHuman(ctx, uid, b); herr != nil {
+		e.Log.Warn("reconcile human trades", "err", herr)
+	} else if len(hr.Errors) > 0 {
+		e.Log.Warn("reconcile human trades", "errors", hr.Errors)
+	}
 	st, err := loadState(ctx, e.Store, uid)
 	if err != nil {
 		return rep, err

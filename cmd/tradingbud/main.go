@@ -464,6 +464,34 @@ func run() error {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"monthly": l.Budgets, "daily": l.DailyBudgets, "roles": l.RoleBudgets})
 	}))
+	// The owner's own trades: reconcile from the broker now, then the board;
+	// with deal and note, annotate first.
+	mux.HandleFunc("POST /internal/human/reconcile", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
+		owners, _ := st.Owners(r.Context())
+		if len(owners) == 0 {
+			http.Error(w, "no owner", http.StatusConflict)
+			return
+		}
+		rep, err := autopilot.ReconcileHuman(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("deal") != "" && q.Get("note") != "" {
+			if _, err := autopilot.AnnotateHuman(r.Context(), owners[0], q.Get("deal"), q.Get("note")); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		board, err := autopilot.HumanBoard(r.Context(), owners[0], time.Now().AddDate(-1, 0, 0))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"reconcile": rep, "board": board})
+	}))
 	mux.HandleFunc("POST /internal/autopilot/plan", trading.Protect(monitorToken, func(w http.ResponseWriter, r *http.Request) {
 		rep, err := autopilot.Plan(r.Context())
 		if err != nil {

@@ -28,7 +28,7 @@ type Me = { signed_in: boolean; owner: boolean };
 export default function LeaderboardPage() {
   const [sc, setSc] = useState<Scorecard | null>(null);
   const [me, setMe] = useState<Me | null>(null);
-  const [tab, setTab] = useState<"real" | "paper">("paper");
+  const [tab, setTab] = useState<"real" | "paper" | "human">("paper");
   const [err, setErr] = useState(false);
   const load = () => getJSON<Scorecard>("/api/app/scorecard").then(setSc).catch(() => setErr(true));
   useEffect(() => {
@@ -55,12 +55,17 @@ export default function LeaderboardPage() {
           <button className={tab === "paper" ? "on" : ""} onClick={() => setTab("paper")}>
             Paper tests
           </button>
+          {me.owner && (
+            <button className={tab === "human" ? "on" : ""} onClick={() => setTab("human")}>
+              Mine
+            </button>
+          )}
         </div>
         <span className="faint" style={{ fontSize: 12 }}>
           {sc.rounds} rounds since {new Date(sc.since).toLocaleDateString()}
         </span>
       </div>
-      {tab === "real" ? <Real sc={sc} me={me} /> : <Paper sc={sc} />}
+      {tab === "real" ? <Real sc={sc} me={me} /> : tab === "human" ? <Human sc={sc} /> : <Paper sc={sc} />}
     </main>
   );
 }
@@ -175,5 +180,122 @@ function PaperCard({ t, ccy }: { t: TeamMoney; ccy: string }) {
         {t.open > 0 && <span>{t.open} running</span>}
       </div>
     </div>
+  );
+}
+
+type HumanStats = {
+  channel: string;
+  trades: number;
+  closed: number;
+  open: number;
+  money: number;
+  win_rate?: number;
+  profit_factor?: number;
+  expectancy?: number;
+  cum_r: number;
+  r_trades: number;
+  max_drawdown: number;
+  compliance_rate?: number;
+  intervention_r?: number;
+  intervention_trades: number;
+};
+type HumanTrade = {
+  ID: string;
+  DealID: string;
+  Epic: string;
+  Direction: string;
+  Size: number;
+  PnL?: number | null;
+  Costs: number;
+  Currency: string;
+  R?: number | null;
+  Status: string;
+  Channel: string;
+  OpenedAt: string;
+  Compliance?: { compliant?: boolean; violations?: string[] };
+  Notes?: { at: string; text: string }[] | null;
+};
+type HumanBoard = { all: HumanStats; channels: HumanStats[] | null; trades: HumanTrade[] | null };
+
+const channelName: Record<string, string> = {
+  ALL: "All mine",
+  HUMAN_MANUAL: "My own ideas",
+  HUMAN_AI_ASSISTED: "From AI ideas",
+  HUMAN_UNCLASSIFIED: "Not classified",
+};
+const pct = (v?: number) => (v === undefined ? "–" : `${Math.round(v * 100)}%`);
+
+// The owner's own trades: apart from the teams, added to them only in the
+// account's total.
+function Human({ sc }: { sc: Scorecard }) {
+  const [b, setB] = useState<HumanBoard | null>(null);
+  useEffect(() => {
+    getJSON<HumanBoard>("/api/app/human").then(setB).catch(() => setB({ all: null as any, channels: null, trades: null }));
+  }, []);
+  if (!b) return <div className="center faint">Loading…</div>;
+  if (!b.all || b.all.trades === 0) return <div className="panel empty">No trades of yours yet</div>;
+  const cur = b.trades?.find((t) => t.Currency)?.Currency || sc.currency;
+  const autopilot = (sc.teams ?? []).filter((t) => t.kind !== "benchmark").reduce((s, t) => s + (t.real_money ?? 0), 0);
+  return (
+    <>
+      <div className="panel" style={{ marginBottom: 16, display: "flex", gap: 32, alignItems: "baseline", flexWrap: "wrap" }}>
+        <div>
+          <div className="label">Mine</div>
+          <div className={`big ${b.all.money >= 0 ? "up" : "down"}`}>{money(b.all.money, cur, true)}</div>
+        </div>
+        <div>
+          <div className="label">AI live</div>
+          <div className={`mid ${autopilot >= 0 ? "up" : "down"}`}>{money(autopilot, sc.currency, true)}</div>
+        </div>
+        <div>
+          <div className="label">Account</div>
+          <div className={`mid ${b.all.money + autopilot >= 0 ? "up" : "down"}`}>{money(b.all.money + autopilot, sc.currency, true)}</div>
+        </div>
+      </div>
+      <section className="grid cards" style={{ marginBottom: 16 }}>
+        {[b.all, ...(b.channels ?? [])].map((c) => (
+          <div key={c.channel} className="panel">
+            <div className="label">{channelName[c.channel] ?? c.channel}</div>
+            <div className={`big ${c.money >= 0 ? "up" : "down"}`} style={{ marginTop: 6 }}>{money(c.money, cur, true)}</div>
+            <div className="muted" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, marginTop: 10, fontSize: 13 }}>
+              <span>won {pct(c.win_rate)}</span>
+              <span>{c.closed} closed{c.open ? `, ${c.open} open` : ""}</span>
+              <span>per trade {c.expectancy === undefined ? "–" : money(c.expectancy, cur, true)}</span>
+              <span>worst dip {money(-c.max_drawdown, cur)}</span>
+              <span>{c.r_trades ? `${c.cum_r >= 0 ? "+" : ""}${c.cum_r}R` : "no stops"}</span>
+              <span>within limits {pct(c.compliance_rate)}</span>
+              {c.intervention_trades > 0 && (
+                <span style={{ gridColumn: "1 / -1" }}>
+                  vs AI idea {(c.intervention_r ?? 0) >= 0 ? "+" : ""}
+                  {c.intervention_r}R
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
+      </section>
+      <div className="panel">
+        <table className="table">
+          <tbody>
+            {(b.trades ?? []).map((t) => (
+              <tr key={t.ID}>
+                <td className="faint">{new Date(t.OpenedAt).toLocaleDateString()}</td>
+                <td>
+                  {t.Direction} {t.Epic} <span className="faint">{t.Size.toLocaleString()}</span>
+                </td>
+                <td className={(t.PnL ?? 0) >= 0 ? "up" : "down"}>
+                  {t.Status === "closed" && t.PnL != null ? money(t.PnL + t.Costs, t.Currency || cur, true) : "open"}
+                </td>
+                <td className="faint">{channelName[t.Channel]}</td>
+                <td className="faint">
+                  {t.Compliance?.compliant === false ? "⚠ " : ""}
+                  {(t.Notes ?? []).map((n) => n.text).join(" · ")}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

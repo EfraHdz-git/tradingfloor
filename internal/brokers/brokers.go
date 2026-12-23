@@ -32,6 +32,7 @@ type Client interface {
 	UpdateLevels(ctx context.Context, dealID string, stop, profit *float64) (*capital.Confirmation, error)
 	SetTrailing(ctx context.Context, dealID string, distance float64, profit *float64) (*capital.Confirmation, error)
 	Preferences(ctx context.Context) (*capital.Preferences, error)
+	Activity(ctx context.Context, from, to time.Time) ([]capital.Activity, error)
 }
 
 type Registry struct {
