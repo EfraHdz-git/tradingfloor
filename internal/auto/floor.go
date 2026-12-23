@@ -50,6 +50,21 @@ type FloorRound struct {
 	Running  bool      `json:"running,omitempty"`
 }
 
+// ScanHit is one market a scan flagged.
+type ScanHit struct {
+	Epic    string `json:"epic"`
+	Reason  string `json:"reason"`
+	Trigger string `json:"trigger"`
+	Picked  bool   `json:"picked"` // it got a round
+}
+
+// LastScan is the latest pass's scan (stored each pass).
+type LastScan struct {
+	At   time.Time `json:"at"`
+	Hits []ScanHit `json:"hits"`
+	Note string    `json:"note,omitempty"` // why nothing was picked
+}
+
 // Floor is the whole picture.
 type Floor struct {
 	Mode          string        `json:"mode"`
@@ -61,6 +76,13 @@ type Floor struct {
 	Waiting       []FloorPos    `json:"waiting"` // candidates waiting for their entry
 	Recent        []FloorRound  `json:"recent"`
 	At            time.Time     `json:"at"`
+	// What the floor's characters have found (public: no money).
+	RoundsToday int            `json:"rounds_today"`
+	Scan        *LastScan      `json:"scan,omitempty"`
+	Regimes     []MarketRegime `json:"regimes,omitempty"`
+	RegimeAt    time.Time      `json:"regime_at,omitempty"`
+	RegimeBy    string         `json:"regime_by,omitempty"`
+	Timezone    string         `json:"timezone"`
 }
 
 func member(role string, r ai.Route) FloorMember {
@@ -78,7 +100,16 @@ func (e *Engine) FloorState(ctx context.Context) (*Floor, error) {
 		return nil, err
 	}
 	now := e.now().UTC()
-	f := &Floor{Mode: st.Mode, InEntryWindow: st.InEntryWindow, MarketsOpen: TradingHours(now), At: now}
+	f := &Floor{Mode: st.Mode, InEntryWindow: st.InEntryWindow, MarketsOpen: TradingHours(now), At: now,
+		RoundsToday: st.RoundsToday, Timezone: st.Policy.Timezone}
+	var scan LastScan
+	if ok, _ := e.Store.Setting(ctx, uid, "autopilot_last_scan", &scan); ok {
+		f.Scan = &scan
+	}
+	var reg Regimes
+	if ok, _ := e.Store.Setting(ctx, uid, "autopilot_regime", &reg); ok {
+		f.Regimes, f.RegimeAt, f.RegimeBy = reg.Markets, reg.At, reg.Model
+	}
 	l := st.Lineup
 	dayStart := now.Truncate(24 * time.Hour)
 	monthly := map[string]bool{}

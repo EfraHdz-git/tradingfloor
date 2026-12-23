@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { getJSON, money, useStream } from "../api";
 import { loadArt } from "./art";
 import Dialog, { TeamCard } from "./Dialog";
+import Hud from "./Hud";
 import { FloorState, FloorWorld, ROOMS, Selected, Ticker, WORLD_W } from "./world";
 
 TextureStyle.defaultOptions.scaleMode = "nearest";
@@ -21,6 +22,8 @@ export default function FloorView({ preview = false, height }: { preview?: boole
   const [failed, setFailed] = useState(false);
   const [owner, setOwner] = useState(false);
   const [testing, setTesting] = useState("");
+  const [floor, setFloor] = useState<FloorState | null>(null);
+  const [tickers, setTickers] = useState<Ticker[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -61,12 +64,24 @@ export default function FloorView({ preview = false, height }: { preview?: boole
       ro.observe(host.current);
       fit();
       a.ticker.add((t) => w.update(t.deltaMS));
-      const load = () => getJSON<FloorState>("/api/app/floor").then((f) => w.applyState(f)).catch(() => {});
-      const prices = () => getJSON<Ticker[]>("/api/app/tickers").then((t) => w.setTickers(t)).catch(() => {});
+      const load = () =>
+        getJSON<FloorState>("/api/app/floor")
+          .then((f) => {
+            w.applyState(f);
+            setFloor(f);
+          })
+          .catch(() => {});
+      const prices = () =>
+        getJSON<Ticker[]>("/api/app/tickers")
+          .then((t) => {
+            w.setTickers(t);
+            setTickers(t);
+          })
+          .catch(() => {});
       await load();
       prices();
       const room = ROOMS.find((r) => `#${r.id}` === window.location.hash);
-      if (room && !preview) w.scrollTo(room.x + room.w / 2, true);
+      if (room && !preview) w.showRoom(room.x, room.w, true);
       timers.push(setInterval(load, 30_000), setInterval(prices, 60_000));
     })();
     timers.push(
@@ -95,7 +110,12 @@ export default function FloorView({ preview = false, height }: { preview?: boole
     if (!w) return;
     w.onEvent(e.type, e.data);
     if (["position.opened", "position.closed", "position.update", "candidate", "round.decided"].includes(e.type)) {
-      getJSON<FloorState>("/api/app/floor").then((f) => w.applyState(f)).catch(() => {});
+      getJSON<FloorState>("/api/app/floor")
+        .then((f) => {
+          w.applyState(f);
+          setFloor(f);
+        })
+        .catch(() => {});
     }
   });
 
@@ -121,7 +141,7 @@ export default function FloorView({ preview = false, height }: { preview?: boole
               key={r.id}
               className="mm-room"
               style={{ left: `${(r.x / WORLD_W) * 100}%`, width: `${(r.w / WORLD_W) * 100}%` }}
-              onClick={() => world.current?.scrollTo(r.x + r.w / 2)}
+              onClick={() => world.current?.showRoom(r.x, r.w)}
               title={r.name.toLowerCase()}
             />
           ))}
@@ -131,12 +151,15 @@ export default function FloorView({ preview = false, height }: { preview?: boole
           ))}
         </div>
       )}
+      {!preview && floor && <Hud floor={floor} />}
       {!preview && owner && (
         <button className="nes-btn test-btn" onClick={testRound} disabled={!!testing}>
           {testing || "TEST ROUND"}
         </button>
       )}
-      {sel && !preview && <Dialog sel={sel} team={sel.team ? teams[sel.team] : undefined} money={money} onClose={() => setSel(null)} />}
+      {sel && !preview && (
+        <Dialog sel={sel} team={sel.team ? teams[sel.team] : undefined} floor={floor} tickers={tickers} money={money} onClose={() => setSel(null)} />
+      )}
     </div>
   );
 }

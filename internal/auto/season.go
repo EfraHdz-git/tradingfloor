@@ -367,6 +367,16 @@ func (e *Engine) Plan(ctx context.Context) (TickReport, error) {
 	if len(picked) == 0 {
 		rep.Skipped = why
 	}
+	// The last scan, for the floor's scout: what was flagged and what got a round.
+	got := map[string]bool{}
+	for _, h := range picked {
+		got[h.Epic] = true
+	}
+	var flagged []ScanHit
+	for _, h := range hits {
+		flagged = append(flagged, ScanHit{Epic: h.Epic, Reason: clipText(h.Reason, 140), Trigger: h.Trigger, Picked: got[h.Epic]})
+	}
+	_ = e.Store.PutSetting(ctx, uid, "autopilot_last_scan", LastScan{At: now.UTC(), Hits: flagged, Note: why})
 	rep.Picked = append(rep.Picked, picked...)
 	return rep, nil
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { teamName } from "../api";
-import { Selected } from "./world";
+import { FloorState, Selected, Ticker } from "./world";
 
 export type TeamCard = { team: string; total: number; won: number; settled: number; currency?: string; champion?: boolean };
 
@@ -42,14 +42,85 @@ function line(s: Selected): string {
 
 // Dialog is TradeLab's RPG dialog box: the text types itself; a click
 // finishes it, the next click closes.
+const short = (e: string) => e.replace("NATURALGAS", "NAT GAS").replace("OIL_CRUDE", "CRUDE");
+const hhmm = (iso?: string) =>
+  iso ? new Intl.DateTimeFormat("en-GB", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit" }).format(new Date(iso)) : "--";
+const arrow = (r: string) => (r === "trending_up" ? "▲" : r === "trending_down" ? "▼" : r === "range" ? "↔" : r === "volatile" ? "≋" : "·");
+
+// Findings: what the scout, the strategists and the pit know right now.
+function Findings({ sel, floor, tickers }: { sel: Selected; floor: FloorState | null; tickers: Ticker[] }) {
+  if (!floor) return null;
+  if (sel.role === "scout") {
+    const hits = floor.scan?.hits ?? [];
+    return (
+      <div className="rpg-find">
+        <div className="rpg-find-head">
+          LAST SCAN {hhmm(floor.scan?.at)} · {hits.length} FLAGGED · {floor.rounds_today ?? 0} ROUNDS TODAY
+        </div>
+        {hits.length === 0 && <div className="rpg-find-row faint">{floor.scan?.note ? floor.scan.note.toUpperCase() : "NOTHING FLAGGED"}</div>}
+        {hits.slice(0, 5).map((h) => (
+          <div key={h.epic} className="rpg-find-row">
+            <b>{short(h.epic)}</b>
+            <span>{h.reason}</span>
+            {h.picked && <em>ROUND</em>}
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (sel.role === "strategist") {
+    const rs = floor.regimes ?? [];
+    return (
+      <div className="rpg-find">
+        <div className="rpg-find-head">
+          REGIME VIEW {hhmm(floor.regime_at)}
+          {floor.regime_by && <> · BY {floor.regime_by.split("/")[0].toUpperCase()}</>}
+        </div>
+        <div className="rpg-grid">
+          {rs.slice(0, 12).map((r) => (
+            <div key={r.epic} className={`rpg-find-row ${r.bias}`}>
+              <b>{short(r.epic)}</b>
+              <span>
+                {arrow(r.regime)} {r.regime.replace("_", " ").toUpperCase()} · {r.bias.toUpperCase()}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+  if (sel.role === "trader" && tickers.length) {
+    const movers = [...tickers].filter((t) => t.bid).sort((a, b) => Math.abs(b.change_pct) - Math.abs(a.change_pct)).slice(0, 4);
+    return (
+      <div className="rpg-find">
+        <div className="rpg-find-head">BIGGEST MOVES TODAY</div>
+        {movers.map((t) => (
+          <div key={t.epic} className={`rpg-find-row ${t.change_pct >= 0 ? "bullish" : "bearish"}`}>
+            <b>{short(t.epic)}</b>
+            <span>
+              {t.change_pct >= 0 ? "+" : ""}
+              {t.change_pct.toFixed(2)}%
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return null;
+}
+
 export default function Dialog({
   sel,
   team,
+  floor,
+  tickers,
   money,
   onClose,
 }: {
   sel: Selected;
   team?: TeamCard;
+  floor: FloorState | null;
+  tickers: Ticker[];
   money: (v: number | undefined, c?: string, sign?: boolean) => string;
   onClose: () => void;
 }) {
@@ -117,6 +188,7 @@ export default function Dialog({
             )}
           </div>
         )}
+        {done && <Findings sel={sel} floor={floor} tickers={tickers} />}
         {done && <div className="rpg-hint">▼</div>}
       </div>
     </div>

@@ -10,7 +10,15 @@ import { Frames, Mood, PX, Prop, framesFor, lookFor } from "./sprites";
 export type Member = { role: string; provider: string; model: string; effort?: string };
 export type FloorPos = { epic: string; action: string; live: boolean; progress: number; since: string };
 export type FloorTeam = { name: string; provider: string; members: Member[]; out_of_budget: boolean; positions: FloorPos[] | null };
+export type ScanHit = { epic: string; reason: string; trigger: string; picked: boolean };
+export type Regime = { epic: string; regime: string; bias: string; key_levels: string; note: string };
 export type FloorState = {
+  rounds_today?: number;
+  scan?: { at: string; hits: ScanHit[] | null; note?: string };
+  regimes?: Regime[] | null;
+  regime_at?: string;
+  regime_by?: string;
+  timezone?: string;
   mode: string;
   in_entry_window: boolean;
   markets_open: boolean;
@@ -18,7 +26,7 @@ export type FloorState = {
   shared: Member[];
   champion?: string;
   waiting: FloorPos[] | null;
-  recent: { id: string; epic: string; decision: string; winner?: string; at: string }[] | null;
+  recent: { id: string; epic: string; decision: string; winner?: string; at: string; running?: boolean }[] | null;
 };
 export type Ticker = { epic: string; name: string; bid: number; change_pct: number; status: string };
 export type Selected = { key: string; title: string; team?: string; role: string; model: string; provider: string; effort?: string };
@@ -73,6 +81,7 @@ class Char {
   bubble?: Text;
   bubbleUntil = 0;
   walking = false;
+  baseY: number;
   constructor(
     public frames: Frames,
     public info: Selected,
@@ -84,6 +93,7 @@ class Char {
     this.sprite.anchor.set(0.5, 1);
     this.sprite.scale.set(scale);
     this.sprite.position.set(x, y);
+    this.baseY = y;
   }
   set(m: Mood, ms: number, now: number) {
     this.mood = m;
@@ -95,7 +105,12 @@ class Char {
     const m: Mood = this.walking ? "walk" : this.mood;
     const list = this.frames[m];
     const speed = m === "walk" ? 140 : m === "work" ? 160 : m === "cheer" || m === "dance" || m === "panic" ? 180 : 420;
-    this.sprite.texture = list[Math.floor(this.t / speed) % list.length];
+    const frame = Math.floor(this.t / speed);
+    this.sprite.texture = list[frame % list.length];
+    // a small hop when cheering (generated characters have two poses, so
+    // excitement shows as movement, not as a different person)
+    const hop = m === "cheer" || m === "celebrate" || m === "dance";
+    if (!this.walking) this.sprite.y = this.baseY - (hop && frame % 2 ? 4 : 0);
     if (this.bubble) {
       this.bubble.visible = now < this.bubbleUntil;
       this.bubble.position.set(this.sprite.x, this.sprite.y - this.sprite.height - 6);
@@ -185,6 +200,10 @@ export class FloorWorld {
   ) {
     this.rest.x = SHIFT;
     this.frontRest.x = SHIFT;
+    // furniture in front of the characters must not swallow clicks meant for them
+    this.frontRest.eventMode = "none";
+    this.bg.eventMode = "none";
+    this.rest.eventMode = "none";
     this.monitors.x = SHIFT;
     this.waitBoard.x = SHIFT;
     this.front.addChild(this.frontRest);
@@ -203,6 +222,11 @@ export class FloorWorld {
       const bg = new Sprite(art.pit);
       bg.scale.set(PIT_W / art.pit.width);
       this.bg.addChild(bg);
+      const rail = new Sprite(art.rail); // in front of the balcony's people
+      rail.eventMode = "none"; // painted furniture never takes a click from the people behind it
+      rail.scale.set(PIT_W / art.pit.width);
+      rail.position.set(0, 326 * K);
+      this.front.addChild(rail);
     } else {
       const g = new Graphics().rect(0, 0, PIT_W, WORLD_H).fill({ color: 0x141a24 });
       g.rect(BOARD.x, BOARD.y, BOARD.w, BOARD.h).fill({ color: 0x050709 });
@@ -255,8 +279,7 @@ export class FloorWorld {
     for (const [xs, y, sc] of rows)
       for (const x of xs) {
         const t = art.traders[(n * 5) % art.traders.length];
-        const react = art.poses[[1, 5, 7, 3, 4][n % 5]];
-        const frames = artFrames(t.stand, t.shout, react, undefined, art.poses[2]);
+        const frames = artFrames(t.stand, t.shout); // their own poses only
         const c = this.addArtChar(`pit:${n}`, (x + ((n * 7) % 14) - 7) * K, y * K, { title: "Floor trader", role: "trader", model: "", provider: "" }, frames, sc);
         c.base = "idle";
         this.pit.push(c);
@@ -458,10 +481,10 @@ export class FloorWorld {
       .forEach((m, i) => this.addChar(`committee:${m.provider}`, sx(1990 + i * 110), GROUND - 40, info("Committee", m), TEAM_COLORS[PROVIDER_TEAM[m.provider]] ?? 0x8b98a9, "gavel", `committee-${m.provider}`));
     const scout = f.shared.find((m) => m.role === "scout");
     const art = this.opts.art;
-    const balcony = 405 * K;
+    const balcony = 392 * K; // on the deck, behind the front railing
     if (scout && art) {
       const a = art.agents.scout;
-      this.addArtChar("scout", 305 * K, balcony, info("Scout", scout), artFrames(a.stand, a.stand, a.stand), 0.42);
+      this.addArtChar("scout", 255 * K, balcony, info("Scout", scout), artFrames(a.stand, a.stand), 0.38);
     } else if (scout) this.addChar("scout", 172, balcony, info("Scout", scout), 0x9aa7b8, "binoculars", "scout");
     f.shared
       .filter((m) => m.role === "strategist")
@@ -469,7 +492,7 @@ export class FloorWorld {
         const key = `strategist:${m.provider}`;
         if (art) {
           const pose = art.poses[[3, 4, 7][i % 3]];
-          this.addArtChar(key, [55, 130, 215][i % 3] * K, balcony, info("Strategist", m), artFrames(pose, pose, art.poses[1]), 0.4);
+          this.addArtChar(key, [70, 132, 192][i % 3] * K, balcony, info("Strategist", m), artFrames(pose, pose), 0.37);
         } else this.addChar(key, 20 + i * 45, balcony, info("Strategist", m), TEAM_COLORS[PROVIDER_TEAM[m.provider]] ?? 0x8b98a9, "pointer", key);
       });
     f.shared
@@ -699,13 +722,20 @@ export class FloorWorld {
 
   setViewport(w: number, h: number) {
     this.viewW = w;
-    this.zoom = Math.max(0.5, Math.min(1.15, h / WORLD_H));
+    this.zoom = Math.max(0.5, Math.min(2, h / WORLD_H)); // up to the art's full resolution
     this.root.scale.set(this.zoom);
     this.root.y = Math.max(0, (h - WORLD_H * this.zoom) / 2);
   }
 
   private visibleW() {
     return this.viewW / this.zoom;
+  }
+
+  // showRoom brings a room into view: centred, or from its left edge when it
+  // is wider than the screen.
+  showRoom(x: number, w: number, jump = false) {
+    const vw = this.visibleW();
+    this.scrollTo(w > vw ? x + vw / 2 : x + w / 2, jump);
   }
 
   scrollTo(worldX: number, jump = false) {
