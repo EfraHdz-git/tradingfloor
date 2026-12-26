@@ -115,12 +115,22 @@ jobs:
         run: |
           for i in $(seq 1 80); do
             m=$(( 10#$(date -u +%M) % 15 ))
-            running=$(curl -fsS "${{ vars.PUBLIC_URL || 'https://tradingfloor.codetrend.com' }}/api/app/floor" | jq '[.recent[]? | select(.running == true)] | length' || echo 0)
-            if [ "$running" = "0" ] && [ "$m" -ge 3 ] && [ "$m" -le 12 ]; then
-              echo "No round running (minute $m of the pass cycle): deploying."
-              exit 0
+            # /api/app/activity is public and returns only {"rounds_running": n}
+            running=$(curl -fsS "${{ vars.PUBLIC_URL || 'https://tradingfloor.codetrend.com' }}/api/app/activity" | jq -r '.rounds_running // empty' 2>/dev/null || true)
+            [ -z "$running" ] && running=unknown
+            if [ "$m" -ge 3 ] && [ "$m" -le 12 ]; then
+              if [ "$running" = "0" ]; then
+                echo "No round running (minute $m of the pass cycle): deploying."
+                exit 0
+              fi
+              # a server without the endpoint (or briefly unreachable): rely on
+              # the pass cycle alone, after a minute of trying
+              if [ "$running" = "unknown" ] && [ "$i" -ge 4 ]; then
+                echo "Round activity unknown; deploying inside the quiet part of the pass cycle (minute $m)."
+                exit 0
+              fi
             fi
-            echo "Waiting: $running round(s) running, minute $m of the 15-minute cycle."
+            echo "Waiting: rounds running $running, minute $m of the 15-minute cycle."
             sleep 15
           done
           echo "Still busy after 20 minutes; deploying anyway."
