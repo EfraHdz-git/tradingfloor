@@ -6,35 +6,47 @@
 <title>TradingFloor</title>
 <link rel="icon" href="/assets/logo.svg">
 <style>
-  :root { --bg: #F7F5F0; --panel: #FFFFFF; --line: #E4E0D8; --text: #161513; --muted: #6B6760; --accent: #2E5E4E; --soft: #EFEBE3; }
-  body { font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; display: grid; place-items: center;
-    min-height: 100vh; background: var(--bg); color: var(--text); }
-  main { width: min(440px, 92vw); padding: 30px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px;
-    box-shadow: 0 1px 2px #0000000a; margin: 24px 0; }
-  .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); margin: 0 0 14px; }
-  .brand img { width: 34px; height: 34px; } .brand span { font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+  :root { --bg: #20252e; --surface: #272d37; --surface-2: #2e3541; --line: #3a4250; --line-soft: #323946; --text: #e7eaef;
+    --muted: #a3acba; --faint: #7d8696; --accent: #8fb1dd; --primary: #3f6fae; --primary-hover: #4a7cbe; --down: #e07b6f; --warn: #d9b26a; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.55 "Inter", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; margin: 0; min-height: 100vh;
+    background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+  header { height: 56px; display: flex; align-items: center; padding: 0 32px; background: var(--surface); border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--text); font-weight: 600; font-size: 15px; }
+  .brand img { width: 22px; height: 22px; filter: invert(0.93); }
+  main { max-width: 1200px; margin: 0 auto; padding: 40px 32px 64px; }
+  section { max-width: 560px; padding: 24px 26px 26px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+  section#done { background: transparent; border: 0; padding: 0; }
+  h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.01em; margin: 0 0 6px; }
   p { margin: 8px 0; color: var(--muted); }
-  label { display: block; margin: 14px 0 4px; font-size: 14px; color: var(--text); }
-  input, select { width: 100%; box-sizing: border-box; padding: 11px 12px; font-size: 16px; border-radius: 10px;
-    border: 1px solid var(--line); background: #FDFCFA; color: var(--text); }
-  input:focus, select:focus { outline: 2px solid #2E5E4E55; border-color: var(--accent); }
+  b { color: var(--text); font-weight: 600; }
+  label { display: block; margin: 16px 0 6px; font-size: 13px; font-weight: 500; color: var(--text); }
+  label:first-child { margin-top: 0; }
+  input, select { width: 100%; padding: 10px 12px; font-size: 15px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); }
+  input:focus, select:focus { outline: 2px solid #8fb1dd55; outline-offset: 0; border-color: var(--accent); }
   button, input, select { font-family: inherit; }
-  button { width: 100%; margin-top: 18px; padding: 13px; font-size: 16px; font-weight: 600; border: 0; border-radius: 10px;
-    background: var(--accent); color: #fff; cursor: pointer; }
-  button:disabled { opacity: .6; cursor: default; }
-  button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
-  .err { color: #A3341F; } .ok { color: var(--accent); } [hidden] { display: none; }
+  button { display: inline-flex; align-items: center; justify-content: center; height: 38px; margin: 20px 10px 0 0; padding: 0 18px;
+    font-size: 14px; font-weight: 600; border: 1px solid var(--primary); border-radius: 6px; background: var(--primary); color: #fff; cursor: pointer; }
+  button:hover { background: var(--primary-hover); }
+  button:disabled { opacity: .55; cursor: default; }
+  button.secondary { background: transparent; color: var(--text); border-color: var(--line); }
+  button.secondary:hover { background: var(--surface-2); }
+  .err { color: var(--down); } .ok { color: var(--text); } [hidden] { display: none !important; }
   .who { font-weight: 600; color: var(--text); }
-  ul.sum { padding-left: 18px; margin: 10px 0; color: var(--text); } ul.sum li { margin: 4px 0; }
-  .warn { color: #9A5B13 !important; } code { font-size: 15px; word-break: break-all; background: var(--soft); padding: 2px 6px; border-radius: 6px; }
+  ul.sum, ol.sum { padding-left: 18px; margin: 10px 0; color: var(--text); } ul.sum li, ol.sum li { margin: 5px 0; }
+  .warn { color: var(--warn) !important; }
+  code { font-family: ui-monospace, Consolas, monospace; font-size: 13px; word-break: break-all; background: var(--surface-2); padding: 2px 6px; border-radius: 4px; }
   canvas { border: 1px solid var(--line); }
+  .note { font-size: 13px; color: var(--faint); }
 </style>
 </head>
 <body>
+<header><a class="brand" href="/"><img src="/assets/logo.svg" alt=""><span>TradingFloor</span></a></header>
 <main>
-  <a class="brand" href="/"><img src="/assets/logo.svg" alt=""><span>TradingFloor</span></a>
 
   <section id="join" hidden>
+    <h1>Join TradingFloor</h1>
     <p>Join with your invite code. You'll create a passkey (Face ID, fingerprint or your device PIN); there is no password.</p>
     <label for="invite">Invite code</label><input id="invite" autocomplete="off">
     <label for="name">Your name</label><input id="name" autocomplete="name">
@@ -42,12 +54,14 @@
   </section>
 
   <section id="signin" hidden>
-    <p>Sign in with your passkey.</p>
+    <h1>Sign in</h1>
+    <p>Use your passkey: Face ID, fingerprint or your device PIN. There is no password.</p>
     <button id="signinBtn">Sign in</button>
     <button id="toRequest" class="secondary">New here? Request access</button>
   </section>
 
   <section id="request" hidden>
+    <h1>Request access</h1>
     <p>TradingFloor is invite-only. Tell us who you are and create a passkey (Face ID, fingerprint or device PIN; no password).
       You can connect your assistant right away; its tools start working once your request is approved.</p>
     <label for="rqName">Name</label><input id="rqName" autocomplete="name">
@@ -58,6 +72,7 @@
   </section>
 
   <section id="consent" hidden>
+    <h1>Allow access</h1>
     <p><span class="who" id="client"></span> wants to use TradingFloor on your behalf: read your market data, account and positions,
       and prepare trades. Every trade still needs your passkey approval.</p>
     <p>It will receive access at <span class="who" id="host"></span>.</p>
@@ -66,6 +81,7 @@
   </section>
 
   <section id="connect" hidden>
+    <h1>Connect Capital.com</h1>
     <p>Connect your Capital.com account. In Capital.com: Settings &rarr; API integrations &rarr; Generate new key.
       Your details are checked with Capital.com and stored encrypted; they are never shown again.</p>
     <p id="connStatus"></p>
@@ -79,6 +95,7 @@
   </section>
 
   <section id="approve" hidden>
+    <h1>Approval</h1>
     <p>Approve with your passkey. Nothing happens unless you approve.</p>
     <p class="who" id="apTitle"></p>
     <ul class="sum" id="apSummary"></ul>
@@ -86,12 +103,13 @@
     <p id="apExpires"></p>
     <button id="apBtn">Approve with passkey</button>
     <button id="apDeny" class="secondary">Reject</button>
-    <p style="font-size:14px">Is it asking for a QR code? If you opened this inside the ChatGPT app, open it in Chrome or Safari
+    <p class="note">Is it asking for a QR code? If you opened this inside the ChatGPT app, open it in Chrome or Safari
       instead (in-app browsers often can't use your saved passkeys). If this device really has no TradingFloor passkey, open
       <b>/devices</b> on a device that has one and choose "Add a device".</p>
   </section>
 
   <section id="devices" hidden>
+    <h1>Devices</h1>
     <p>Your passkeys. To use TradingFloor on another device (for example your phone), add a passkey there.</p>
     <ul class="sum" id="dvList"></ul>
     <button id="dvAdd">Add a device</button>
@@ -104,6 +122,7 @@
   </section>
 
   <section id="adddevice" hidden>
+    <h1>Add this device</h1>
     <p>Add this device to your TradingFloor account. Enter the code shown on your other device (TradingFloor &rarr; Devices &rarr; Add a device).</p>
     <label for="adCode">Code</label><input id="adCode" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX">
     <label for="adName">Name for this device</label><input id="adName" autocomplete="off" placeholder="My phone">
@@ -111,6 +130,7 @@
   </section>
 
   <section id="claude" hidden>
+    <h1>Assistant updates</h1>
     <p>Updates (positions closed, take-profits placed or taken, alerts) go to your assistant.
       <b>ChatGPT</b> subscribes by itself through the TradingFloor connector. For <b>Claude</b>, connect a routine:</p>
     <ol class="sum">

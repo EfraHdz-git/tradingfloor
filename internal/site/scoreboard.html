@@ -7,19 +7,19 @@
 <meta name="description" content="Three AI trading teams compete on the same live market snapshots. Blind judges, a committee, paper trades for every idea, results in R after costs.">
 <link rel="icon" href="/assets/logo.svg">
 <style>
-  :root { --bg: #F7F5F0; --panel: #FFFFFF; --line: #E4E0D8; --text: #161513; --muted: #6B6760; --accent: #2E5E4E; --soft: #EFEBE3; --neg: #9A3B2E; }
+  :root { --bg: #20252e; --panel: #272d37; --line: #3a4250; --text: #e7eaef; --muted: #a3acba; --accent: #63ba90; --link: #8fb1dd; --soft: #2e3541; --neg: #e07b6f; }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  a { color: var(--accent); }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 "Inter", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--link); text-decoration: none; }
   .wrap { width: min(1080px, 94vw); margin: 0 auto; }
   header { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
   .brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 20px; color: var(--text); text-decoration: none; }
-  .brand img { width: 40px; height: 40px; }
+  .brand img { width: 28px; height: 28px; filter: invert(0.93); }
   h1 { font-size: clamp(28px, 4vw, 42px); line-height: 1.15; margin: 24px 0 10px; letter-spacing: -0.02em; }
   h2 { font-size: 22px; margin: 36px 0 10px; }
   .lead { color: var(--muted); max-width: 46em; margin: 0 0 8px; }
   .meta { color: var(--muted); font-size: 14px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 4px 0; overflow-x: auto; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 0; overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; font-size: 14.5px; font-variant-numeric: tabular-nums; }
   th, td { padding: 10px 14px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--line); }
   th:first-child, td:first-child { text-align: left; }
@@ -27,9 +27,9 @@
   th { color: var(--muted); font-weight: 600; font-size: 13px; }
   .team { font-weight: 650; text-transform: capitalize; }
   .pos { color: var(--accent); } .neg { color: var(--neg); }
-  .champ { font-size: 12px; background: var(--soft); border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; margin-left: 6px; color: var(--muted); }
+  .champ { font-size: 12px; margin-left: 8px; color: var(--muted); font-weight: 500; }
   .how { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 14px; }
-  .how div { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; font-size: 14px; color: var(--muted); }
+  .how div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; font-size: 14px; color: var(--muted); }
   .how b { display: block; color: var(--text); margin-bottom: 4px; }
   .empty { padding: 18px; color: var(--muted); }
   footer { padding: 34px 0 50px; color: var(--muted); font-size: 13px; }

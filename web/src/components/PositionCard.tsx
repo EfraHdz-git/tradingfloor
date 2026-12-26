@@ -1,4 +1,4 @@
-import { Position, money, teamColor, teamName } from "../api";
+import { Position, money, teamName } from "../api";
 
 // One open trade: market, side, team, money, and where the price sits
 // between its stop (left), entry (middle) and target (right).
@@ -6,16 +6,11 @@ export default function PositionCard({ p, currency }: { p: Position; currency: s
   const at = 50 + p.progress * 50; // 0% = stop, 50% = entry, 100% = target
   return (
     <div className="pos">
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <span className={`side ${p.direction}`}>{p.direction}</span>
-        <strong>{p.name || p.epic}</strong>
-        <span className="team">
-          <i style={{ background: teamColor(p.team) }} />
-          {teamName(p.team)}
-        </span>
-      </div>
-      <div className={`mid num ${p.pnl >= 0 ? "up" : "down"}`} style={{ textAlign: "right" }}>
-        {money(p.pnl, currency, true)}
+      <div className="pos-line">
+        <span className="pos-name">{p.name || p.epic}</span>
+        <span className="pos-side">{p.direction === "SELL" ? "Sell" : "Buy"}</span>
+        <span className="pos-team">{teamName(p.team)}</span>
+        <span className={`pos-pnl ${p.pnl >= 0 ? "up" : "down"}`}>{money(p.pnl, currency, true)}</span>
       </div>
       <div className="track" title="stop · entry · target">
         <div className="line" />
@@ -23,8 +18,13 @@ export default function PositionCard({ p, currency }: { p: Position; currency: s
         {p.progress > 0 && <div className="gain" style={{ width: `${p.progress * 50}%` }} />}
         <div className="tick" style={{ left: "0%" }} />
         <div className="tick" style={{ left: "50%" }} />
-        <div className="tick" style={{ left: "calc(100% - 2px)" }} />
+        <div className="tick" style={{ left: "calc(100% - 1px)" }} />
         <div className="marker" style={{ left: `${at}%` }} />
+      </div>
+      <div className="track-legend num">
+        <span>Stop {p.stop !== undefined ? p.stop.toLocaleString() : "—"}</span>
+        <span>Entry {p.entry.toLocaleString()}</span>
+        <span>Target {p.target !== undefined ? p.target.toLocaleString() : "—"}</span>
       </div>
     </div>
   );
