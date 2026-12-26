@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { Account, Dashboard, HttpError, LiveEvent, Position, ago, getJSON, money, useStream } from "../api";
 import PositionCard from "../components/PositionCard";
+import { Empty, Loading, PageHead, Section, Stat } from "../components/Section";
+
+type Status = "loading" | "signin" | "forbidden" | "error" | "ok";
 
 // The owner's money view: the Capital.com account in real time, open trades
-// moving between stop and target, today's result and AI spend.
+// moving between stop and target, today's result and AI spend. Every state
+// (loading, signed out, no access) keeps the same sections.
 export default function DashboardPage() {
   const [d, setD] = useState<Dashboard | null>(null);
   const [acct, setAcct] = useState<Account | null>(null);
   const [positions, setPositions] = useState<Position[]>([]);
-  const [status, setStatus] = useState<"loading" | "signin" | "forbidden" | "error" | "ok">("loading");
+  const [status, setStatus] = useState<Status>("loading");
   const [, tick] = useState(0);
 
   const load = useCallback(() => {
@@ -52,99 +56,124 @@ export default function DashboardPage() {
     if (e.type === "position.opened" || e.type === "position.closed") load();
   });
 
-  if (status === "signin")
+  const sub = "Your Capital.com account, open trades and AI spend, as they happen.";
+  if (status !== "ok" || !d || !acct) {
+    const meta = status === "signin" ? "Signed out" : status === "forbidden" ? "No access" : status === "error" ? "Unavailable" : "Loading";
+    const note =
+      status === "signin" ? (
+        <Empty hint="Unlock the dashboard to see it.">Available after sign-in.</Empty>
+      ) : status === "forbidden" ? (
+        <Empty>Only the account owner can see this.</Empty>
+      ) : status === "error" ? (
+        <Empty hint="It will try again on the next update.">Couldn't load this right now.</Empty>
+      ) : (
+        <Loading />
+      );
     return (
-      <div className="center">
-        <div>
-          <div className="mid" style={{ marginBottom: 18 }}>Your money, live</div>
-          <a className="btn" href="/signin?next=/app">Unlock with passkey</a>
-          <div className="foot" style={{ justifyContent: "center", borderTop: 0, marginTop: 24 }}>
-            <a href="/request-access">Request access</a>
-            <span className="faint">·</span>
-            <span className="mono faint">{`${window.location.origin}/mcp`}</span>
+      <main className="page">
+        <PageHead title="Dashboard" sub={sub} meta={meta} />
+        <div className="stack">
+          {status === "signin" && (
+            <Section title="Sign in">
+              <div className="muted">Use your passkey to unlock the account, open trades and AI spend. There is no password.</div>
+              <div className="actions">
+                <a className="btn" href="/signin?next=/app">
+                  Sign in with passkey
+                </a>
+                <a className="btn secondary" href="/request-access">
+                  Request access
+                </a>
+              </div>
+              <div className="facts">
+                <span>
+                  Assistant connector (MCP) <b className="mono">{`${window.location.origin}/mcp`}</b>
+                </span>
+              </div>
+            </Section>
+          )}
+          <Section title="Account">{note}</Section>
+          <div className="grid main">
+            <Section title="Open trades">{note}</Section>
+            <Section title="AI spend this month">{note}</Section>
           </div>
         </div>
-      </div>
+      </main>
     );
-  if (status === "forbidden") return <div className="center muted">Only the account owner can see the dashboard.</div>;
-  if (status === "error") return <div className="center muted">Couldn't load the dashboard. Retrying soon.</div>;
-  if (!d || !acct) return <div className="center faint">Loading…</div>;
+  }
 
   const ccy = acct.currency || "MXN";
   const marginPct = acct.equity > 0 ? (100 * acct.margin_used) / acct.equity : 0;
+  const spend = d.ai_spend.filter((s) => s.configured);
+  const spent = spend.reduce((t, s) => t + s.spent_this_month_usd, 0);
+  const meta = (
+    <>
+      {d.mode === "LIVE" ? "Live trading" : d.mode === "PAPER" ? "Paper trading" : d.mode}
+      <span className="sep">·</span>
+      {d.in_entry_window ? "Entry window open" : "Entry window closed"}
+      <span className="sep">·</span>
+      {acct.error ? `Broker unreachable, last update ${ago(acct.updated_at)}` : `${connected ? "Live, updated" : "Updated"} ${ago(acct.updated_at)}`}
+    </>
+  );
   return (
     <main className="page">
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
-        <span className={`pill ${d.mode === "LIVE" ? "live" : "paused"}`}>
-          <span className="dot" /> {d.mode}
-        </span>
-        <span className="pill">{d.in_entry_window ? "Looking for trades" : "Not looking for new trades"}</span>
-        <div className="spacer" style={{ flex: 1 }} />
-        <span className="faint" style={{ fontSize: 12 }}>
-          <span className={`dot ${connected ? "pulse" : ""}`} style={{ display: "inline-block", color: connected ? "var(--up)" : "var(--faint)", marginRight: 6 }} />
-          {acct.error ? "broker unreachable · last good " : "updated "}
-          {ago(acct.updated_at)}
-        </span>
+      <PageHead title="Dashboard" sub={sub} meta={meta} />
+      <div className="stack">
+        <Section title="Account" meta={ccy}>
+          <div className="grid stats">
+            <Stat label="Account value" value={money(acct.equity, ccy)} sub={`Balance ${money(acct.balance, ccy)}`} large />
+            <Stat
+              label="Open trades"
+              value={money(acct.open_pnl, ccy, true)}
+              tone={acct.open_pnl}
+              sub={`${positions.length} open`}
+            />
+            <Stat
+              label="Closed today"
+              value={d.today.error ? "—" : money(d.today.realized, ccy, true)}
+              tone={d.today.error ? undefined : d.today.realized ?? 0}
+              sub={`${d.rounds_today} rounds today`}
+            />
+            <div>
+              <Stat label="Free to trade" value={money(acct.available, ccy)} sub={`${marginPct.toFixed(0)}% of the account in use`} />
+              <div className="bar">
+                <span className={marginPct > 40 ? "hot" : ""} style={{ width: `${Math.min(100, marginPct)}%` }} />
+              </div>
+            </div>
+          </div>
+        </Section>
+
+        <div className="grid main">
+          <Section title="Open trades" meta={`${positions.length} open`}>
+            {positions.length === 0 ? (
+              <Empty hint="New trades appear here as soon as they open.">No open trades.</Empty>
+            ) : (
+              positions.map((p) => <PositionCard key={p.deal_id} p={p} currency={ccy} />)
+            )}
+          </Section>
+          <Section title="AI spend this month" meta={spend.length ? `$${spent.toFixed(2)} in total` : undefined}>
+            {spend.length === 0 ? (
+              <Empty>No AI providers configured.</Empty>
+            ) : (
+              spend.map((s) => {
+                const pct = s.monthly_budget_usd > 0 ? (100 * s.spent_this_month_usd) / s.monthly_budget_usd : 0;
+                return (
+                  <div key={s.provider} className="row" style={{ display: "block" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between" }}>
+                      <span style={{ textTransform: "capitalize" }}>{s.provider}</span>
+                      <span className="num muted">
+                        ${s.spent_this_month_usd.toFixed(2)} <span className="faint">of ${s.monthly_budget_usd.toFixed(0)}</span>
+                      </span>
+                    </div>
+                    <div className="bar">
+                      <span className={pct > 85 ? "hot" : ""} style={{ width: `${Math.min(100, pct)}%` }} />
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </Section>
+        </div>
       </div>
-
-      <section className="grid tiles">
-        <div className="panel">
-          <div className="label">Account value</div>
-          <div className="big">{money(acct.equity, ccy)}</div>
-          <div className="faint num" style={{ fontSize: 12 }}>balance {money(acct.balance, ccy)}</div>
-        </div>
-        <div className="panel">
-          <div className="label">Open trades now</div>
-          <div className={`mid ${acct.open_pnl >= 0 ? "up" : "down"}`}>{money(acct.open_pnl, ccy, true)}</div>
-          <div className="faint" style={{ fontSize: 12 }}>{positions.length} open</div>
-        </div>
-        <div className="panel">
-          <div className="label">Closed today</div>
-          <div className={`mid ${(d.today.realized ?? 0) >= 0 ? "up" : "down"}`}>
-            {d.today.error ? "—" : money(d.today.realized, ccy, true)}
-          </div>
-          <div className="faint" style={{ fontSize: 12 }}>{d.rounds_today} rounds today</div>
-        </div>
-        <div className="panel">
-          <div className="label">Free to trade</div>
-          <div className="mid">{money(acct.available, ccy)}</div>
-          <div className="bar" style={{ marginTop: 10 }} title={`${marginPct.toFixed(0)}% of the account in use`}>
-            <span style={{ width: `${Math.min(100, marginPct)}%`, background: marginPct > 40 ? "var(--down)" : "var(--accent)" }} />
-          </div>
-        </div>
-      </section>
-
-      <section className="grid two" style={{ marginTop: 16 }}>
-        <div className="panel">
-          <h3>Open trades</h3>
-          {positions.length === 0 ? (
-            <div className="empty">No open trades</div>
-          ) : (
-            positions.map((p) => <PositionCard key={p.deal_id} p={p} currency={ccy} />)
-          )}
-        </div>
-        <div className="panel">
-          <h3>AI spend this month</h3>
-          {d.ai_spend
-            .filter((s) => s.configured)
-            .map((s) => {
-              const pct = s.monthly_budget_usd > 0 ? (100 * s.spent_this_month_usd) / s.monthly_budget_usd : 0;
-              return (
-                <div key={s.provider} style={{ marginBottom: 14 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
-                    <span style={{ textTransform: "capitalize" }}>{s.provider}</span>
-                    <span className="num muted">
-                      ${s.spent_this_month_usd.toFixed(2)} <span className="faint">/ ${s.monthly_budget_usd.toFixed(0)}</span>
-                    </span>
-                  </div>
-                  <div className="bar" style={{ marginTop: 6 }}>
-                    <span style={{ width: `${Math.min(100, pct)}%`, background: pct > 85 ? "var(--down)" : "var(--accent)" }} />
-                  </div>
-                </div>
-              );
-            })}
-        </div>
-      </section>
     </main>
   );
 }
