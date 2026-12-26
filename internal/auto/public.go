@@ -29,6 +29,8 @@ type PublicBoard struct {
 	Champion     string         `json:"historical_champion"`
 	ChampionRule string         `json:"champion_rule"`
 	Rounds       int            `json:"rounds"`
+	MaxRounds    int            `json:"max_rounds"`
+	Phase        string         `json:"phase,omitempty"` // "evaluating" or "ready" once the season has ended
 	Teams        []TeamStats    `json:"teams"`
 	Committee    CommitteeStats `json:"committee"`
 	Recent       []PublicRound  `json:"recent_rounds"`
@@ -63,7 +65,7 @@ func (e *Engine) Public(ctx context.Context) (*PublicBoard, error) {
 	var s Season
 	_, _ = e.Store.Setting(ctx, uid, "autopilot_season", &s)
 	out := &PublicBoard{Season: lb.Season, StartedAt: s.StartedAt.Format("2006-01-02"), Champion: lb.Champion,
-		ChampionRule: lb.ChampionRule, Rounds: lb.Rounds, Teams: lb.Teams, Committee: lb.Committee, UpdatedAt: e.now().UTC(),
+		ChampionRule: lb.ChampionRule, Rounds: lb.Rounds, MaxRounds: s.Rounds(), Phase: s.Phase, Teams: lb.Teams, Committee: lb.Committee, UpdatedAt: e.now().UTC(),
 		Note: "Results are in R (multiples of the risk at the initial stop) after spread and funding; paper trades for every " +
 			"team, live trades for round winners. Rounds appear once settled and at least a day old. Small samples are noise."}
 	rs, err := e.RecentRounds(ctx, uid, 60)

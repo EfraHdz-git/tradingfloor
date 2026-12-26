@@ -31,6 +31,12 @@ func (f *fakeEngine) HumanBoard(context.Context, string, time.Time) (*auto.Human
 func (f *fakeEngine) SeasonSummary(context.Context, string) (*auto.SeasonSummary, error) {
 	return &auto.SeasonSummary{Season: 1, Rounds: 3}, nil
 }
+func (f *fakeEngine) SeasonEnd(context.Context, string) (*auto.SeasonPlan, error) {
+	return nil, store.ErrNotFound
+}
+func (f *fakeEngine) RequestNewSeason(context.Context, string, string) (string, error) {
+	return "", nil
+}
 func (f *fakeEngine) RoundsRunning(context.Context) (int, error) {
 	return 2, nil
 }

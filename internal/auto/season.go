@@ -59,6 +59,21 @@ type Season struct {
 	Number    int       `json:"number"`
 	StartedAt time.Time `json:"started_at"`
 	Seed      string    `json:"seed_champion"` // random pick; only the "follow the champion" comparison uses it while there is no champion
+	// A season ends after MaxRounds rounds (0 means SeasonRounds). Phase is
+	// "" while it plays, then "evaluating" (no new rounds; the review and
+	// the planner run) and "ready" (waiting for the owner's passkey to start
+	// the next season).
+	MaxRounds int       `json:"max_rounds,omitempty"`
+	Phase     string    `json:"phase,omitempty"`
+	EndedAt   time.Time `json:"ended_at,omitempty"`
+}
+
+// Rounds is how many rounds the season lasts.
+func (s Season) Rounds() int {
+	if s.MaxRounds > 0 {
+		return s.MaxRounds
+	}
+	return SeasonRounds
 }
 
 type Engine struct {
@@ -175,7 +190,7 @@ func (e *Engine) season(ctx context.Context, uid string, l Lineup) (Season, erro
 	} else if ok && s.Number > 0 {
 		return s, nil
 	}
-	s = Season{Number: 1, StartedAt: e.now().UTC(), Seed: l.Teams[randInt(len(l.Teams))].Name}
+	s = Season{Number: 1, StartedAt: e.now().UTC(), Seed: l.Teams[randInt(len(l.Teams))].Name, MaxRounds: SeasonRounds}
 	if err := e.Store.PutSetting(ctx, uid, "autopilot_season", s); err != nil {
 		return s, err
 	}
@@ -256,6 +271,9 @@ func (e *Engine) RunHit(ctx context.Context, h Hit) (*store.Round, error) {
 	if err != nil {
 		return nil, err
 	}
+	if season.Phase != "" {
+		return nil, fmt.Errorf("season %d has ended; the next one starts after the evaluation and your approval", season.Number)
+	}
 	return e.RunRound(ctx, uid, b, pol, st, lineup, season, h)
 }
 
@@ -328,6 +346,15 @@ func (e *Engine) Plan(ctx context.Context) (TickReport, error) {
 		rep.Managed, rep.CostUSD = n, rep.CostUSD+cost
 		rep.Errors = append(rep.Errors, errs...)
 	}
+	// At the end of a season no new rounds start (so no live trades) while
+	// the evaluation runs, one step per pass, until the owner approves the
+	// next season. Open trades are still managed above.
+	left, why, cost := e.seasonGate(ctx, uid, e.prepare(ctx, uid))
+	rep.CostUSD += cost
+	if why != "" {
+		rep.Skipped = why
+		return rep, nil
+	}
 	// Rounds the user asked for from the chat run at the next pass during
 	// broker hours, even outside the entry window.
 	if TradingHours(now) {
@@ -394,6 +421,9 @@ func (e *Engine) Plan(ctx context.Context) (TickReport, error) {
 	}
 	_ = e.Store.PutSetting(ctx, uid, "autopilot_last_scan", LastScan{At: now.UTC(), Hits: flagged, Note: why})
 	rep.Picked = append(rep.Picked, picked...)
+	if len(rep.Picked) > left { // the season's last rounds
+		rep.Picked = rep.Picked[:left]
+	}
 	return rep, nil
 }
 

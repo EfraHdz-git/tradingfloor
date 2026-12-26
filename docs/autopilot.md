@@ -96,6 +96,18 @@ leaderboard leader and only breaks committee ties.
   team qualifies there is none (ties then stay with the committee's pick).
   The seed is only used for the "follow the champion" comparison while there
   is no champion.
+- **Season length and the season end (the owner's decision, 2026-12-26):** a
+  season lasts 500 rounds. At the limit no new rounds start, so no new live
+  trades; open trades are still managed by their teams. The evaluation then
+  runs by itself, one step per pass: the Performance Review over the whole
+  season, then the Season Planner (the reviewer's model), which studies the
+  per-role results, counterfactuals, committee comparisons and costs and
+  proposes the next lineup, mixed teams allowed. Invalid parts of the plan
+  (unknown models, unconfigured providers) are left out. The next season
+  starts only when the owner approves, with the passkey, the proposed lineup
+  or the current one (`autopilot_new_season`). Teams that leave the lineup
+  keep managing the trades they still have open (`retired_teams`).
+  Standings (scorecard and leaderboard) count the current season only.
 - **Judging the judge:** over settled rounds, the committee's picks are
   compared with a random pick (no trade included), with always following the
   champion, and with the best single team.

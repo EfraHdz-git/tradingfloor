@@ -7,6 +7,7 @@ package webapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -23,6 +24,8 @@ type Engine interface {
 	TodayRealized(ctx context.Context) (float64, int, error)
 	RoundsRunning(ctx context.Context) (int, error)
 	SeasonSummary(ctx context.Context, uid string) (*auto.SeasonSummary, error)
+	SeasonEnd(ctx context.Context, uid string) (*auto.SeasonPlan, error)
+	RequestNewSeason(ctx context.Context, uid, choice string) (string, error)
 	Status(ctx context.Context, uid string) (*auto.StatusOut, error)
 	HumanBoard(ctx context.Context, uid string, since time.Time) (*auto.HumanBoard, error)
 }
@@ -34,6 +37,8 @@ type API struct {
 	Hub     *live.Hub
 	// Session returns the signed-in user, or an error when there is none.
 	Session func(r *http.Request) (*store.User, error)
+	// SameOrigin refuses cross-site requests on the API's POST routes.
+	SameOrigin func(http.HandlerFunc) http.HandlerFunc
 
 	scorePublic, scoreOwner, today, season memo
 	once                                   sync.Once
@@ -99,6 +104,65 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/app/dashboard", a.dashboard)
 	mux.HandleFunc("GET /api/app/human", a.human)
 	mux.HandleFunc("GET /api/app/activity", a.activity)
+	mux.HandleFunc("GET /api/app/season-end", a.seasonEnd)
+	post := a.SameOrigin
+	if post == nil {
+		post = func(h http.HandlerFunc) http.HandlerFunc { return h }
+	}
+	mux.HandleFunc("POST /api/app/season/next", post(a.nextSeason))
+}
+
+// seasonEnd is the ended season's evaluation and proposed lineup (owner
+// only); 404 while the season plays.
+func (a *API) seasonEnd(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil {
+		http.Error(w, "sign in", http.StatusUnauthorized)
+		return
+	}
+	if !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	p, err := a.Engine.SeasonEnd(r.Context(), u.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		http.Error(w, "the season is still playing", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, p, false)
+}
+
+// nextSeason asks for the passkey to start the next season with the
+// proposed lineup or the current one; the page goes to the approval.
+func (a *API) nextSeason(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil {
+		http.Error(w, "sign in", http.StatusUnauthorized)
+		return
+	}
+	if !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	var in struct {
+		Choice string `json:"choice"`
+	}
+	if json.NewDecoder(r.Body).Decode(&in) != nil {
+		http.Error(w, "JSON expected", http.StatusBadRequest)
+		return
+	}
+	url, err := a.Engine.RequestNewSeason(r.Context(), u.ID, in.Choice)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]string{"approval_url": url}, false)
 }
 
 // activity is public and carries a count only: how many rounds are running

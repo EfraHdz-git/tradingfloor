@@ -42,6 +42,10 @@ type Lineup struct {
 	// RoleBudgets cap a role per day across providers; the support roles are
 	// capped so they can't use up a provider's budget before the decisions.
 	RoleBudgets map[string]float64 `json:"role_budgets"`
+	// Retired are teams from earlier seasons that are no longer in the
+	// lineup: they run no rounds, but their managers keep managing the open
+	// trades they left.
+	Retired []Team `json:"retired_teams,omitempty"`
 }
 
 func DefaultLineup() Lineup {

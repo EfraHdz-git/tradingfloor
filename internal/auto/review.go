@@ -52,6 +52,13 @@ func (e *Engine) Review(ctx context.Context, uid string, days int) (*store.Revie
 	if ok, err := e.Store.Setting(ctx, uid, "autopilot_season", &s); err != nil || !ok {
 		return nil, errors.New("no season yet")
 	}
+	end := e.now().UTC()
+	return e.reviewPeriod(ctx, uid, s, end.Add(-time.Duration(days)*24*time.Hour), end, "autopilot_review", "Autopilot performance review")
+}
+
+// reviewPeriod runs the Performance Review Agent over [start, end] of the
+// season and tells the owner.
+func (e *Engine) reviewPeriod(ctx context.Context, uid string, s Season, start, end time.Time, kind, title string) (*store.Review, error) {
 	l := loadLineup(ctx, e.Store, uid)
 	if !e.AI.Has(l.Reviewer.Provider) {
 		return nil, fmt.Errorf("the reviewer's provider %s is not configured", l.Reviewer.Provider)
@@ -60,8 +67,7 @@ func (e *Engine) Review(ctx context.Context, uid string, days int) (*store.Revie
 	if err != nil {
 		return nil, err
 	}
-	end := e.now().UTC()
-	start := end.Add(-time.Duration(days) * 24 * time.Hour)
+	days := max(1, int(end.Sub(start).Hours()/24+0.5))
 	all, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, Season: s.Number, Since: start})
 	if err != nil {
 		return nil, err
@@ -113,6 +119,6 @@ func (e *Engine) Review(ctx context.Context, uid string, days int) (*store.Revie
 	if out.Warning != "" {
 		lines = append(lines, "Note: "+out.Warning)
 	}
-	e.publish(ctx, uid, "autopilot_review", "Autopilot performance review", strings.Join(lines, "\n"), "")
+	e.publish(ctx, uid, kind, title, strings.Join(lines, "\n"), "")
 	return rv, nil
 }

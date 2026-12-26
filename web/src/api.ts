@@ -41,6 +41,9 @@ export type SeasonSummary = {
   paper_usd: number;
   other_usd: number;
   total_usd: number;
+  max_rounds: number;
+  phase?: string;
+  ended_at?: string;
   month: { provider: string; live_usd: number; paper_usd: number; other_usd: number }[];
 };
 

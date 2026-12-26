@@ -5,6 +5,7 @@ import PositionCard from "../components/PositionCard";
 import { Board, CommitteePanel, CommitteeResults, RecentRounds, useScoreboard } from "../components/Rounds";
 import { Standing, Standings } from "../components/Standings";
 import { Named } from "../components/Logo";
+import { SeasonEnd } from "../components/SeasonEnd";
 import { Empty, Loading, PageHead, Section, Stat } from "../components/Section";
 
 type Status = "loading" | "signin" | "forbidden" | "error" | "ok";
@@ -39,6 +40,15 @@ export default function DashboardPage() {
     </div>
   );
   const ok = typeof board === "object" && board !== null ? board : null;
+  const phase = d?.season?.phase || (ok ? ok.phase : "") || "";
+  const ended = phase ? (
+    <SeasonEnd
+      season={d?.season?.season || (ok ? ok.season : 0)}
+      phase={phase}
+      rounds={d?.season?.rounds ?? (ok ? ok.rounds : 0)}
+      owner={status === "ok"}
+    />
+  ) : null;
   const paper = (
     <div className="stack">
       <PaperSeason board={ok} season={d?.season ?? null} sc={sc} />
@@ -120,6 +130,7 @@ export default function DashboardPage() {
       <main className="page">
         <PageHead title="Dashboard" sub={sub} meta={view === "paper" ? "Paper tests, settled rounds" : meta} />
         {tabs}
+        {ended && <div style={{ marginBottom: 16 }}>{ended}</div>}
         {view === "paper" ? (
           paper
         ) : (
@@ -169,6 +180,7 @@ export default function DashboardPage() {
     <main className="page">
       <PageHead title="Dashboard" sub={sub} meta={view === "paper" ? "Paper tests, settled rounds" : meta} />
       {tabs}
+      {ended && <div style={{ marginBottom: 16 }}>{ended}</div>}
       {view === "paper" ? (
         paper
       ) : (
@@ -234,7 +246,24 @@ type Scorecard = { currency: string; teams: TeamMoney[] | null; committee_money?
 const usd = (v: number | undefined) => (v === undefined ? "—" : `$${v.toFixed(2)}`);
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const fmtR = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}R`;
-const since = (iso?: string) => (iso ? `No end date set · since ${new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : undefined);
+const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const since = (iso?: string, max?: number) =>
+  [max ? `Ends after ${max} rounds` : "", iso ? `since ${day(iso)}` : ""].filter(Boolean).join(" · ") || undefined;
+
+// RoundStat: the round count against the season's length, with a bar.
+function RoundStat({ n, max, sub }: { n: number | undefined; max?: number; sub: string }) {
+  const pct = n !== undefined && max ? Math.min(100, (100 * n) / max) : 0;
+  return (
+    <div>
+      <Stat label="Round" value={n === undefined ? "—" : max ? <>{n} <span className="of">of {max}</span></> : n} sub={sub} large />
+      {max ? (
+        <div className="bar">
+          <span style={{ width: `${pct}%` }} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function liveRows(sc: Scorecard): Standing[] {
   return (sc.teams ?? [])
@@ -288,13 +317,12 @@ function LiveSeason({ d, sc, board }: { d: Dashboard; sc: Scorecard | null; boar
   const won = teams.reduce((n, t) => n + (t.real_won ?? 0), 0);
   const num = s?.season || board?.season;
   return (
-    <Section title={num ? `Season ${num}` : "Season"} meta={since(s?.started_at || board?.started)}>
+    <Section title={num ? `Season ${num}` : "Season"} meta={since(s?.started_at || board?.started, s?.max_rounds || board?.max_rounds)}>
       <div className="grid stats">
-        <Stat
-          label="Round"
-          value={s ? s.rounds : "—"}
+        <RoundStat
+          n={s?.rounds}
+          max={s?.max_rounds || board?.max_rounds}
           sub={`${d.rounds_today} today · ${s?.rounds_running ? `${s.rounds_running} running now` : "none running now"}`}
-          large
         />
         <Stat
           label="Leading live"
@@ -329,9 +357,13 @@ function PaperSeason({ board, season, sc }: { board: Board | null; season: Dashb
   const c = board.committee;
   const cm = sc.committee_money ?? 0;
   return (
-    <Section title={`Season ${season?.season || board.season}`} meta={since(season?.started_at || board.started)}>
+    <Section title={`Season ${season?.season || board.season}`} meta={since(season?.started_at || board.started, season?.max_rounds || board.max_rounds)}>
       <div className="grid stats">
-        <Stat label="Round" value={season ? season.rounds : board.rounds} sub={`${board.rounds} settled`} large />
+        <RoundStat
+          n={season ? season.rounds : board.rounds}
+          max={season?.max_rounds || board.max_rounds}
+          sub={c ? `${c.settled_rounds} settled and judged` : "Settled rounds appear after a day"}
+        />
         <Stat
           label="Leading on paper"
           value={top && (top.total ?? 0) > 0 ? <Named of={top.team} size={20}>{teamName(top.team)}</Named> : "No leader yet"}

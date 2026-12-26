@@ -204,6 +204,9 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 		open = append(open, rm...)
 	}
 	teams := map[string]Team{}
+	for _, t := range l.Retired {
+		teams[t.Name] = t
+	}
 	for _, t := range l.Teams {
 		teams[t.Name] = t
 	}
