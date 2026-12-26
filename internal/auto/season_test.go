@@ -296,8 +296,8 @@ func TestRoundEndToEnd(t *testing.T) {
 	if len(unmanaged) != 2 {
 		t.Fatalf("each opened team trade needs an unmanaged twin, got %d", len(unmanaged))
 	}
-	if lb.Champion != "openai" {
-		t.Fatalf("champion before 30 trades must be the seed, got %s", lb.Champion)
+	if lb.Champion != "" {
+		t.Fatalf("no team has 30 trades: there must be no champion, got %s", lb.Champion)
 	}
 	if len(pub.ups) == 0 {
 		t.Fatal("no round announcement")

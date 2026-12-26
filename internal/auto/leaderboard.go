@@ -9,8 +9,10 @@ import (
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
 
-// ChampionMinTrades is how many closed paper trades a team needs before
-// results, not the random seed, decide the historical champion.
+// ChampionMinTrades is how many closed paper trades a team needs before it
+// can be champion: the champion is the team whose ideas made the most money,
+// and only while that money is positive. Until a team qualifies there is no
+// champion.
 const ChampionMinTrades = 30
 
 type TeamStats struct {
@@ -209,7 +211,7 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 		return nil, err
 	}
 	lb := &Leaderboard{Season: s.Number, Seed: s.Seed, Rounds: len(rounds),
-		ChampionRule: "the seed until a team has 30 closed paper trades; then the team whose ideas made the most money among teams with 30+"}
+		ChampionRule: "the team whose ideas made the most money on paper, once it has 30 closed paper trades and only while that money is positive; none until a team qualifies"}
 	roundByID := map[string]*store.Round{}
 	for _, r := range rounds {
 		roundByID[r.ID] = r
@@ -320,16 +322,19 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 		t.LatencyP50Ms, t.LatencyP95Ms = pct(a.lat, 0.5), pct(a.lat, 0.95)
 		// The champion is the team whose ideas made the most money (paper, at
 		// the size the system would have traded), once it has enough trades.
-		if m := moneyOf[t.Team]; t.Closed >= ChampionMinTrades && (champ == "" || m > champR) {
+		if m := moneyOf[t.Team]; t.Closed >= ChampionMinTrades && m > 0 && (champ == "" || m > champR) {
 			champ, champR = t.Team, m
 		}
 		lb.Teams = append(lb.Teams, t)
 	}
 	sort.Slice(lb.Teams, func(i, j int) bool { return lb.Teams[i].TotalR > lb.Teams[j].TotalR })
-	if champ == "" {
-		champ = s.Seed
-	}
 	lb.Champion = champ
+	// "Follow the champion" compares the committee with always taking one
+	// team's idea: the champion's, or the seed's while there is none.
+	follow := champ
+	if follow == "" {
+		follow = s.Seed
+	}
 	lb.Baselines = baselineStats(base)
 	lb.RuleStudy = ruleStudyStats(all, rounds)
 	lb.Roles = e.roleStats(ctx, uid, s, all)
@@ -360,7 +365,7 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 			if p.Winner || aiOnlyPick(p) {
 				pick = v
 			}
-			if p.Team == champ {
+			if p.Team == follow {
 				champPick = v
 			}
 		}
@@ -491,7 +496,7 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 func (e *Engine) champion(ctx context.Context, uid string, s Season) string {
 	lb, err := e.Board(ctx, uid, s)
 	if err != nil {
-		return s.Seed
+		return "" // no tie-break rather than a guess
 	}
 	return lb.Champion
 }

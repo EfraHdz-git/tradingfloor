@@ -129,8 +129,12 @@ func (e *Engine) Weekly(ctx context.Context, publicURL string) error {
 	}
 	week, _ := e.Store.Rounds(ctx, uid, e.now().Add(-7*24*time.Hour), "", 10000)
 	var lines []string
+	champ := lb.Champion
+	if champ == "" {
+		champ = "none yet"
+	}
 	lines = append(lines, fmt.Sprintf("Season %d, %d rounds so far (%d this week). Historical champion: %s (%s).",
-		lb.Season, lb.Rounds, len(week), lb.Champion, lb.ChampionRule))
+		lb.Season, lb.Rounds, len(week), champ, lb.ChampionRule))
 	for _, t := range lb.Teams {
 		lines = append(lines, fmt.Sprintf("%s: %d closed paper trades, %+.2fR total (avg %+.2fR, win %.0f%%, PF %.2f, max DD %.2fR), "+
 			"judges %.1f, rounds won %d, live %d trades %+.2fR, cost $%.2f.", t.Team, t.Closed, t.TotalR, t.AvgR, t.WinRatePct,
