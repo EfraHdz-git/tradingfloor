@@ -22,6 +22,7 @@ type Engine interface {
 	Scorecard(ctx context.Context, owner bool) (*auto.Scorecard, error)
 	TodayRealized(ctx context.Context) (float64, int, error)
 	RoundsRunning(ctx context.Context) (int, error)
+	SeasonSummary(ctx context.Context, uid string) (*auto.SeasonSummary, error)
 	Status(ctx context.Context, uid string) (*auto.StatusOut, error)
 	HumanBoard(ctx context.Context, uid string, since time.Time) (*auto.HumanBoard, error)
 }
@@ -34,8 +35,8 @@ type API struct {
 	// Session returns the signed-in user, or an error when there is none.
 	Session func(r *http.Request) (*store.User, error)
 
-	scorePublic, scoreOwner, today memo
-	once                           sync.Once
+	scorePublic, scoreOwner, today, season memo
+	once                                   sync.Once
 }
 
 // memo caches one computed value for ttl, or until it is marked dirty.
@@ -224,8 +225,14 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		today = map[string]any{"error": "unavailable"}
 	}
+	// The season and its AI spend read every decision since it started, so
+	// they are cached for a minute.
+	season, err := a.season.get(60*time.Second, func() (any, error) { return a.Engine.SeasonSummary(r.Context(), u.ID) })
+	if err != nil {
+		season = nil
+	}
 	writeJSON(w, map[string]any{
-		"account": acct, "positions": ps, "today": today, "mode": st.Mode, "in_entry_window": st.InEntryWindow,
+		"account": acct, "positions": ps, "today": today, "season": season, "mode": st.Mode, "in_entry_window": st.InEntryWindow,
 		"ai_spend": st.Spend, "rounds_today": st.RoundsToday, "policy": map[string]any{
 			"max_daily_loss_pct": st.Policy.MaxDailyLossPct, "max_margin_pct": st.Policy.MaxMarginPct,
 			"max_aggregate_risk_pct": st.Policy.MaxAggregateRiskPct},

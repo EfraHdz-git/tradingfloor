@@ -151,6 +151,27 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .stack.top { align-content: start; }
 .scroll-x { overflow-x: auto; }
 
+/* Standings: a ranked leaderboard */
+.stand-row { display: grid; grid-template-columns: 36px minmax(200px, 1.3fr) minmax(140px, 2fr) 130px; align-items: center; gap: 18px; padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }
+.stand-row:last-child { border-bottom: 0; }
+.stand-row.lead { background: rgba(143, 177, 221, 0.05); box-shadow: inset 2px 0 0 var(--accent); }
+.stand-rank { font-size: 20px; font-weight: 600; color: var(--faint); font-variant-numeric: tabular-nums; }
+.stand-row.lead .stand-rank { color: var(--accent); }
+.stand-name { font-weight: 600; font-size: 15px; }
+.stand-note { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; margin-left: 10px; }
+.stand-row.lead .stand-note:first-of-type { color: var(--accent); }
+.stand-detail { color: var(--faint); font-size: 12px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.dbar { position: relative; height: 8px; border-radius: 4px; background: var(--line-soft); }
+.dbar::after { content: ""; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1px; background: var(--faint); }
+.dbar > span { position: absolute; top: 0; bottom: 0; }
+.dbar > span.pos { left: 50%; background: var(--up); border-radius: 0 4px 4px 0; }
+.dbar > span.neg { right: 50%; background: var(--down); border-radius: 4px 0 0 4px; }
+.stand-value { text-align: right; font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .stand-row { grid-template-columns: 28px 1fr auto; }
+  .stand-row .dbar { display: none; }
+}
+
 /* Devices */
 .qr { display: block; width: 232px; height: 232px; margin: 14px 0; background: #fff; border-radius: 6px; }
 .code-big { font-size: 28px; font-weight: 700; letter-spacing: 3px; margin-top: 6px; font-variant-numeric: tabular-nums; }

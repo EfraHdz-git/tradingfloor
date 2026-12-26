@@ -5,10 +5,10 @@ import { Empty, Loading, Section } from "./Section";
 // The public scoreboard (no sign-in): recent settled rounds and each team's
 // paper results, in R (multiples of the risk at the initial stop).
 type Round = { date: string; market: string; trigger: string; winner?: string; teams: Record<string, string> };
-type Team = { team: string; rounds_won: number; closed_paper: number; total_r: number; win_rate_pct: number; abstentions: number };
+export type Team = { team: string; rounds_won: number; closed_paper: number; total_r: number; win_rate_pct: number; abstentions: number; cost_usd: number };
 type Panel = { provider: string; model: string; rounds_it_decided: number; picks_r: number; no_trade_picks: number };
 type Committee = { panel?: Panel[]; settled_rounds: number; picks: number; committee_r: number; random_pick_r: number; follow_champion_r: number; best_single_team_r: number };
-type Board = { recent_rounds: Round[]; teams: Team[]; rounds: number; updated_at: string; committee?: Committee };
+export type Board = { season: number; started: string; recent_rounds: Round[]; teams: Team[]; rounds: number; updated_at: string; committee?: Committee };
 
 const COLS = ["anthropic", "openai", "gemini", "baseline-rule"];
 
