@@ -51,6 +51,7 @@ type Agent struct {
 	Unit     string   `json:"unit"`            // "R" or "corr"
 	Sample   int      `json:"sample"`          // settled cases behind Value
 	Detail   string   `json:"detail,omitempty"`
+	Note     string   `json:"note,omitempty"` // why there is no value yet
 }
 
 // agentsOf matches a team's current routes with their role results.
@@ -92,10 +93,16 @@ func agentsOf(t Team, roles []RoleStats) []Agent {
 			switch rr.role {
 			case "discovery":
 				a.Sample = x.IdeasSettled
-				if x.IdeasSettled > 0 {
-					a.Value = fp(x.IdeasR)
-				}
 				a.Detail = fmt.Sprintf("proposes a trade in %.0f%% of rounds", x.TradeRatePct)
+				switch {
+				case x.IdeasSettled > 0:
+					a.Value = fp(x.IdeasR)
+				case x.ForcedSettled > 0:
+					// It said "no trade": measure the trade it would have taken.
+					a.Value, a.Sample = fp(x.ForcedR), x.ForcedSettled
+					a.Measure = "the trades it would have taken when it said no trade (forced setups)"
+					a.Detail += "; shown: its forced setups"
+				}
 			case "confirmation":
 				a.Sample = x.SettledComparison
 				if x.SettledComparison > 0 {
@@ -112,9 +119,39 @@ func agentsOf(t Team, roles []RoleStats) []Agent {
 				a.Detail = fmt.Sprintf("%d reviews, %d stop moves, %d closes", x.Reviews, x.StopMoves, x.Closes)
 			}
 		}
+		if a.Value == nil {
+			a.Note = agentNote(rr.role, a, x)
+		}
 		out = append(out, a)
 	}
 	return out
+}
+
+// agentNote says why an agent has no measured value yet.
+func agentNote(role string, a Agent, x *RoleStats) string {
+	if x == nil || a.Calls == 0 {
+		switch role {
+		case "confirmation":
+			return "nothing to confirm yet: its team proposed no trades"
+		case "manager":
+			return "nothing to manage yet: its team has no trades"
+		}
+		return "no calls yet this season"
+	}
+	switch role {
+	case "discovery":
+		return "it proposed no trades that settled"
+	case "confirmation":
+		if x.Adjusts+x.Rejects == 0 {
+			return fmt.Sprintf("it confirmed all %d ideas unchanged, so there is no difference to measure", x.Confirms)
+		}
+		return "the trades it changed have not settled yet"
+	case "judge":
+		return fmt.Sprintf("%d graded trades settled; at least 3 with different results are needed", a.Sample)
+	case "manager":
+		return "none of the trades it managed has settled against its unmanaged twin yet"
+	}
+	return ""
 }
 
 // Scorecard is every team's card.
@@ -383,7 +420,7 @@ func (e *Engine) BackfillPaperRisk(ctx context.Context) (int, error) {
 // confirmers (other providers) check them.
 func chatgptAgents(l Lineup, roles []RoleStats) []Agent {
 	out := []Agent{{Role: "discovery", Provider: "openai", Model: "ChatGPT, in the chat", Unit: "R",
-		Measure: "its setups, submitted from the chat"}}
+		Measure: "its setups, submitted from the chat", Note: "its ideas are the team's result above"}}
 	for _, r := range l.ChatGPTConfirmers {
 		a := Agent{Role: "confirmation", Provider: r.Provider, Model: r.Model, Effort: r.Effort, Unit: "R",
 			Measure: "added by its confirmations, changes and rejections"}
@@ -395,6 +432,12 @@ func chatgptAgents(l Lineup, roles []RoleStats) []Agent {
 					a.Value = &v
 				}
 				a.Detail = fmt.Sprintf("%d confirmed, %d adjusted, %d rejected", x.Confirms, x.Adjusts, x.Rejects)
+			}
+		}
+		if a.Value == nil {
+			a.Note = "the setups it checked have not settled yet"
+			if a.Calls == 0 {
+				a.Note = "no setups to check yet"
 			}
 		}
 		out = append(out, a)
