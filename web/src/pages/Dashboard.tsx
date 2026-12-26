@@ -32,10 +32,10 @@ export default function DashboardPage() {
   const tabs = (
     <div className="tabs">
       <button className={view === "live" ? "on" : ""} onClick={() => setView("live")}>
-        Live trading
+        Live
       </button>
       <button className={view === "paper" ? "on" : ""} onClick={() => setView("paper")}>
-        Paper tests
+        Paper
       </button>
     </div>
   );

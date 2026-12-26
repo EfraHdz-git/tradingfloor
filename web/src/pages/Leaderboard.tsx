@@ -17,6 +17,7 @@ type Agent = {
   unit: "R" | "corr";
   sample: number;
   detail?: string;
+  note?: string;
 };
 type TeamMoney = {
   team: string;
@@ -86,19 +87,19 @@ export default function LeaderboardPage() {
       <PageHead title="Leaderboard" sub={sub} meta={meta} />
       <div className="tabs">
         <button className={tab === "real" ? "on" : ""} onClick={() => setTab("real")}>
-          Real money
+          Live
         </button>
         <button className={tab === "paper" ? "on" : ""} onClick={() => setTab("paper")}>
-          Paper tests
+          Paper
         </button>
         {me?.owner && (
           <button className={tab === "human" ? "on" : ""} onClick={() => setTab("human")}>
-            My trades
+            Manual
           </button>
         )}
       </div>
       {!sc || !me ? (
-        <Section title={tab === "real" ? "Real money" : "Paper tests"}>
+        <Section title={tab === "real" ? "Live" : "Paper"}>
           {err ? <Empty hint="It will try again on the next update.">No results yet.</Empty> : <Loading />}
         </Section>
       ) : tab === "real" ? (
@@ -196,9 +197,9 @@ function AgentRow({ a }: { a: Agent }) {
           </div>
         </div>
       </div>
-      <div className="agent-value" title={a.measure}>
+      <div className="agent-value" title={`${a.measure}${a.detail ? ` (${a.detail})` : ""}`}>
         {shown === null ? (
-          <span className="faint">Not enough data</span>
+          <span className="faint agent-note">{a.note || "Not enough data yet"}</span>
         ) : (
           <>
             <span className={`num ${a.unit === "R" ? (v! > 0 ? "up" : v! < 0 ? "down" : "") : ""}`}>{shown}</span>
