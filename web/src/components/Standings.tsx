@@ -1,9 +1,11 @@
 import type { ReactNode } from "react";
+import { Logo } from "./Logo";
 import { Loading, Section } from "./Section";
 
 export type Standing = {
   key: string;
   name: string;
+  logo?: string; // team or provider whose mark goes before the name
   value: number; // what the ranking is by
   label: string; // the value, formatted
   detail: ReactNode; // the record under the name
@@ -35,6 +37,7 @@ export function Standings({ title, meta, rows, empty }: { title: string; meta?: 
               <div className="stand-rank">{i + 1}</div>
               <div className="stand-who">
                 <div className="stand-name">
+                  {r.logo !== undefined && <Logo of={r.logo} size={18} />}
                   {r.name}
                   {i === 0 && leads && <span className="stand-note">Leading</span>}
                   {r.note && <span className="stand-note">{r.note}</span>}

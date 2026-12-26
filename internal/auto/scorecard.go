@@ -41,6 +41,11 @@ type Scorecard struct {
 	Rounds    int         `json:"rounds"`
 	Since     time.Time   `json:"since"`
 	UpdatedAt time.Time   `json:"updated_at"`
+	// The committee's picks as paper trades: what following the committee
+	// would have made or lost.
+	CommitteeMoney   float64 `json:"committee_money"`
+	CommitteeSettled int     `json:"committee_settled"`
+	CommitteeWon     int     `json:"committee_won"`
 }
 
 // Scorecard builds the money cards. With owner false, real money is left out
@@ -118,6 +123,13 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 		if m > 0 {
 			c.Won++
 		}
+		if p.Winner {
+			sc.CommitteeMoney += m
+			sc.CommitteeSettled++
+			if m > 0 {
+				sc.CommitteeWon++
+			}
+		}
 		c.Total += m
 		if now.Sub(at) <= 7*24*time.Hour {
 			c.Week += m
@@ -189,6 +201,7 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 		c.Week, c.Month, c.Total, c.RealMoney = round(c.Week, 2), round(c.Month, 2), round(c.Total, 2), round(c.RealMoney, 2)
 		sc.Teams = append(sc.Teams, *c)
 	}
+	sc.CommitteeMoney = round(sc.CommitteeMoney, 2)
 	order := map[string]int{"team": 0, "chatgpt": 1, "benchmark": 2}
 	sort.Slice(sc.Teams, func(i, j int) bool {
 		a, b := sc.Teams[i], sc.Teams[j]

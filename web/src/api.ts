@@ -41,6 +41,7 @@ export type SeasonSummary = {
   paper_usd: number;
   other_usd: number;
   total_usd: number;
+  month: { provider: string; live_usd: number; paper_usd: number; other_usd: number }[];
 };
 
 export type Dashboard = {
