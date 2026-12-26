@@ -142,6 +142,9 @@ func agentNote(role string, a Agent, x *RoleStats) string {
 	case "discovery":
 		return "it proposed no trades that settled"
 	case "confirmation":
+		if x.Confirms+x.Adjusts+x.Rejects == 0 {
+			return fmt.Sprintf("no verdicts recorded from its %d calls yet (failed or unusable answers)", a.Calls)
+		}
 		if x.Adjusts+x.Rejects == 0 {
 			return fmt.Sprintf("it confirmed all %d ideas unchanged, so there is no difference to measure", x.Confirms)
 		}
