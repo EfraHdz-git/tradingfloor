@@ -21,7 +21,10 @@ const deviceCodeTTL = 10 * time.Minute
 func (a *Auth) OnPasskeyAdded(f func(ctx context.Context, userID, device string)) { a.passkeyAdded = f }
 
 func (a *Auth) deviceRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /devices", a.page)
+	// Devices lives in the app now, beside the other sections.
+	mux.HandleFunc("GET /devices", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/app/devices", http.StatusFound)
+	})
 	mux.HandleFunc("GET /add-device", a.page)
 	mux.HandleFunc("GET /api/devices", a.devicesList)
 	mux.HandleFunc("POST /api/devices/link", a.sameOrigin(a.deviceLink))
