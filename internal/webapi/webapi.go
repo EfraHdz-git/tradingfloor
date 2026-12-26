@@ -21,6 +21,7 @@ import (
 type Engine interface {
 	Scorecard(ctx context.Context, owner bool) (*auto.Scorecard, error)
 	TodayRealized(ctx context.Context) (float64, int, error)
+	RoundsRunning(ctx context.Context) (int, error)
 	Status(ctx context.Context, uid string) (*auto.StatusOut, error)
 	HumanBoard(ctx context.Context, uid string, since time.Time) (*auto.HumanBoard, error)
 }
@@ -96,6 +97,20 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/app/scorecard", a.scorecard)
 	mux.HandleFunc("GET /api/app/dashboard", a.dashboard)
 	mux.HandleFunc("GET /api/app/human", a.human)
+	mux.HandleFunc("GET /api/app/activity", a.activity)
+}
+
+// activity is public and carries a count only: how many rounds are running
+// now. The deploy reads it to wait for a quiet moment.
+func (a *API) activity(w http.ResponseWriter, r *http.Request) {
+	n, err := a.Engine.RoundsRunning(r.Context())
+	if err != nil {
+		http.Error(w, "activity unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]int{"rounds_running": n})
 }
 
 func (a *API) owner(r *http.Request) (*store.User, bool) {
