@@ -263,7 +263,7 @@ func run() error {
 	autopilot.Live = func(typ string, data map[string]any) {
 		liveHub.Publish(live.Event{Type: typ, Public: true, Data: data})
 	}
-	webAPI := &webapi.API{Engine: autopilot, Account: account, Hub: liveHub, Session: au.SessionUser}
+	webAPI := &webapi.API{Engine: autopilot, Account: account, Hub: liveHub, Session: au.SessionUser, SameOrigin: au.SameOrigin}
 	go account.Run(ctx)
 	go webAPI.Watch(ctx)
 	go func() {
@@ -275,6 +275,8 @@ func run() error {
 	}()
 	// Normal autopilot trades never ask; only a margin or daily-loss override needs the passkey.
 	tr.Handle(auto.OverrideAction, autopilot.ApproveOverride)
+	// The next season starts only with the owner's passkey.
+	tr.Handle(auto.NewSeasonAction, autopilot.ApproveNewSeason)
 	mcpSrv.SetAutopilot(autopilot)
 	// Analytics: evaluation data to BigQuery after every autopilot pass (on Cloud Run only).
 	var exporter *analytics.Exporter

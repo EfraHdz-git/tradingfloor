@@ -108,6 +108,24 @@ func (s *scripted) Generate(ctx context.Context, model, effort string, req ai.Re
 		return json.RawMessage(`{"summary":"gemini's breakout beat the short","findings":[],"recommendations":[{"action":"keep",
 			"team":"gemini","role":"discovery","detail":"","expected_effect":"","confidence":"low"}],"teams":[],
 			"sample_size_warning":"one round"}`), u, nil
+	case plannerSystem:
+		// one mixed team, one kept team, one with a model that doesn't exist
+		return json.RawMessage(`{"summary":"mix gemini discovery with claude confirmation","evidence_quality":"low",
+			"teams":[{"name":"mixed-1","discovery":{"provider":"google","model":"gemini-3.5-flash","effort":"low"},
+				"confirmation":{"provider":"anthropic","model":"claude-sonnet-5-5","effort":"medium"},
+				"judge":{"provider":"anthropic","model":"claude-haiku-5-5","effort":"low"},
+				"manager":{"provider":"google","model":"gemini-3.5-flash","effort":"low"},"rationale":"best per role"},
+			{"name":"openai","discovery":{"provider":"openai","model":"gpt-6.2-sol","effort":"low"},
+				"confirmation":{"provider":"openai","model":"gpt-6.2-sol","effort":"medium"},
+				"judge":{"provider":"openai","model":"gpt-6-luna","effort":"low"},
+				"manager":{"provider":"openai","model":"gpt-6.2-sol","effort":"low"},"rationale":"unchanged"},
+			{"name":"bad","discovery":{"provider":"google","model":"gemini-9","effort":"low"},
+				"confirmation":{"provider":"google","model":"gemini-3.5-flash","effort":"low"},
+				"judge":{"provider":"google","model":"gemini-3.5-flash","effort":"low"},
+				"manager":{"provider":"google","model":"gemini-3.5-flash","effort":"low"},"rationale":"x"}],
+			"committees":[{"provider":"anthropic","model":"claude-sonnet-5-5","effort":"medium"}],
+			"dropped":[{"team":"anthropic","reason":"no trades"}],"tests_next_season":["confirmer swap"],
+			"sample_size_warning":"one round"}`), u, nil
 	case candidateSystem:
 		return json.RawMessage(`{"decision":"CONFIRM","retry_after_minutes":0,"entry_min":0,"entry_max":0,"stop":0,"target":0,
 			"confidence":0.6,"reason":"pullback held"}`), u, nil

@@ -56,7 +56,10 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 		return nil, err
 	}
 	now := e.now().UTC()
-	all, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid})
+	// This season's standings: a new season starts from zero.
+	var season Season
+	_, _ = e.Store.Setting(ctx, uid, "autopilot_season", &season)
+	all, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, Season: season.Number})
 	if err != nil {
 		return nil, err
 	}
@@ -144,9 +147,15 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 			daily[p.Team][i] += m
 		}
 	}
-	rounds, err := e.Store.Rounds(ctx, uid, time.Time{}, "", 100000)
+	all2, err := e.Store.Rounds(ctx, uid, time.Time{}, "", 100000)
 	if err != nil {
 		return nil, err
+	}
+	var rounds []*store.Round
+	for _, r := range all2 {
+		if season.Number == 0 || r.Season == season.Number {
+			rounds = append(rounds, r)
+		}
 	}
 	sc.Rounds = len(rounds)
 	realDaily := map[string][]float64{}
