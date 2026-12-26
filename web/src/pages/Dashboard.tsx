@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Account, Dashboard, HttpError, LiveEvent, Position, ago, getJSON, money, useStream } from "../api";
 import PositionCard from "../components/PositionCard";
+import { CommitteeResults, RecentRounds, TeamResults, useScoreboard } from "../components/Rounds";
 import { Empty, Loading, PageHead, Section, Stat } from "../components/Section";
 
 type Status = "loading" | "signin" | "forbidden" | "error" | "ok";
@@ -14,6 +15,7 @@ export default function DashboardPage() {
   const [positions, setPositions] = useState<Position[]>([]);
   const [status, setStatus] = useState<Status>("loading");
   const [, tick] = useState(0);
+  const board = useScoreboard();
 
   const load = useCallback(() => {
     getJSON<Dashboard>("/api/app/dashboard")
@@ -96,6 +98,13 @@ export default function DashboardPage() {
             <Section title="Open trades">{note}</Section>
             <Section title="AI spend this month">{note}</Section>
           </div>
+          <div className="grid main">
+            <RecentRounds board={board} />
+            <div className="stack">
+              <TeamResults board={board} />
+              <CommitteeResults board={board} />
+            </div>
+          </div>
         </div>
       </main>
     );
@@ -172,6 +181,13 @@ export default function DashboardPage() {
               })
             )}
           </Section>
+        </div>
+        <div className="grid main">
+          <RecentRounds board={board} />
+          <div className="stack">
+              <TeamResults board={board} />
+              <CommitteeResults board={board} />
+            </div>
         </div>
       </div>
     </main>
