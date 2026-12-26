@@ -28,6 +28,9 @@ func (f *fakeEngine) Scorecard(_ context.Context, owner bool) (*auto.Scorecard, 
 func (f *fakeEngine) HumanBoard(context.Context, string, time.Time) (*auto.HumanBoard, error) {
 	return &auto.HumanBoard{}, nil
 }
+func (f *fakeEngine) SeasonSummary(context.Context, string) (*auto.SeasonSummary, error) {
+	return &auto.SeasonSummary{Season: 1, Rounds: 3}, nil
+}
 func (f *fakeEngine) RoundsRunning(context.Context) (int, error) {
 	return 2, nil
 }

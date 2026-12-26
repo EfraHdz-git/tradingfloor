@@ -31,7 +31,20 @@ export type Account = {
 
 export type Spend = { provider: string; configured: boolean; spent_this_month_usd: number; monthly_budget_usd: number };
 
+export type SeasonSummary = {
+  season: number;
+  started_at: string;
+  rounds: number;
+  rounds_running: number;
+  live_rounds: number;
+  live_usd: number;
+  paper_usd: number;
+  other_usd: number;
+  total_usd: number;
+};
+
 export type Dashboard = {
+  season?: SeasonSummary | null;
   account: Account;
   positions: Position[] | null;
   today: { realized?: number; trades?: number; error?: string };

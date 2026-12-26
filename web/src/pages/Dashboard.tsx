@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Account, Dashboard, HttpError, LiveEvent, Position, ago, getJSON, money, teamName, useStream } from "../api";
 import PositionCard from "../components/PositionCard";
-import { CommitteePanel, CommitteeResults, RecentRounds, TeamResults, useScoreboard } from "../components/Rounds";
+import { Board, CommitteePanel, CommitteeResults, RecentRounds, useScoreboard } from "../components/Rounds";
+import { Standing, Standings } from "../components/Standings";
 import { Empty, Loading, PageHead, Section, Stat } from "../components/Section";
 
 type Status = "loading" | "signin" | "forbidden" | "error" | "ok";
@@ -36,13 +37,22 @@ export default function DashboardPage() {
       </button>
     </div>
   );
+  const ok = typeof board === "object" && board !== null ? board : null;
   const paper = (
-    <div className="grid main">
-      <RecentRounds board={board} limit={20} />
-      <div className="stack">
-        <TeamResults board={board} />
-        <CommitteeResults board={board} />
-        <CommitteePanel board={board} />
+    <div className="stack">
+      <PaperSeason board={ok} season={d?.season ?? null} sc={sc} />
+      <Standings
+        title="Paper standings"
+        meta="Every team's ideas, traded on paper, in R"
+        rows={ok ? paperRows(ok, sc) : board === "error" ? [] : null}
+        empty={<Empty>Couldn't load the standings right now.</Empty>}
+      />
+      <div className="grid main">
+        <RecentRounds board={board} limit={16} />
+        <div className="stack top">
+          <CommitteeResults board={board} />
+          <CommitteePanel board={board} />
+        </div>
       </div>
     </div>
   );
@@ -130,12 +140,12 @@ export default function DashboardPage() {
               </div>
             </Section>
           )}
+          <Section title="Live standings">{note}</Section>
           <Section title="Account">{note}</Section>
           <div className="grid main">
             <Section title="Open trades">{note}</Section>
             <Section title="AI spend this month">{note}</Section>
           </div>
-          <Section title="Live results by team">{note}</Section>
         </div>
         )}
       </main>
@@ -163,6 +173,13 @@ export default function DashboardPage() {
         paper
       ) : (
       <div className="stack">
+        <LiveSeason d={d} sc={sc} board={ok} />
+        <Standings
+          title="Live standings"
+          meta="Real money from each team's live trades"
+          rows={sc ? liveRows(sc) : null}
+          empty={<Empty hint="A team shows here once one of its picks trades live.">No live trades yet.</Empty>}
+        />
         <Section title="Account" meta={ccy}>
           <div className="grid stats">
             <Stat label="Account value" value={money(acct.equity, ccy)} sub={`Balance ${money(acct.balance, ccy)}`} large />
@@ -218,7 +235,6 @@ export default function DashboardPage() {
             )}
           </Section>
         </div>
-        <LiveResults sc={sc} />
       </div>
       )}
     </main>
@@ -236,53 +252,108 @@ function progressOf(p: Position, price: number): number {
 type TeamMoney = { team: string; kind?: string; champion?: boolean; real_money?: number; real_trades?: number; real_won?: number; real_open?: number };
 type Scorecard = { currency: string; teams: TeamMoney[] | null };
 
-// Live results by team: real money from the round winners' trades.
-function LiveResults({ sc }: { sc: Scorecard | null }) {
-  if (!sc)
+const usd = (v: number | undefined) => (v === undefined ? "—" : `$${v.toFixed(2)}`);
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const fmtR = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}R`;
+const since = (iso?: string) => (iso ? `Since ${new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : undefined);
+
+function liveRows(sc: Scorecard): Standing[] {
+  return (sc.teams ?? [])
+    .filter((t) => t.kind !== "benchmark")
+    .map((t) => ({
+      key: t.team,
+      name: teamName(t.team),
+      value: t.real_money ?? 0,
+      label: money(t.real_money ?? 0, sc.currency, true),
+      detail:
+        (t.real_trades ?? 0) === 0 && (t.real_open ?? 0) === 0
+          ? "No live trades yet"
+          : `Won ${t.real_won ?? 0} of ${t.real_trades ?? 0} closed${(t.real_open ?? 0) > 0 ? ` · ${t.real_open} open now` : ""}`,
+      note: t.champion ? "Champion" : undefined,
+    }));
+}
+
+function paperRows(b: Board, sc: Scorecard | null): Standing[] {
+  const champ = sc?.teams?.find((t) => t.champion)?.team;
+  return b.teams.map((t) => ({
+    key: t.team,
+    name: teamName(t.team),
+    value: t.total_r,
+    label: fmtR(t.total_r),
+    detail: `${plural(t.closed_paper, "trade")} · ${t.closed_paper ? `${Math.round(t.win_rate_pct)}% won · ` : ""}${t.rounds_won} rounds won · AI ${usd(t.cost_usd)}`,
+    note: t.team === champ ? "Champion" : undefined,
+  }));
+}
+
+// The season at a glance on the live tab: round, who leads, the live result
+// and what the AI calls behind live trades cost.
+function LiveSeason({ d, sc, board }: { d: Dashboard; sc: Scorecard | null; board: Board | null }) {
+  const s = d.season;
+  const teams = (sc?.teams ?? []).filter((t) => t.kind !== "benchmark");
+  const top = [...teams].sort((a, b) => (b.real_money ?? 0) - (a.real_money ?? 0))[0];
+  const ccy = sc?.currency ?? "MXN";
+  const total = teams.reduce((n, t) => n + (t.real_money ?? 0), 0);
+  const closed = teams.reduce((n, t) => n + (t.real_trades ?? 0), 0);
+  const won = teams.reduce((n, t) => n + (t.real_won ?? 0), 0);
+  const num = s?.season || board?.season;
+  return (
+    <Section title={num ? `Season ${num}` : "Season"} meta={since(s?.started_at || board?.started)}>
+      <div className="grid stats">
+        <Stat
+          label="Round"
+          value={s ? s.rounds : "—"}
+          sub={`${d.rounds_today} today · ${s?.rounds_running ? `${s.rounds_running} running now` : "none running now"}`}
+          large
+        />
+        <Stat
+          label="Leading live"
+          value={top && (top.real_money ?? 0) > 0 ? teamName(top.team) : "No leader yet"}
+          sub={top && (top.real_money ?? 0) > 0 ? `${money(top.real_money, ccy, true)} from ${plural(top.real_trades ?? 0, "trade")}` : "Nobody is ahead on real money"}
+        />
+        <Stat label="Live result" value={money(total, ccy, true)} tone={total} sub={`Won ${won} of ${closed} closed trades`} />
+        <Stat
+          label="AI spend, live trading"
+          value={usd(s?.live_usd)}
+          sub={s ? `${s.live_rounds} rounds traded live · ${usd(s.total_usd)} all AI this season` : "Unavailable"}
+        />
+      </div>
+    </Section>
+  );
+}
+
+// The season at a glance on the paper tab.
+function PaperSeason({ board, season, sc }: { board: Board | null; season: Dashboard["season"] | null; sc: Scorecard | null }) {
+  if (!board)
     return (
-      <Section title="Live results by team">
+      <Section title="Season">
         <Loading />
       </Section>
     );
-  const teams = (sc.teams ?? []).filter((t) => t.kind !== "benchmark").sort((a, b) => (b.real_money ?? 0) - (a.real_money ?? 0));
-  const total = teams.reduce((s, t) => s + (t.real_money ?? 0), 0);
-  const trades = teams.reduce((s, t) => s + (t.real_trades ?? 0), 0);
+  const top = [...board.teams].sort((a, b) => b.total_r - a.total_r)[0];
+  const champ = sc?.teams?.find((t) => t.champion)?.team;
+  const ideas = board.teams.reduce((n, t) => n + (t.cost_usd ?? 0), 0);
+  const c = board.committee;
   return (
-    <Section title="Live results by team" meta={`${trades} closed · ${money(total, sc.currency, true)} in total`} flush>
-      {teams.length === 0 ? (
-        <div className="section-body">
-          <Empty hint="A team shows here once one of its picks trades live.">No live trades yet.</Empty>
-        </div>
-      ) : (
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Team</th>
-              <th className="r">Closed trades</th>
-              <th className="r">Won</th>
-              <th className="r">Open now</th>
-              <th className="r">Result</th>
-            </tr>
-          </thead>
-          <tbody>
-            {teams.map((t) => {
-              const m = t.real_money ?? 0;
-              return (
-                <tr key={t.team}>
-                  <td>
-                    {teamName(t.team)}
-                    {t.champion && <span className="faint"> · leading on paper</span>}
-                  </td>
-                  <td className="r num muted">{t.real_trades ?? 0}</td>
-                  <td className="r num muted">{t.real_won ?? 0}</td>
-                  <td className="r num muted">{t.real_open ?? 0}</td>
-                  <td className={`r num ${m > 0 ? "up" : m < 0 ? "down" : ""}`}>{money(m, sc.currency, true)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
+    <Section title={`Season ${season?.season || board.season}`} meta={since(season?.started_at || board.started)}>
+      <div className="grid stats">
+        <Stat label="Round" value={season ? season.rounds : board.rounds} sub={`${board.rounds} settled${c ? ` · ${c.settled_rounds} judged by the committee` : ""}`} large />
+        <Stat
+          label="Leading on paper"
+          value={top && top.total_r > 0 ? teamName(top.team) : "No leader yet"}
+          sub={top ? `${fmtR(top.total_r)} from ${plural(top.closed_paper, "trade")}${champ ? ` · champion ${teamName(champ)}` : ""}` : undefined}
+        />
+        <Stat
+          label="Committee picks"
+          value={c ? fmtR(c.committee_r) : "—"}
+          tone={c?.committee_r}
+          sub={c ? `Random pick ${fmtR(c.random_pick_r)} · best team ${fmtR(c.best_single_team_r)}` : undefined}
+        />
+        <Stat
+          label="AI spend, paper tests"
+          value={usd(season ? season.paper_usd : ideas)}
+          sub={season ? `Plus ${usd(season.other_usd)} scanning and reviews` : "Team ideas this season"}
+        />
+      </div>
     </Section>
   );
 }
