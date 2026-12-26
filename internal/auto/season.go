@@ -58,7 +58,7 @@ type Approver interface {
 type Season struct {
 	Number    int       `json:"number"`
 	StartedAt time.Time `json:"started_at"`
-	Seed      string    `json:"seed_champion"` // random pick, used until there is evidence
+	Seed      string    `json:"seed_champion"` // random pick; only the "follow the champion" comparison uses it while there is no champion
 }
 
 type Engine struct {
@@ -181,7 +181,7 @@ func (e *Engine) season(ctx context.Context, uid string, l Lineup) (Season, erro
 	}
 	if e.Pub != nil {
 		e.Pub.Publish(ctx, uid, events.Update{Kind: "season_started", Title: "TradingFloor season 1 started",
-			Text: fmt.Sprintf("Teams: %s. Seed champion (random, breaks committee ties until there is evidence): %s.",
+			Text: fmt.Sprintf("Teams: %s. Seed team (random, the comparison for following one team until a champion qualifies): %s.",
 				teamNames(l.Teams), s.Seed)})
 	}
 	return s, nil

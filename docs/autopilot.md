@@ -91,7 +91,11 @@ leaderboard leader and only breaks committee ties.
   the champion is the team whose ideas made the most money (paper, at the
   size the system would have traded) among teams with 30 or more
   closed trades (by money since 2026-12-22, the owner's decision; total R
-  before).
+  before). Since 2026-12-26 (the owner's decision) the champion must also be
+  making money: a team whose ideas are losing is never champion, and until a
+  team qualifies there is none (ties then stay with the committee's pick).
+  The seed is only used for the "follow the champion" comparison while there
+  is no champion.
 - **Judging the judge:** over settled rounds, the committee's picks are
   compared with a random pick (no trade included), with always following the
   champion, and with the best single team.

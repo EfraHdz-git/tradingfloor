@@ -60,7 +60,7 @@ CSP. It reads `/api/app/{me,scorecard,dashboard,human}` and listens to
   Every page reads the cache, so viewers don't add broker calls.
 - **Money:** each paper trade records what it would have risked at the Risk
   Engine's size; its money is R times that. The champion is the team whose
-  ideas made the most money (30+ trades).
+  ideas made the most money (30+ trades), only while that money is positive.
 
 ## Code map
 
