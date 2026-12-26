@@ -25,12 +25,6 @@ func (f *fakeEngine) Scorecard(_ context.Context, owner bool) (*auto.Scorecard, 
 	f.publicCalls++
 	return &auto.Scorecard{Teams: []auto.TeamMoney{{Team: "gemini", Total: -50}}}, nil
 }
-func (f *fakeEngine) FloorState(context.Context) (*auto.Floor, error) {
-	return &auto.Floor{Mode: "LIVE"}, nil
-}
-func (f *fakeEngine) Tickers(context.Context) ([]auto.Ticker, error) {
-	return []auto.Ticker{{Epic: "GOLD", Bid: 2650.5, ChangePct: 0.4}}, nil
-}
 func (f *fakeEngine) HumanBoard(context.Context, string, time.Time) (*auto.HumanBoard, error) {
 	return &auto.HumanBoard{}, nil
 }
@@ -118,60 +112,5 @@ func TestProgress(t *testing.T) {
 		if got := progress(p); got != c.want {
 			t.Fatalf("%s at %v: %v, want %v", c.dir, c.price, got, c.want)
 		}
-	}
-}
-
-func TestDemoRoundIsOwnerOnlyAndPrivate(t *testing.T) {
-	post := func(a *API, site string) *httptest.ResponseRecorder {
-		mux := http.NewServeMux()
-		a.Routes(mux)
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/api/app/demo?decision=WAIT&epic=SILVER", nil)
-		r.Header.Set("Sec-Fetch-Site", site)
-		mux.ServeHTTP(w, r)
-		return w
-	}
-	guest, _ := newAPI(&store.User{ID: "u2", Role: "member"})
-	if w := post(guest, "same-origin"); w.Code != http.StatusForbidden {
-		t.Fatalf("member started a test round: %d", w.Code)
-	}
-	owner, _ := newAPI(&store.User{ID: "u1", Role: "owner"})
-	if w := post(owner, "cross-site"); w.Code != http.StatusForbidden {
-		t.Fatalf("cross-site test round: %d", w.Code)
-	}
-	owner.Pace = 0.001
-	pub, c1 := owner.Hub.Subscribe(false)
-	defer c1()
-	own, c2 := owner.Hub.Subscribe(true)
-	defer c2()
-	if w := post(owner, "same-origin"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"decision":"WAIT"`) {
-		t.Fatalf("owner test round: %d %s", w.Code, w.Body.String())
-	}
-	var types []string
-	deadline := time.After(3 * time.Second)
-	for done := false; !done; {
-		select {
-		case e := <-own:
-			if e.Type == "account" {
-				continue
-			}
-			types = append(types, e.Type)
-			if e.Type == "round.decided" {
-				if d := e.Data.(map[string]any); d["decision"] != "WAIT" || d["demo"] != true {
-					t.Fatalf("decided %v", d)
-				}
-				done = true
-			}
-		case <-deadline:
-			t.Fatalf("test round didn't finish: %v", types)
-		}
-	}
-	if types[0] != "round.started" || len(types) < 10 {
-		t.Fatalf("events %v", types)
-	}
-	select {
-	case e := <-pub:
-		t.Fatalf("a public viewer saw the test round: %s", e.Type)
-	default:
 	}
 }

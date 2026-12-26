@@ -31,7 +31,7 @@ func TestAppRoutes(t *testing.T) {
 	Routes(mux, "https://tb.example")
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
-	for _, p := range []string{"/app", "/app/", "/app/leaderboard", "/app/floor"} {
+	for _, p := range []string{"/app", "/app/", "/app/leaderboard"} {
 		r, err := http.Get(ts.URL + p)
 		if err != nil || r.StatusCode != 200 || !strings.Contains(r.Header.Get("Content-Security-Policy"), "script-src 'self'") {
 			t.Fatalf("%s: %v %v", p, err, r)

@@ -1,4 +1,4 @@
-// Package site serves the web app (landing, floor, dashboard, leaderboard), the
+// Package site serves the web app (dashboard, leaderboard), the
 // older scoreboard and console pages, and the logo.
 package site
 
@@ -20,7 +20,7 @@ var files embed.FS
 var app embed.FS
 
 const appCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-	"connect-src 'self'; font-src 'self'; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+	"connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 // appRoutes serves the web app at /app: hashed assets cached for a year,
 // every other path gets index.html (the app routes in the browser).
@@ -38,7 +38,7 @@ func appRoutes(mux *http.ServeMux) {
 		w.Header().Set("Content-Security-Policy", appCSP)
 		rel := strings.TrimPrefix(path.Clean(r.URL.Path), "/app")
 		rel = strings.TrimPrefix(rel, "/")
-		if strings.HasPrefix(rel, "assets/") || strings.HasPrefix(rel, "fonts/") || strings.HasPrefix(rel, "floor/") {
+		if strings.HasPrefix(rel, "assets/") {
 			if dist == nil {
 				http.NotFound(w, r)
 				return
@@ -47,11 +47,7 @@ func appRoutes(mux *http.ServeMux) {
 				http.NotFound(w, r)
 				return
 			}
-			if strings.HasPrefix(rel, "assets/") {
-				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable") // hashed names
-			} else {
-				w.Header().Set("Cache-Control", "public, max-age=86400") // fonts and floor art keep their names
-			}
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable") // hashed names
 			http.ServeFileFS(w, r, dist, rel)
 			return
 		}
@@ -64,7 +60,7 @@ func appRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/", serve)
 }
 
-// Routes adds / (the landing, part of the web app), /app, /scoreboard,
+// Routes adds / (the web app: the dashboard), /app, /scoreboard,
 // /console and /assets/*.
 func Routes(mux *http.ServeMux, publicURL string) {
 	board, _ := files.ReadFile("scoreboard.html")

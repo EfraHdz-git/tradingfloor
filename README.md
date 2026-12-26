@@ -17,15 +17,12 @@ MCP, live at <https://tradingbud.codetrend.com>. It has two modes of use:
 
 ## Web
 
-- `/`: landing with a live floor preview and the teams' money.
-- `/app/floor`: the floor, a side-scrolling building each round travels
-  through (lookout, team tower, judges, committee, decision doors, trading
-  room, audit); every agent is a character. Public, no money.
-- `/app`: the owner's dashboard (passkey): the Capital.com account live,
-  open trades between stop and target, AI spend.
+- `/` and `/app`: the owner's dashboard (passkey): the Capital.com account
+  live, open trades between stop and target, AI spend. Signed out, it shows
+  the passkey sign-in, request access and the MCP address.
 - `/app/leaderboard`: real money (owner) and paper tests, in plain money.
 
-Built from `web/` (React, PixiJS) into the binary; data from `/api/app/*`
+Built from `web/` (React) into the binary; data from `/api/app/*`
 and a live event stream.
 
 ## Documentation

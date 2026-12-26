@@ -45,9 +45,9 @@ One Go binary (`cmd/tradingbud`) runs as two Cloud Run services:
 
 ## Web UI
 
-`web/` (React, TypeScript, PixiJS, built by Vite) is compiled by the Docker
+`web/` (React, TypeScript, built by Vite) is compiled by the Docker
 build and embedded in the binary; `/` and `/app/*` serve it with a strict
-CSP. It reads `/api/app/{me,scorecard,floor,dashboard}` and listens to
+CSP. It reads `/api/app/{me,scorecard,dashboard,human}` and listens to
 `/api/app/stream` (server-sent events).
 
 - **Live events** (`internal/live`): the store announces each domain event
@@ -83,7 +83,7 @@ CSP. It reads `/api/app/{me,scorecard,floor,dashboard}` and listens to
 | `internal/tracing` | OpenTelemetry spans to Cloud Trace (OTLP) |
 | `internal/watch`, `internal/events` | market watcher and MCP update events to ChatGPT |
 | `internal/live`, `internal/webapi` | live UI events, the cached account, the web API |
-| `web/` | the web app (landing, floor, dashboard, leaderboard) |
+| `web/` | the web app (dashboard, leaderboard) |
 
 ## Orchestration
 

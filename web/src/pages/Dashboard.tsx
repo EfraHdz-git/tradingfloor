@@ -58,6 +58,11 @@ export default function DashboardPage() {
         <div>
           <div className="mid" style={{ marginBottom: 18 }}>Your money, live</div>
           <a className="btn" href="/signin?next=/app">Unlock with passkey</a>
+          <div className="foot" style={{ justifyContent: "center", borderTop: 0, marginTop: 24 }}>
+            <a href="/request-access">Request access</a>
+            <span className="faint">·</span>
+            <span className="mono faint">{`${window.location.origin}/mcp`}</span>
+          </div>
         </div>
       </div>
     );
