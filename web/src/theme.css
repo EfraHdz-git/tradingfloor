@@ -180,6 +180,24 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .bar.split { display: flex; }
 .bar.split > span.rest { background: var(--faint); opacity: 0.45; }
 
+/* Leaderboard team cards */
+.grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .grid.two { grid-template-columns: 1fr; } }
+.team-card.lead { box-shadow: inset 2px 0 0 var(--accent); }
+.team-rank { font-size: 15px; font-weight: 600; color: var(--faint); min-width: 14px; font-variant-numeric: tabular-nums; }
+.team-card.lead .team-rank { color: var(--accent); }
+.team-top { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 24px; align-items: center; }
+.team-curve { min-width: 0; }
+.agents { margin-top: 8px; border: 1px solid var(--line-soft); border-radius: 6px; }
+.agent { display: grid; grid-template-columns: 150px minmax(0, 1fr) 130px; gap: 14px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+.agent:last-child { border-bottom: 0; }
+.agent .faint { font-size: 11.5px; }
+.agent-model { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.agent-model .mono { font-size: 12.5px; }
+.agent-value { text-align: right; }
+.agent-value .num { font-weight: 600; }
+.table tr.total td { border-top: 1px solid var(--line); font-weight: 600; }
+
 /* Devices */
 .qr { display: block; width: 232px; height: 232px; margin: 14px 0; background: #fff; border-radius: 6px; }
 .code-big { font-size: 28px; font-weight: 700; letter-spacing: 3px; margin-top: 6px; font-variant-numeric: tabular-nums; }

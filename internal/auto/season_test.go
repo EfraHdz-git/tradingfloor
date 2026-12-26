@@ -317,6 +317,19 @@ func TestRoundEndToEnd(t *testing.T) {
 	if lb.Champion != "" {
 		t.Fatalf("no team has 30 trades: there must be no champion, got %s", lb.Champion)
 	}
+	// The scorecard shows each team's agents with their models.
+	sc, err := e.Scorecard(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range sc.Teams {
+		if c.Team != "gemini" {
+			continue
+		}
+		if len(c.Agents) != 4 || c.Agents[0].Role != "discovery" || c.Agents[0].Model != "gemini-3.5-flash" || c.Agents[0].Calls == 0 {
+			t.Fatalf("gemini's agents: %+v", c.Agents)
+		}
+	}
 	if len(pub.ups) == 0 {
 		t.Fatal("no round announcement")
 	}

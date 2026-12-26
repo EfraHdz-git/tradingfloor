@@ -3,9 +3,11 @@ package auto
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"time"
 
+	"github.com/EfraHdz-git/tradingbud/internal/ai"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
 
@@ -31,7 +33,88 @@ type TeamMoney struct {
 	RealOpen   int       `json:"real_open,omitempty"`
 	RealCurve  []float64 `json:"real_curve,omitempty"` // cumulative realized money per day, last 30 days
 	Champion   bool      `json:"champion,omitempty"`
-	Curve      []float64 `json:"curve"` // cumulative would-be money per day, last 30 days
+	Curve      []float64 `json:"curve"`            // cumulative would-be money per day, last 30 days
+	Agents     []Agent   `json:"agents,omitempty"` // the team's roles now, with what each has added
+}
+
+// Agent is one role of a team: the model that plays it now and the evidence
+// of what it adds (from the season's per-role results).
+type Agent struct {
+	Role     string   `json:"role"` // discovery, confirmation, judge, manager
+	Provider string   `json:"provider"`
+	Model    string   `json:"model"`
+	Effort   string   `json:"effort"`
+	Calls    int      `json:"calls"`
+	CostUSD  float64  `json:"cost_usd"`
+	Measure  string   `json:"measure"`         // what Value is
+	Value    *float64 `json:"value,omitempty"` // in Unit
+	Unit     string   `json:"unit"`            // "R" or "corr"
+	Sample   int      `json:"sample"`          // settled cases behind Value
+	Detail   string   `json:"detail,omitempty"`
+}
+
+// agentsOf matches a team's current routes with their role results.
+func agentsOf(t Team, roles []RoleStats) []Agent {
+	find := func(role string, r ai.Route) *RoleStats {
+		var loose *RoleStats
+		for i := range roles {
+			x := &roles[i]
+			if x.Team != t.Name || x.Role != role || x.Model != r.Model {
+				continue
+			}
+			if x.Effort == r.Effort {
+				return x
+			}
+			loose = x
+		}
+		return loose
+	}
+	fp := func(v float64) *float64 { return &v }
+	var out []Agent
+	for _, rr := range []struct {
+		role string
+		r    ai.Route
+	}{{"discovery", t.Discovery}, {"confirmation", t.Confirmation}, {"judge", t.Judge}, {"manager", t.Manager}} {
+		a := Agent{Role: rr.role, Provider: rr.r.Provider, Model: rr.r.Model, Effort: rr.r.Effort, Unit: "R"}
+		x := find(rr.role, rr.r)
+		switch rr.role {
+		case "discovery":
+			a.Measure = "its own ideas, before confirmation"
+		case "confirmation":
+			a.Measure = "added by its confirmations, changes and rejections"
+		case "judge":
+			a.Measure, a.Unit = "how well its grades predicted results", "corr"
+		case "manager":
+			a.Measure = "added by managing, against leaving trades alone"
+		}
+		if x != nil {
+			a.Calls, a.CostUSD = x.Calls, round(x.CostUSD, 4)
+			switch rr.role {
+			case "discovery":
+				a.Sample = x.IdeasSettled
+				if x.IdeasSettled > 0 {
+					a.Value = fp(x.IdeasR)
+				}
+				a.Detail = fmt.Sprintf("proposes a trade in %.0f%% of rounds", x.TradeRatePct)
+			case "confirmation":
+				a.Sample = x.SettledComparison
+				if x.SettledComparison > 0 {
+					a.Value = fp(x.ValueR)
+				}
+				a.Detail = fmt.Sprintf("%d confirmed, %d adjusted, %d rejected", x.Confirms, x.Adjusts, x.Rejects)
+			case "judge":
+				a.Sample, a.Value = x.GradedSettled, x.ScoreOutcomeCorr
+			case "manager":
+				a.Sample = x.ManagedVsNo
+				if x.ManagedVsNo > 0 {
+					a.Value = fp(x.ValueR)
+				}
+				a.Detail = fmt.Sprintf("%d reviews, %d stop moves, %d closes", x.Reviews, x.StopMoves, x.Closes)
+			}
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // Scorecard is every team's card.
@@ -211,6 +294,23 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 		sc.Teams = append(sc.Teams, *c)
 	}
 	sc.CommitteeMoney = round(sc.CommitteeMoney, 2)
+	// Each team's agents (not the retired teams: they no longer play).
+	var roles []RoleStats
+	if lb, err := e.Board(ctx, uid, season); err == nil {
+		roles = lb.Roles
+	}
+	lineup := map[string]Team{}
+	for _, t := range loadLineup(ctx, e.Store, uid).Teams { // the playing teams
+		lineup[t.Name] = t
+	}
+	l := loadLineup(ctx, e.Store, uid)
+	for i := range sc.Teams {
+		if t, ok := lineup[sc.Teams[i].Team]; ok {
+			sc.Teams[i].Agents = agentsOf(t, roles)
+		} else if sc.Teams[i].Team == ChatGPTTeam {
+			sc.Teams[i].Agents = chatgptAgents(l, roles)
+		}
+	}
 	order := map[string]int{"team": 0, "chatgpt": 1, "benchmark": 2}
 	sort.Slice(sc.Teams, func(i, j int) bool {
 		a, b := sc.Teams[i], sc.Teams[j]
@@ -277,4 +377,27 @@ func (e *Engine) BackfillPaperRisk(ctx context.Context) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// chatgptAgents: ChatGPT's setups come from the chat; the rotating
+// confirmers (other providers) check them.
+func chatgptAgents(l Lineup, roles []RoleStats) []Agent {
+	out := []Agent{{Role: "discovery", Provider: "openai", Model: "ChatGPT, in the chat", Unit: "R",
+		Measure: "its setups, submitted from the chat"}}
+	for _, r := range l.ChatGPTConfirmers {
+		a := Agent{Role: "confirmation", Provider: r.Provider, Model: r.Model, Effort: r.Effort, Unit: "R",
+			Measure: "added by its confirmations, changes and rejections"}
+		for _, x := range roles {
+			if x.Team == ChatGPTTeam && x.Role == "confirmation" && x.Model == r.Model {
+				a.Calls, a.CostUSD, a.Sample = x.Calls, round(x.CostUSD, 4), x.SettledComparison
+				if x.SettledComparison > 0 {
+					v := x.ValueR
+					a.Value = &v
+				}
+				a.Detail = fmt.Sprintf("%d confirmed, %d adjusted, %d rejected", x.Confirms, x.Adjusts, x.Rejects)
+			}
+		}
+		out = append(out, a)
+	}
+	return out
 }
