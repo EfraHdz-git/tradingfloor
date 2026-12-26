@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Account, Dashboard, HttpError, LiveEvent, Position, ago, getJSON, money, useStream } from "../api";
+import { useSearchParams } from "react-router-dom";
+import { Account, Dashboard, HttpError, LiveEvent, Position, ago, getJSON, money, teamName, useStream } from "../api";
 import PositionCard from "../components/PositionCard";
-import { CommitteeResults, RecentRounds, TeamResults, useScoreboard } from "../components/Rounds";
+import { CommitteePanel, CommitteeResults, RecentRounds, TeamResults, useScoreboard } from "../components/Rounds";
 import { Empty, Loading, PageHead, Section, Stat } from "../components/Section";
 
 type Status = "loading" | "signin" | "forbidden" | "error" | "ok";
@@ -16,6 +17,35 @@ export default function DashboardPage() {
   const [status, setStatus] = useState<Status>("loading");
   const [, tick] = useState(0);
   const board = useScoreboard();
+  const [params, setParams] = useSearchParams();
+  const [sc, setSc] = useState<Scorecard | null>(null);
+  const loadSc = useCallback(() => {
+    getJSON<Scorecard>("/api/app/scorecard").then(setSc).catch(() => setSc(null));
+  }, []);
+  useEffect(loadSc, [loadSc]);
+  // Signed out, the paper results are what there is to see.
+  const view = params.get("view") ?? (status === "signin" || status === "forbidden" ? "paper" : "live");
+  const setView = (v: string) => setParams(v === "live" ? { view: "live" } : { view: v }, { replace: true });
+  const tabs = (
+    <div className="tabs">
+      <button className={view === "live" ? "on" : ""} onClick={() => setView("live")}>
+        Live trading
+      </button>
+      <button className={view === "paper" ? "on" : ""} onClick={() => setView("paper")}>
+        Paper tests
+      </button>
+    </div>
+  );
+  const paper = (
+    <div className="grid main">
+      <RecentRounds board={board} limit={20} />
+      <div className="stack">
+        <TeamResults board={board} />
+        <CommitteeResults board={board} />
+        <CommitteePanel board={board} />
+      </div>
+    </div>
+  );
 
   const load = useCallback(() => {
     getJSON<Dashboard>("/api/app/dashboard")
@@ -55,10 +85,13 @@ export default function DashboardPage() {
         });
       });
     }
-    if (e.type === "position.opened" || e.type === "position.closed") load();
+    if (e.type === "position.opened" || e.type === "position.closed") {
+      load();
+      loadSc();
+    }
   });
 
-  const sub = "Your Capital.com account, open trades and AI spend, as they happen.";
+  const sub = "Live trading on your Capital.com account, and the paper tests of every idea.";
   if (status !== "ok" || !d || !acct) {
     const meta = status === "signin" ? "Signed out" : status === "forbidden" ? "No access" : status === "error" ? "Unavailable" : "Loading";
     const note =
@@ -73,7 +106,11 @@ export default function DashboardPage() {
       );
     return (
       <main className="page">
-        <PageHead title="Dashboard" sub={sub} meta={meta} />
+        <PageHead title="Dashboard" sub={sub} meta={view === "paper" ? "Paper tests, settled rounds" : meta} />
+        {tabs}
+        {view === "paper" ? (
+          paper
+        ) : (
         <div className="stack">
           {status === "signin" && (
             <Section title="Sign in">
@@ -98,14 +135,9 @@ export default function DashboardPage() {
             <Section title="Open trades">{note}</Section>
             <Section title="AI spend this month">{note}</Section>
           </div>
-          <div className="grid main">
-            <RecentRounds board={board} />
-            <div className="stack">
-              <TeamResults board={board} />
-              <CommitteeResults board={board} />
-            </div>
-          </div>
+          <Section title="Live results by team">{note}</Section>
         </div>
+        )}
       </main>
     );
   }
@@ -125,7 +157,11 @@ export default function DashboardPage() {
   );
   return (
     <main className="page">
-      <PageHead title="Dashboard" sub={sub} meta={meta} />
+      <PageHead title="Dashboard" sub={sub} meta={view === "paper" ? "Paper tests, settled rounds" : meta} />
+      {tabs}
+      {view === "paper" ? (
+        paper
+      ) : (
       <div className="stack">
         <Section title="Account" meta={ccy}>
           <div className="grid stats">
@@ -182,14 +218,9 @@ export default function DashboardPage() {
             )}
           </Section>
         </div>
-        <div className="grid main">
-          <RecentRounds board={board} />
-          <div className="stack">
-              <TeamResults board={board} />
-              <CommitteeResults board={board} />
-            </div>
-        </div>
+        <LiveResults sc={sc} />
       </div>
+      )}
     </main>
   );
 }
@@ -200,4 +231,58 @@ function progressOf(p: Position, price: number): number {
   if (move >= 0 && p.target !== undefined && (p.target - p.entry) * sign > 0) return Math.min(1, move / ((p.target - p.entry) * sign));
   if (move < 0 && p.stop !== undefined && (p.entry - p.stop) * sign > 0) return Math.max(-1, move / ((p.entry - p.stop) * sign));
   return 0;
+}
+
+type TeamMoney = { team: string; kind?: string; champion?: boolean; real_money?: number; real_trades?: number; real_won?: number; real_open?: number };
+type Scorecard = { currency: string; teams: TeamMoney[] | null };
+
+// Live results by team: real money from the round winners' trades.
+function LiveResults({ sc }: { sc: Scorecard | null }) {
+  if (!sc)
+    return (
+      <Section title="Live results by team">
+        <Loading />
+      </Section>
+    );
+  const teams = (sc.teams ?? []).filter((t) => t.kind !== "benchmark").sort((a, b) => (b.real_money ?? 0) - (a.real_money ?? 0));
+  const total = teams.reduce((s, t) => s + (t.real_money ?? 0), 0);
+  const trades = teams.reduce((s, t) => s + (t.real_trades ?? 0), 0);
+  return (
+    <Section title="Live results by team" meta={`${trades} closed · ${money(total, sc.currency, true)} in total`} flush>
+      {teams.length === 0 ? (
+        <div className="section-body">
+          <Empty hint="A team shows here once one of its picks trades live.">No live trades yet.</Empty>
+        </div>
+      ) : (
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Team</th>
+              <th className="r">Closed trades</th>
+              <th className="r">Won</th>
+              <th className="r">Open now</th>
+              <th className="r">Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {teams.map((t) => {
+              const m = t.real_money ?? 0;
+              return (
+                <tr key={t.team}>
+                  <td>
+                    {teamName(t.team)}
+                    {t.champion && <span className="faint"> · leading on paper</span>}
+                  </td>
+                  <td className="r num muted">{t.real_trades ?? 0}</td>
+                  <td className="r num muted">{t.real_won ?? 0}</td>
+                  <td className="r num muted">{t.real_open ?? 0}</td>
+                  <td className={`r num ${m > 0 ? "up" : m < 0 ? "down" : ""}`}>{money(m, sc.currency, true)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </Section>
+  );
 }

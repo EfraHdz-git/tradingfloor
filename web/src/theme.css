@@ -145,6 +145,10 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .table td.r, .table th.r { text-align: right; }
 .table tbody tr:hover td { background: rgba(255, 255, 255, 0.015); }
 .nowrap { white-space: nowrap; }
+.table.tight th, .table.tight td { padding-left: 10px; padding-right: 10px; }
+.table.tight th:first-child, .table.tight td:first-child { padding-left: 18px; }
+.table.tight th:last-child, .table.tight td:last-child { padding-right: 18px; }
+.stack.top { align-content: start; }
 .scroll-x { overflow-x: auto; }
 
 /* Devices */
