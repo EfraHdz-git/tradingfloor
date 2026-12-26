@@ -6,7 +6,8 @@ import { Empty, Loading, Section } from "./Section";
 // paper results, in R (multiples of the risk at the initial stop).
 type Round = { date: string; market: string; trigger: string; winner?: string; teams: Record<string, string> };
 type Team = { team: string; rounds_won: number; closed_paper: number; total_r: number; win_rate_pct: number; abstentions: number };
-type Committee = { settled_rounds: number; picks: number; committee_r: number; random_pick_r: number; follow_champion_r: number; best_single_team_r: number };
+type Panel = { provider: string; model: string; rounds_it_decided: number; picks_r: number; no_trade_picks: number };
+type Committee = { panel?: Panel[]; settled_rounds: number; picks: number; committee_r: number; random_pick_r: number; follow_champion_r: number; best_single_team_r: number };
 type Board = { recent_rounds: Round[]; teams: Team[]; rounds: number; updated_at: string; committee?: Committee };
 
 const COLS = ["anthropic", "openai", "gemini", "baseline-rule"];
@@ -64,7 +65,7 @@ export function RecentRounds({ board, limit = 12 }: { board: ReturnType<typeof u
         </div>
       ) : (
         <div className="scroll-x">
-          <table className="table">
+          <table className="table tight">
             <thead>
               <tr>
                 <th>Date</th>
@@ -154,6 +155,44 @@ export function CommitteeResults({ board }: { board: ReturnType<typeof useScoreb
           {r(v)}
         </div>
       ))}
+    </Section>
+  );
+}
+
+// The models on the committee panel: how many rounds each one decided and
+// what its picks made.
+export function CommitteePanel({ board }: { board: ReturnType<typeof useScoreboard> }) {
+  if (board === null || board === "error" || !board.committee?.panel?.length)
+    return (
+      <Section title="Committee panel">
+        {board === null ? <Loading /> : <Empty>No panel results yet.</Empty>}
+      </Section>
+    );
+  return (
+    <Section title="Committee panel" meta="Rounds decided, picks in R" flush>
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Model</th>
+            <th className="r">Decided</th>
+            <th className="r">Picks</th>
+          </tr>
+        </thead>
+        <tbody>
+          {board.committee.panel.map((m) => (
+            <tr key={m.provider + m.model}>
+              <td>
+                {teamName(m.provider)}
+                <div className="faint mono" style={{ fontSize: 12 }}>
+                  {m.model}
+                </div>
+              </td>
+              <td className="r num muted">{m.rounds_it_decided}</td>
+              <td className="r">{r(m.picks_r)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </Section>
   );
 }

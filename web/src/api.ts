@@ -101,6 +101,6 @@ export const teamColor = (t: string) =>
   "var(--benchmark)";
 
 export const teamName = (t: string) =>
-  ({ gemini: "Gemini", openai: "OpenAI", anthropic: "Anthropic", chatgpt: "ChatGPT", manual: "You",
+  ({ gemini: "Gemini", google: "Google", openai: "OpenAI", anthropic: "Anthropic", chatgpt: "ChatGPT", manual: "You",
     "baseline-rule": "Simple rule", "baseline-random": "Coin flip", "baseline-rule+check": "Rule + AI check",
     "baseline-rule+manager": "Rule + AI manager" } as Record<string, string>)[t] ?? t;
