@@ -108,7 +108,7 @@ func agentsOf(t Team, roles []RoleStats) []Agent {
 				if x.SettledComparison > 0 {
 					a.Value = fp(x.ValueR)
 				}
-				a.Detail = fmt.Sprintf("%d confirmed, %d adjusted, %d rejected", x.Confirms, x.Adjusts, x.Rejects)
+				a.Detail = verdictMix(*x)
 			case "judge":
 				a.Sample, a.Value = x.GradedSettled, x.ScoreOutcomeCorr
 			case "manager":
@@ -127,6 +127,15 @@ func agentsOf(t Team, roles []RoleStats) []Agent {
 	return out
 }
 
+// verdictMix is a confirmer's answers, e.g. "5 confirmed, 2 adjusted, 1 waited".
+func verdictMix(x RoleStats) string {
+	s := fmt.Sprintf("%d confirmed, %d adjusted, %d rejected", x.Confirms, x.Adjusts, x.Rejects)
+	if x.Waits > 0 {
+		s += fmt.Sprintf(", %d waited for the entry", x.Waits)
+	}
+	return s
+}
+
 // agentNote says why an agent has no measured value yet.
 func agentNote(role string, a Agent, x *RoleStats) string {
 	if x == nil || a.Calls == 0 {
@@ -142,8 +151,11 @@ func agentNote(role string, a Agent, x *RoleStats) string {
 	case "discovery":
 		return "it proposed no trades that settled"
 	case "confirmation":
-		if x.Confirms+x.Adjusts+x.Rejects == 0 {
+		if x.Confirms+x.Adjusts+x.Rejects+x.Waits == 0 {
 			return fmt.Sprintf("no verdicts recorded from its %d calls yet (failed or unusable answers)", a.Calls)
+		}
+		if x.Waits > 0 && x.Confirms+x.Adjusts+x.Rejects == 0 {
+			return fmt.Sprintf("it answered WAIT (entry not ready) on all %d ideas; a wait is not measured against entering at once", x.Waits)
 		}
 		if x.Adjusts+x.Rejects == 0 {
 			return fmt.Sprintf("it confirmed all %d ideas unchanged, so there is no difference to measure", x.Confirms)
@@ -434,7 +446,7 @@ func chatgptAgents(l Lineup, roles []RoleStats) []Agent {
 					v := x.ValueR
 					a.Value = &v
 				}
-				a.Detail = fmt.Sprintf("%d confirmed, %d adjusted, %d rejected", x.Confirms, x.Adjusts, x.Rejects)
+				a.Detail = verdictMix(x)
 			}
 		}
 		if a.Value == nil {

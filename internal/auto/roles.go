@@ -46,6 +46,7 @@ type RoleStats struct {
 	Confirms          int     `json:"confirms,omitempty"`
 	Adjusts           int     `json:"adjusts,omitempty"`
 	Rejects           int     `json:"rejects,omitempty"`
+	Waits             int     `json:"waits,omitempty"` // valid idea, entry not ready yet
 	ValueR            float64 `json:"value_added_r,omitempty"`
 	CorrectRejectPct  float64 `json:"correct_reject_pct,omitempty"`
 	SettledComparison int     `json:"settled_comparisons,omitempty"`
@@ -130,6 +131,8 @@ func (e *Engine) roleStats(ctx context.Context, uid string, s Season, props []*s
 					a.Adjusts++
 				case "REJECT":
 					a.Rejects++
+				case "WAIT":
+					a.Waits++
 				}
 			}
 			if d.Role == "manager" {
