@@ -28,6 +28,9 @@ func (f *fakeEngine) Scorecard(_ context.Context, owner bool) (*auto.Scorecard, 
 func (f *fakeEngine) HumanBoard(context.Context, string, time.Time) (*auto.HumanBoard, error) {
 	return &auto.HumanBoard{}, nil
 }
+func (f *fakeEngine) RoundsRunning(context.Context) (int, error) {
+	return 2, nil
+}
 func (f *fakeEngine) TodayRealized(context.Context) (float64, int, error) {
 	return 42, 1, nil
 }
@@ -112,5 +115,16 @@ func TestProgress(t *testing.T) {
 		if got := progress(p); got != c.want {
 			t.Fatalf("%s at %v: %v, want %v", c.dir, c.price, got, c.want)
 		}
+	}
+}
+
+func TestActivityIsPublicAndACountOnly(t *testing.T) {
+	a, _ := newAPI(nil)
+	mux := http.NewServeMux()
+	a.Routes(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/app/activity", nil))
+	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"rounds_running":2}` {
+		t.Fatalf("activity %d %s", w.Code, w.Body.String())
 	}
 }
