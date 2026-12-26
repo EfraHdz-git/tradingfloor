@@ -4,6 +4,7 @@ import { Account, Dashboard, HttpError, LiveEvent, Position, ago, getJSON, money
 import PositionCard from "../components/PositionCard";
 import { Board, CommitteePanel, CommitteeResults, RecentRounds, useScoreboard } from "../components/Rounds";
 import { Standing, Standings } from "../components/Standings";
+import { Named } from "../components/Logo";
 import { Empty, Loading, PageHead, Section, Stat } from "../components/Section";
 
 type Status = "loading" | "signin" | "forbidden" | "error" | "ok";
@@ -43,13 +44,14 @@ export default function DashboardPage() {
       <PaperSeason board={ok} season={d?.season ?? null} sc={sc} />
       <Standings
         title="Paper standings"
-        meta="Every team's ideas, traded on paper, in R"
-        rows={ok ? paperRows(ok, sc) : board === "error" ? [] : null}
+        meta="What each team's ideas would have made, at the size the system trades"
+        rows={sc ? paperRows(ok, sc) : board === "error" ? [] : null}
         empty={<Empty>Couldn't load the standings right now.</Empty>}
       />
       <div className="grid main">
         <RecentRounds board={board} limit={16} />
         <div className="stack top">
+          <MonthSpend d={d} part="paper" />
           <CommitteeResults board={board} />
           <CommitteePanel board={board} />
         </div>
@@ -144,7 +146,7 @@ export default function DashboardPage() {
           <Section title="Account">{note}</Section>
           <div className="grid main">
             <Section title="Open trades">{note}</Section>
-            <Section title="AI spend this month">{note}</Section>
+            <Section title="AI spend this month, live trading">{note}</Section>
           </div>
         </div>
         )}
@@ -154,8 +156,6 @@ export default function DashboardPage() {
 
   const ccy = acct.currency || "MXN";
   const marginPct = acct.equity > 0 ? (100 * acct.margin_used) / acct.equity : 0;
-  const spend = d.ai_spend.filter((s) => s.configured);
-  const spent = spend.reduce((t, s) => t + s.spent_this_month_usd, 0);
   const meta = (
     <>
       {d.mode === "LIVE" ? "Live trading" : d.mode === "PAPER" ? "Paper trading" : d.mode}
@@ -212,28 +212,7 @@ export default function DashboardPage() {
               positions.map((p) => <PositionCard key={p.deal_id} p={p} currency={ccy} />)
             )}
           </Section>
-          <Section title="AI spend this month" meta={spend.length ? `$${spent.toFixed(2)} in total` : undefined}>
-            {spend.length === 0 ? (
-              <Empty>No AI providers configured.</Empty>
-            ) : (
-              spend.map((s) => {
-                const pct = s.monthly_budget_usd > 0 ? (100 * s.spent_this_month_usd) / s.monthly_budget_usd : 0;
-                return (
-                  <div key={s.provider} className="row" style={{ display: "block" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}>
-                      <span style={{ textTransform: "capitalize" }}>{s.provider}</span>
-                      <span className="num muted">
-                        ${s.spent_this_month_usd.toFixed(2)} <span className="faint">of ${s.monthly_budget_usd.toFixed(0)}</span>
-                      </span>
-                    </div>
-                    <div className="bar">
-                      <span className={pct > 85 ? "hot" : ""} style={{ width: `${Math.min(100, pct)}%` }} />
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </Section>
+          <MonthSpend d={d} part="live" />
         </div>
       </div>
       )}
@@ -249,13 +228,13 @@ function progressOf(p: Position, price: number): number {
   return 0;
 }
 
-type TeamMoney = { team: string; kind?: string; champion?: boolean; real_money?: number; real_trades?: number; real_won?: number; real_open?: number };
-type Scorecard = { currency: string; teams: TeamMoney[] | null };
+type TeamMoney = { team: string; kind?: string; champion?: boolean; total?: number; settled?: number; won?: number; real_money?: number; real_trades?: number; real_won?: number; real_open?: number };
+type Scorecard = { currency: string; teams: TeamMoney[] | null; committee_money?: number; committee_settled?: number; committee_won?: number };
 
 const usd = (v: number | undefined) => (v === undefined ? "—" : `$${v.toFixed(2)}`);
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const fmtR = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}R`;
-const since = (iso?: string) => (iso ? `Since ${new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : undefined);
+const since = (iso?: string) => (iso ? `No end date set · since ${new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}` : undefined);
 
 function liveRows(sc: Scorecard): Standing[] {
   return (sc.teams ?? [])
@@ -263,6 +242,7 @@ function liveRows(sc: Scorecard): Standing[] {
     .map((t) => ({
       key: t.team,
       name: teamName(t.team),
+      logo: t.team,
       value: t.real_money ?? 0,
       label: money(t.real_money ?? 0, sc.currency, true),
       detail:
@@ -273,16 +253,27 @@ function liveRows(sc: Scorecard): Standing[] {
     }));
 }
 
-function paperRows(b: Board, sc: Scorecard | null): Standing[] {
-  const champ = sc?.teams?.find((t) => t.champion)?.team;
-  return b.teams.map((t) => ({
-    key: t.team,
-    name: teamName(t.team),
-    value: t.total_r,
-    label: fmtR(t.total_r),
-    detail: `${plural(t.closed_paper, "trade")} · ${t.closed_paper ? `${Math.round(t.win_rate_pct)}% won · ` : ""}${t.rounds_won} rounds won · AI ${usd(t.cost_usd)}`,
-    note: t.team === champ ? "Champion" : undefined,
-  }));
+function paperRows(b: Board | null, sc: Scorecard): Standing[] {
+  return (sc.teams ?? [])
+    .filter((t) => t.kind !== "benchmark")
+    .map((t) => {
+      const r = b?.teams.find((x) => x.team === t.team);
+      const parts = [
+        `Won ${t.won ?? 0} of ${plural(t.settled ?? 0, "trade")}`,
+        r ? fmtR(r.total_r) : "",
+        r ? `${r.rounds_won} rounds won` : "",
+        r ? `AI ${usd(r.cost_usd)}` : "",
+      ].filter(Boolean);
+      return {
+        key: t.team,
+        name: teamName(t.team),
+        logo: t.team,
+        value: t.total ?? 0,
+        label: money(t.total ?? 0, sc.currency, true),
+        detail: parts.join(" · "),
+        note: t.champion ? "Champion" : undefined,
+      };
+    });
 }
 
 // The season at a glance on the live tab: round, who leads, the live result
@@ -307,7 +298,7 @@ function LiveSeason({ d, sc, board }: { d: Dashboard; sc: Scorecard | null; boar
         />
         <Stat
           label="Leading live"
-          value={top && (top.real_money ?? 0) > 0 ? teamName(top.team) : "No leader yet"}
+          value={top && (top.real_money ?? 0) > 0 ? <Named of={top.team} size={20}>{teamName(top.team)}</Named> : "No leader yet"}
           sub={top && (top.real_money ?? 0) > 0 ? `${money(top.real_money, ccy, true)} from ${plural(top.real_trades ?? 0, "trade")}` : "Nobody is ahead on real money"}
         />
         <Stat label="Live result" value={money(total, ccy, true)} tone={total} sub={`Won ${won} of ${closed} closed trades`} />
@@ -321,39 +312,96 @@ function LiveSeason({ d, sc, board }: { d: Dashboard; sc: Scorecard | null; boar
   );
 }
 
-// The season at a glance on the paper tab.
+// The season at a glance on the paper tab, in money: what the ideas would
+// have made at the size the system trades (R, the risk multiple, beside it).
 function PaperSeason({ board, season, sc }: { board: Board | null; season: Dashboard["season"] | null; sc: Scorecard | null }) {
-  if (!board)
+  if (!board || !sc)
     return (
       <Section title="Season">
         <Loading />
       </Section>
     );
-  const top = [...board.teams].sort((a, b) => b.total_r - a.total_r)[0];
-  const champ = sc?.teams?.find((t) => t.champion)?.team;
+  const ccy = sc.currency;
+  const teams = (sc.teams ?? []).filter((t) => t.kind !== "benchmark");
+  const top = [...teams].sort((a, b) => (b.total ?? 0) - (a.total ?? 0))[0];
+  const champ = teams.find((t) => t.champion)?.team;
   const ideas = board.teams.reduce((n, t) => n + (t.cost_usd ?? 0), 0);
   const c = board.committee;
+  const cm = sc.committee_money ?? 0;
   return (
     <Section title={`Season ${season?.season || board.season}`} meta={since(season?.started_at || board.started)}>
       <div className="grid stats">
-        <Stat label="Round" value={season ? season.rounds : board.rounds} sub={`${board.rounds} settled${c ? ` · ${c.settled_rounds} judged by the committee` : ""}`} large />
+        <Stat label="Round" value={season ? season.rounds : board.rounds} sub={`${board.rounds} settled`} large />
         <Stat
           label="Leading on paper"
-          value={top && top.total_r > 0 ? teamName(top.team) : "No leader yet"}
-          sub={top ? `${fmtR(top.total_r)} from ${plural(top.closed_paper, "trade")}${champ ? ` · champion ${teamName(champ)}` : ""}` : undefined}
+          value={top && (top.total ?? 0) > 0 ? <Named of={top.team} size={20}>{teamName(top.team)}</Named> : "No leader yet"}
+          sub={top ? `${money(top.total ?? 0, ccy, true)} from ${plural(top.settled ?? 0, "trade")}${champ ? ` · champion ${teamName(champ)}` : ""}` : undefined}
         />
         <Stat
-          label="Committee picks"
-          value={c ? fmtR(c.committee_r) : "—"}
-          tone={c?.committee_r}
-          sub={c ? `Random pick ${fmtR(c.random_pick_r)} · best team ${fmtR(c.best_single_team_r)}` : undefined}
+          label="Following the committee"
+          value={money(cm, ccy, true)}
+          tone={cm}
+          sub={`Won ${sc.committee_won ?? 0} of ${plural(sc.committee_settled ?? 0, "pick")}${c ? ` · ${fmtR(c.committee_r)}` : ""}`}
         />
         <Stat
           label="AI spend, paper tests"
           value={usd(season ? season.paper_usd : ideas)}
-          sub={season ? `Plus ${usd(season.other_usd)} scanning and reviews` : "Team ideas this season"}
+          sub={season ? `This season · plus ${usd(season.other_usd)} scanning and reviews` : "Team ideas this season"}
         />
       </div>
+    </Section>
+  );
+}
+
+// This month's AI spend for one side, per provider. The bar is the
+// provider's monthly budget: this side's share, then everything else.
+function MonthSpend({ d, part }: { d: Dashboard | null; part: "live" | "paper" }) {
+  const title = part === "live" ? "AI spend this month, live trading" : "AI spend this month, paper tests";
+  if (!d || !d.season)
+    return (
+      <Section title={title}>
+        <Empty hint="Only the account owner sees AI spend.">Available after sign-in.</Empty>
+      </Section>
+    );
+  const split = d.season.month ?? [];
+  const rows = d.ai_spend
+    .filter((b) => b.configured)
+    .map((b) => {
+      const m = split.find((x) => x.provider === b.provider);
+      const v = (part === "live" ? m?.live_usd : m?.paper_usd) ?? 0;
+      return { b, m, v };
+    });
+  const total = rows.reduce((n, r) => n + r.v, 0);
+  const scanning = split.reduce((n, m) => n + m.other_usd, 0);
+  return (
+    <Section title={title} meta={`${usd(total)} in total`}>
+      {rows.map(({ b, m, v }) => {
+        const budget = b.monthly_budget_usd;
+        const mine = budget > 0 ? (100 * v) / budget : 0;
+        const rest = budget > 0 ? (100 * Math.max(0, b.spent_this_month_usd - v)) / budget : 0;
+        return (
+          <div key={b.provider} className="row" style={{ display: "block" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <Named of={b.provider}>{teamName(b.provider)}</Named>
+              <span className="num">{usd(v)}</span>
+            </div>
+            <div className="bar split">
+              <span className={mine + rest > 85 ? "hot" : ""} style={{ width: `${Math.min(100, mine)}%` }} />
+              <span className="rest" style={{ width: `${Math.min(100 - Math.min(100, mine), rest)}%` }} />
+            </div>
+            <div className="sub">
+              {part === "live" ? `Paper tests ${usd(m?.paper_usd ?? 0)}` : `Live trading ${usd(m?.live_usd ?? 0)}`} · scanning{" "}
+              {usd(m?.other_usd ?? 0)} · {usd(b.spent_this_month_usd)} of ${budget.toFixed(0)} budget used
+            </div>
+          </div>
+        );
+      })}
+      {part === "paper" && (
+        <div className="row">
+          <span className="grow">Scanning and reviews, all providers</span>
+          <span className="num">{usd(scanning)}</span>
+        </div>
+      )}
     </Section>
   );
 }

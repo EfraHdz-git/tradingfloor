@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getJSON, teamName } from "../api";
+import { Named } from "./Logo";
 import { Empty, Loading, Section } from "./Section";
 
 // The public scoreboard (no sign-in): recent settled rounds and each team's
@@ -72,7 +73,9 @@ export function RecentRounds({ board, limit = 12 }: { board: ReturnType<typeof u
                 <th>Market</th>
                 <th>Winner</th>
                 {COLS.map((c) => (
-                  <th key={c}>{teamName(c)}</th>
+                  <th key={c}>
+                    <Named of={c} size={13}>{teamName(c)}</Named>
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -81,7 +84,7 @@ export function RecentRounds({ board, limit = 12 }: { board: ReturnType<typeof u
                 <tr key={i}>
                   <td className="num muted nowrap">{x.date}</td>
                   <td className="nowrap">{x.market}</td>
-                  <td className="nowrap">{x.winner ? teamName(x.winner) : <span className="faint">None</span>}</td>
+                  <td className="nowrap">{x.winner ? <Named of={x.winner} size={14}>{teamName(x.winner)}</Named> : <span className="faint">None</span>}</td>
                   {COLS.map((c) => (
                     <td key={c} className="nowrap">
                       {outcome(x.teams[c])}
@@ -182,7 +185,7 @@ export function CommitteePanel({ board }: { board: ReturnType<typeof useScoreboa
           {board.committee.panel.map((m) => (
             <tr key={m.provider + m.model}>
               <td>
-                {teamName(m.provider)}
+                <Named of={m.provider}>{teamName(m.provider)}</Named>
                 <div className="faint mono" style={{ fontSize: 12 }}>
                   {m.model}
                 </div>

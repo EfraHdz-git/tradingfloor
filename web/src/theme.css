@@ -172,6 +172,14 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
   .stand-row .dbar { display: none; }
 }
 
+/* Company marks */
+.logo { flex: none; color: var(--text); opacity: 0.92; }
+.named { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; }
+.stand-name { display: flex; align-items: center; gap: 10px; }
+.stand-name .stand-note { margin-left: 0; }
+.bar.split { display: flex; }
+.bar.split > span.rest { background: var(--faint); opacity: 0.45; }
+
 /* Devices */
 .qr { display: block; width: 232px; height: 232px; margin: 14px 0; background: #fff; border-radius: 6px; }
 .code-big { font-size: 28px; font-weight: 700; letter-spacing: 3px; margin-top: 6px; font-variant-numeric: tabular-nums; }

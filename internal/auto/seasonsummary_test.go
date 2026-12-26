@@ -32,7 +32,7 @@ func TestSeasonSummarySplitsSpend(t *testing.T) {
 		{CandidateID: paper.ID, Agent: "openai:discovery", CostUSD: 2},
 		{Agent: "scout", CostUSD: 4},
 	} {
-		d.UserID, d.Provider, d.Model, d.Status = user.ID, "x", "m", "ok"
+		d.UserID, d.Provider, d.Model, d.Status = user.ID, "openai", "m", "ok"
 		if err := st.SaveDecision(ctx, &d); err != nil {
 			t.Fatal(err)
 		}
@@ -47,5 +47,14 @@ func TestSeasonSummarySplitsSpend(t *testing.T) {
 	}
 	if s.LiveUSD != 1.5 || s.PaperUSD != 2 || s.OtherUSD != 4 || s.TotalUSD != 7.5 {
 		t.Fatalf("spend: %+v", s)
+	}
+	var o SpendSplit
+	for _, m := range s.Month {
+		if m.Provider == "openai" {
+			o = m
+		}
+	}
+	if len(s.Month) != 3 || o.LiveUSD != 1.5 || o.PaperUSD != 2 || o.OtherUSD != 4 {
+		t.Fatalf("month: %+v", s.Month)
 	}
 }
