@@ -1,5 +1,5 @@
 // Package live pushes what happens to the web UI as it happens: autopilot
-// activity for the floor (public, without money) and the owner's account
+// activity (public, without money) and the owner's account
 // (private), over server-sent events.
 package live
 
@@ -30,7 +30,7 @@ type sub struct {
 type Hub struct {
 	mu   sync.Mutex
 	subs map[*sub]struct{}
-	// last keeps the latest event of each "state" type (account, floor) so a
+	// last keeps the latest event of each "state" type (the account) so a
 	// new page starts from the current state instead of waiting for a change.
 	last map[string]Event
 	now  func() time.Time
@@ -41,7 +41,7 @@ func NewHub() *Hub {
 }
 
 // stateful event types are replayed to new subscribers.
-var stateful = map[string]bool{"account": true, "floor.state": true}
+var stateful = map[string]bool{"account": true}
 
 // Publish sends an event to every subscriber allowed to see it.
 func (h *Hub) Publish(e Event) {
