@@ -26,6 +26,8 @@ type Engine interface {
 	SeasonSummary(ctx context.Context, uid string) (*auto.SeasonSummary, error)
 	SeasonEnd(ctx context.Context, uid string) (*auto.SeasonPlan, error)
 	RequestNewSeason(ctx context.Context, uid, choice string) (string, error)
+	Rounds(ctx context.Context, uid string, limit int) ([]auto.RoundSummary, error)
+	RoundDetail(ctx context.Context, uid, id string) (*auto.RoundDetail, error)
 	Status(ctx context.Context, uid string) (*auto.StatusOut, error)
 	HumanBoard(ctx context.Context, uid string, since time.Time) (*auto.HumanBoard, error)
 }
@@ -105,11 +107,56 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/app/human", a.human)
 	mux.HandleFunc("GET /api/app/activity", a.activity)
 	mux.HandleFunc("GET /api/app/season-end", a.seasonEnd)
+	mux.HandleFunc("GET /api/app/rounds", a.rounds)
+	mux.HandleFunc("GET /api/app/rounds/{id}", a.roundDetail)
 	post := a.SameOrigin
 	if post == nil {
 		post = func(h http.HandlerFunc) http.HandlerFunc { return h }
 	}
 	mux.HandleFunc("POST /api/app/season/next", post(a.nextSeason))
+}
+
+// rounds lists the latest rounds (owner only).
+func (a *API) rounds(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil {
+		http.Error(w, "sign in", http.StatusUnauthorized)
+		return
+	}
+	if !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	rs, err := a.Engine.Rounds(r.Context(), u.ID, 60)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"rounds": rs}, false)
+}
+
+// roundDetail is one round's flow, step by step (owner only). The live
+// round panel reads it again each time an agent finishes.
+func (a *API) roundDetail(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil {
+		http.Error(w, "sign in", http.StatusUnauthorized)
+		return
+	}
+	if !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	d, err := a.Engine.RoundDetail(r.Context(), u.ID, r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		http.Error(w, "no such round", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, d, false)
 }
 
 // seasonEnd is the ended season's evaluation and proposed lineup (owner

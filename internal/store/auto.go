@@ -263,6 +263,24 @@ func (s *Store) Decisions(ctx context.Context, userID string, since time.Time, l
 	if err != nil {
 		return nil, err
 	}
+	return scanDecisions(rows)
+}
+
+// RoundDecisions lists one round's model calls, oldest first (the round's
+// time span bounds the scan to the time index).
+func (s *Store) RoundDecisions(ctx context.Context, userID, roundID string, from, to time.Time) ([]AgentDecision, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, COALESCE(candidate_id, ''), agent, epic, provider, model, prompt_version,
+		verdict, output, in_tokens, out_tokens, cost_usd, latency_ms, status, error, created_at, team, role, effort,
+		cached_tokens, reasoning_tokens, schema_status FROM agent_decisions
+		WHERE user_id = ? AND created_at >= ? AND created_at <= ? AND candidate_id = ? ORDER BY created_at, id`,
+		userID, from.Unix(), to.Unix(), roundID)
+	if err != nil {
+		return nil, err
+	}
+	return scanDecisions(rows)
+}
+
+func scanDecisions(rows *sql.Rows) ([]AgentDecision, error) {
 	defer rows.Close()
 	var out []AgentDecision
 	for rows.Next() {

@@ -37,6 +37,12 @@ func (f *fakeEngine) SeasonEnd(context.Context, string) (*auto.SeasonPlan, error
 func (f *fakeEngine) RequestNewSeason(context.Context, string, string) (string, error) {
 	return "", nil
 }
+func (f *fakeEngine) Rounds(context.Context, string, int) ([]auto.RoundSummary, error) {
+	return nil, nil
+}
+func (f *fakeEngine) RoundDetail(context.Context, string, string) (*auto.RoundDetail, error) {
+	return nil, store.ErrNotFound
+}
 func (f *fakeEngine) RoundsRunning(context.Context) (int, error) {
 	return 2, nil
 }

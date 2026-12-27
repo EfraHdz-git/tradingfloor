@@ -6,11 +6,13 @@ import { getJSON } from "./api";
 import DashboardPage from "./pages/Dashboard";
 import DevicesPage from "./pages/Devices";
 import LeaderboardPage from "./pages/Leaderboard";
+import RoundsPage from "./pages/Rounds";
 
 type Me = { signed_in: boolean; owner: boolean };
 
 const sections = [
   { to: "/app", label: "Dashboard", end: true, group: "Trading" },
+  { to: "/app/rounds", label: "Rounds", end: false, group: "Trading" },
   { to: "/app/leaderboard", label: "Leaderboard", end: false, group: "Trading" },
   { to: "/app/devices", label: "Devices", end: false, group: "Account" },
 ];
@@ -117,6 +119,8 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/" element={<Navigate to="/app" replace />} />
           <Route path="/app" element={<DashboardPage />} />
           <Route path="/app/leaderboard" element={<LeaderboardPage />} />
+          <Route path="/app/rounds" element={<RoundsPage />} />
+          <Route path="/app/rounds/:id" element={<RoundsPage />} />
           <Route path="/app/devices" element={<DevicesPage />} />
           <Route path="*" element={<Navigate to="/app" replace />} />
         </Routes>
