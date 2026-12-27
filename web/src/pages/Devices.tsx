@@ -79,7 +79,7 @@ export default function DevicesPage() {
               <Empty>No passkeys yet.</Empty>
             </div>
           ) : (
-            <table className="table">
+            <table className="table compact">
               <thead>
                 <tr>
                   <th>Device</th>
