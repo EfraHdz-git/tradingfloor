@@ -43,10 +43,14 @@ type RoleStats struct {
 	// Confirmation: verdict mix; value = final R minus the discovery idea's R
 	// (positive: its rejections and adjustments helped); correct rejections =
 	// rejected ideas that would have lost.
-	Confirms          int     `json:"confirms,omitempty"`
-	Adjusts           int     `json:"adjusts,omitempty"`
-	Rejects           int     `json:"rejects,omitempty"`
-	Waits             int     `json:"waits,omitempty"` // valid idea, entry not ready yet
+	Confirms int `json:"confirms,omitempty"`
+	Adjusts  int `json:"adjusts,omitempty"`
+	Rejects  int `json:"rejects,omitempty"`
+	Waits    int `json:"waits,omitempty"` // valid idea, entry not ready yet
+	// Waits against entering at once: the team trade's R (0 if it never
+	// entered) minus its "enter now" copy's R, over settled pairs.
+	WaitPairs         int     `json:"wait_pairs_settled,omitempty"`
+	WaitValueR        float64 `json:"wait_value_r,omitempty"`
 	ValueR            float64 `json:"value_added_r,omitempty"`
 	CorrectRejectPct  float64 `json:"correct_reject_pct,omitempty"`
 	SettledComparison int     `json:"settled_comparisons,omitempty"`
@@ -202,6 +206,17 @@ func (e *Engine) roleStats(ctx context.Context, uid string, s Season, props []*s
 
 		// Confirmation: compare the final decision with the discovery idea.
 		if k, found := who[key+"|confirmation"]; found {
+			if now := kinds[store.KindEnterNow]; now != nil {
+				rn, okN := settled(now)
+				rw, okW := settled(team)
+				if team.PaperStatus == "missed" {
+					rw, okW = 0, true // the wait kept it out: no trade
+				}
+				if okN && okW {
+					acc[k].WaitPairs++
+					acc[k].WaitValueR += rw - rn
+				}
+			}
 			if o := kinds[store.KindDiscovery]; o != nil {
 				rf, ok1 := settled(team)
 				ro, ok2 := settled(o)
@@ -279,6 +294,7 @@ func (e *Engine) roleStats(ctx context.Context, uid string, s Season, props []*s
 			a.CorrectRejectPct = round(100*a.CorrectRejectPct/float64(a.Rejects), 1)
 		}
 		a.IdeasR, a.ValueR, a.ForcedR = round(a.IdeasR, 3), round(a.ValueR, 3), round(a.ForcedR, 3)
+		a.WaitValueR = round(a.WaitValueR, 3)
 		if xs := judgeX[k]; len(xs) > 0 {
 			a.GradedSettled = len(xs)
 			a.ScoreOutcomeCorr = pearson(xs, judgeY[k])

@@ -104,9 +104,10 @@ func agentsOf(t Team, roles []RoleStats) []Agent {
 					a.Detail += "; shown: its forced setups"
 				}
 			case "confirmation":
-				a.Sample = x.SettledComparison
-				if x.SettledComparison > 0 {
-					a.Value = fp(x.ValueR)
+				// its changes and rejections, plus its waits against entering at once
+				a.Sample = x.SettledComparison + x.WaitPairs
+				if a.Sample > 0 {
+					a.Value = fp(round(x.ValueR+x.WaitValueR, 3))
 				}
 				a.Detail = verdictMix(*x)
 			case "judge":
@@ -133,6 +134,9 @@ func verdictMix(x RoleStats) string {
 	if x.Waits > 0 {
 		s += fmt.Sprintf(", %d waited for the entry", x.Waits)
 	}
+	if x.WaitPairs > 0 {
+		s += fmt.Sprintf("; waiting %+.2fR against entering at once (%d settled)", x.WaitValueR, x.WaitPairs)
+	}
 	return s
 }
 
@@ -155,7 +159,7 @@ func agentNote(role string, a Agent, x *RoleStats) string {
 			return fmt.Sprintf("no verdicts recorded from its %d calls yet (failed or unusable answers)", a.Calls)
 		}
 		if x.Waits > 0 && x.Confirms+x.Adjusts+x.Rejects == 0 {
-			return fmt.Sprintf("it answered WAIT (entry not ready) on all %d ideas; a wait is not measured against entering at once", x.Waits)
+			return fmt.Sprintf("it answered WAIT on all %d ideas; their \"enter now\" copies have not settled yet", x.Waits)
 		}
 		if x.Adjusts+x.Rejects == 0 {
 			return fmt.Sprintf("it confirmed all %d ideas unchanged, so there is no difference to measure", x.Confirms)
