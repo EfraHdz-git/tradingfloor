@@ -11,7 +11,9 @@
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Inter", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; -webkit-font-smoothing: antialiased; }
   header { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 2; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); text-decoration: none; }
-  .brand img { width: 22px; height: 22px; filter: invert(0.93); }
+  .brand img { width: 26px; height: 26px; }
+  .wordmark { font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #fbfbf3; text-shadow: -1px -1px 0 #7d16d6, 1px -1px 0 #7d16d6, -1px 1px 0 #7d16d6, 1px 1px 0 #7d16d6, 0 2px 0 #4a0790, 0 0 14px rgba(168, 37, 254, 0.6); }
+  .wordmark small { display: block; font-size: 9.5px; font-weight: 600; letter-spacing: 0.24em; color: var(--muted); text-shadow: none; margin-top: 1px; }
   .mode { font-weight: 600; color: var(--text); }
   header small { color: var(--muted); margin-left: 8px; }
   nav { display: flex; flex-wrap: wrap; gap: 22px; padding: 0 24px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
@@ -35,7 +37,7 @@
 </style>
 </head>
 <body>
-<header><a class="brand" href="/"><img src="/assets/logo.svg" alt="">TradingFloor console</a><span><span class="mode" id="mode">…</span> <small id="at"></small></span></header>
+<header><a class="brand" href="/"><img src="/assets/logo.svg" alt=""><span class="wordmark">TradingFloor<small>Console</small></span></a><span><span class="mode" id="mode">…</span> <small id="at"></small></span></header>
 <nav id="nav"></nav>
 <main id="main"><p class="empty">Loading…</p></main>
 <script>

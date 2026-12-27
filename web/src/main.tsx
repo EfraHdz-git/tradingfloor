@@ -21,7 +21,10 @@ function Sidebar() {
     <aside className="sidebar">
       <a className="brand" href="/app">
         <img src="/assets/logo.svg" alt="" />
-        TradingFloor
+        <span className="wordmark">
+          TradingFloor
+          <small>AI trading teams</small>
+        </span>
       </a>
       <nav className="side-nav">
         <div className="side-label">Trading</div>
