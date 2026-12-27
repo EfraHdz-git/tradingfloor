@@ -121,3 +121,50 @@ export const teamName = (t: string) =>
   ({ gemini: "Gemini", google: "Google", openai: "OpenAI", anthropic: "Anthropic", chatgpt: "ChatGPT", manual: "You",
     "baseline-rule": "Simple rule", "baseline-random": "Coin flip", "baseline-rule+check": "Rule + AI check",
     "baseline-rule+manager": "Rule + AI manager" } as Record<string, string>)[t] ?? t;
+
+export type RoundStep = {
+  team?: string;
+  role: string;
+  provider: string;
+  model: string;
+  effort?: string;
+  status: string;
+  at: string;
+  latency_ms: number;
+  cost_usd: number;
+  summary: string;
+  result?: string;
+  decides?: boolean;
+  error?: string;
+};
+
+export type RoundProposal = {
+  id: string;
+  team: string;
+  kind: string;
+  action: string;
+  label?: string;
+  winner?: boolean;
+  committee_score?: number | null;
+  judge_score?: number | null;
+  paper_status?: string;
+  exit_reason?: string;
+  r?: number | null;
+  valid?: boolean;
+};
+
+export type RoundInfo = {
+  id: string;
+  epic: string;
+  trigger: string;
+  status: string;
+  winner_team?: string;
+  live_status?: string;
+  live_note?: string;
+  live_r?: number | null;
+  cost_usd: number;
+  created_at: string;
+};
+
+export type RoundDetail = { round: RoundInfo; decider?: string; teams: string[] | null; steps: RoundStep[] | null; proposals: RoundProposal[] | null };
+export type RoundSummary = RoundInfo;

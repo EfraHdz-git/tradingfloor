@@ -6,6 +6,7 @@ import { Board, CommitteePanel, CommitteeResults, RecentRounds, useScoreboard } 
 import { Standing, Standings } from "../components/Standings";
 import { Named } from "../components/Logo";
 import { SeasonEnd } from "../components/SeasonEnd";
+import { LiveRound } from "../components/LiveRound";
 import { Empty, Loading, PageHead, Section, Stat } from "../components/Section";
 
 type Status = "loading" | "signin" | "forbidden" | "error" | "ok";
@@ -185,6 +186,7 @@ export default function DashboardPage() {
         paper
       ) : (
       <div className="stack">
+        <LiveRound />
         <LiveSeason d={d} sc={sc} board={ok} />
         <Standings
           title="Live standings"

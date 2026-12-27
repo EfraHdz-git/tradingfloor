@@ -317,6 +317,22 @@ func TestRoundEndToEnd(t *testing.T) {
 	if lb.Champion != "" {
 		t.Fatalf("no team has 30 trades: there must be no champion, got %s", lb.Champion)
 	}
+	// The round's flow: every step with its answer, the deciding committee marked.
+	fl, err := e.RoundDetail(ctx, user.ID, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gemDisc, decides bool
+	for _, st := range fl.Steps {
+		gemDisc = gemDisc || (st.Team == "gemini" && st.Role == "discovery" && st.Result == "BUY" && strings.HasPrefix(st.Summary, "Buy GOLD"))
+		decides = decides || (st.Role == "committee" && st.Decides)
+	}
+	if !gemDisc || !decides || len(fl.Teams) < 3 || fl.Decider == "" {
+		t.Fatalf("round flow: teams %v decider %q steps %+v", fl.Teams, fl.Decider, fl.Steps)
+	}
+	if _, err := e.RoundDetail(ctx, "someone-else", r.ID); err == nil {
+		t.Fatal("another user's round must not be readable")
+	}
 	// The scorecard shows each team's agents with their models.
 	sc, err := e.Scorecard(ctx, true)
 	if err != nil {
