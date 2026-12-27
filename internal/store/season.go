@@ -95,6 +95,11 @@ const (
 	// trade if it had to. Paper only, never judged or traded live; it
 	// measures the team's trading skill on the rounds it sits out.
 	KindForced = "forced"
+	// KindEnterNow is a WAIT's counterfactual: the idea a confirmer said to
+	// wait on, entered at once at the market with the idea's own stop and
+	// target. Paper only, never judged or traded live; it measures whether
+	// waiting helped (decided 2026-12-27).
+	KindEnterNow = "enter_now"
 	// The simple rule's study: its idea as an AI confirmer adjusted it, and
 	// a copy an AI manager manages (the rule's own trade stays untouched).
 	KindRuleConfirmed = "rule_confirmed"

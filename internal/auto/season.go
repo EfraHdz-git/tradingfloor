@@ -736,7 +736,9 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 		return p, originalOf(d, "rejected")
 	case "WAIT":
 		// Valid idea, entry not ready: it competes as a pending entry; a live
-		// win becomes a candidate re-checked after the delay.
+		// win becomes a candidate re-checked after the delay. Its "enter now"
+		// copy is paper-traded to measure the wait.
+		original = enterNow(d, m.Bid, m.Offer, originalOf)
 		if c.EntryMin > 0 && c.Stop > 0 && c.Target > 0 {
 			final.EntryMin, final.EntryMax, final.Stop, final.Target = c.EntryMin, c.EntryMax, c.Stop, c.Target
 		}
@@ -777,6 +779,23 @@ func openPaper(p *store.Proposal, q *capital.Quote, qerr error, now time.Time) {
 	if p.Action == "SELL" {
 		px = q.Bid
 	}
+	if p.Kind == store.KindEnterNow {
+		// Entered at once, whatever the entry range, unless the price has
+		// already passed the stop or the target.
+		sign := 1.0
+		if p.Action == "SELL" {
+			sign = -1
+		}
+		if (px-p.Stop)*sign <= 0 || (p.Target-px)*sign <= 0 {
+			p.PaperStatus, p.ExitReason = "missed", "the price is already beyond the stop or target"
+			return
+		}
+		hold := now.UTC().Add(time.Duration(p.MaxHoldMin) * time.Minute)
+		opened := now.UTC()
+		p.EntryMin, p.EntryMax = px, px
+		p.Entry, p.PaperStatus, p.HoldUntil, p.CheckedUntil, p.InitStop, p.InitTarget = px, "open", &hold, &opened, p.Stop, p.Target
+		return
+	}
 	// A confirmation that said WAIT holds the paper trade back like the live
 	// one (until its re-check; see enterWaiting), and so does an entry range
 	// the price isn't in.
@@ -792,6 +811,23 @@ func openPaper(p *store.Proposal, q *capital.Quote, qerr error, now time.Time) {
 	hold := now.UTC().Add(time.Duration(p.MaxHoldMin) * time.Minute)
 	opened := now.UTC()
 	p.Entry, p.PaperStatus, p.HoldUntil, p.CheckedUntil, p.InitStop, p.InitTarget = px, "open", &hold, &opened, p.Stop, p.Target
+}
+
+// enterNow is the "enter now" copy of an idea a confirmer said to wait on,
+// or nil when the price is already beyond its stop or target.
+func enterNow(d discovery, bid, offer float64, originalOf func(discovery, string) *store.Proposal) *store.Proposal {
+	px := offer
+	if d.Action == "SELL" {
+		px = bid
+	}
+	now := d
+	now.EntryMin, now.EntryMax = px, px
+	if levelsOK(now.idea, bid, offer) != nil {
+		return nil
+	}
+	o := originalOf(now, "entered at once instead of waiting")
+	o.Kind, o.Confidence = store.KindEnterNow, 0
+	return o
 }
 
 // paperWait is the WAIT a proposal's confirmation asked for, in minutes (0: none).
