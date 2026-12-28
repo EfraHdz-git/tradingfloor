@@ -26,6 +26,7 @@ type Engine interface {
 	SeasonSummary(ctx context.Context, uid string) (*auto.SeasonSummary, error)
 	SeasonEnd(ctx context.Context, uid string) (*auto.SeasonPlan, error)
 	RequestNewSeason(ctx context.Context, uid, choice string) (string, error)
+	EndSeasonNow(ctx context.Context, uid string) (int, error)
 	Rounds(ctx context.Context, uid string, limit int) ([]auto.RoundSummary, error)
 	RoundDetail(ctx context.Context, uid, id string) (*auto.RoundDetail, error)
 	Status(ctx context.Context, uid string) (*auto.StatusOut, error)
@@ -114,6 +115,7 @@ func (a *API) Routes(mux *http.ServeMux) {
 		post = func(h http.HandlerFunc) http.HandlerFunc { return h }
 	}
 	mux.HandleFunc("POST /api/app/season/next", post(a.nextSeason))
+	mux.HandleFunc("POST /api/app/season/end", post(a.endSeason))
 }
 
 // rounds lists the latest rounds (owner only).
@@ -181,6 +183,29 @@ func (a *API) seasonEnd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, p, false)
+}
+
+// endSeason ends the season at its current round count (owner only); the
+// next pass starts the evaluation.
+func (a *API) endSeason(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil {
+		http.Error(w, "sign in", http.StatusUnauthorized)
+		return
+	}
+	if !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	n, err := a.Engine.EndSeasonNow(r.Context(), u.ID)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	a.season.invalidate()
+	writeJSON(w, map[string]int{"rounds": n}, false)
 }
 
 // nextSeason asks for the passkey to start the next season with the
