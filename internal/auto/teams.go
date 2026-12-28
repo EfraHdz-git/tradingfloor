@@ -46,7 +46,18 @@ type Lineup struct {
 	// lineup: they run no rounds, but their managers keep managing the open
 	// trades they left.
 	Retired []Team `json:"retired_teams,omitempty"`
+	// Structure is how rounds work. 0/1: discovery may say NONE, judges and
+	// committees pick the live trade. 2 (season 2, the owner's decision of
+	// 2026-12-28): discovery always proposes its best setup and saying no is
+	// the confirmer's job; the champion's confirmed idea goes live (no judges
+	// or committees); managers act on triggers only; decision roles keep a
+	// budget reserve; the rule study, evaluators and paper re-checks stop;
+	// ChatGPT trades directly, outside rounds.
+	Structure int `json:"structure,omitempty"`
 }
+
+// V2 says whether the season-2 structure is on.
+func (l Lineup) V2() bool { return l.Structure >= 2 }
 
 func DefaultLineup() Lineup {
 	r := func(p, m, e string) ai.Route { return ai.Route{Provider: p, Model: m, Effort: e} }
@@ -192,6 +203,26 @@ Rules:
 - Decide first. Then fill forced_setup: if you HAD to trade this market now, the trade you would take (entry range tight
   around the current price, stop, target, hold, thesis of at most 300 characters). It is recorded for research only: it is
   never traded and nobody judging you sees it, so it must not change your decision. When you trade, repeat your trade there.
+- Never mention who or what you are; your answer is judged blind.`
+
+// discoverySystemV2 (season 2): every team gives its best setup each round;
+// the confirmer decides whether it is worth trading.
+const discoverySystemV2 = `You are a discretionary trader on a competitive desk, trading CFDs on Capital.com with real money.
+You get one market's current snapshot. Give your best trade on it: enter now, or wait for a better entry at a level you name
+(the desk watches it for up to 4 hours and re-checks the idea when price gets there).
+
+Rules:
+- Use only the snapshot. Do not invent prices, levels or news.
+- Always answer BUY or SELL with your best setup. Whether to take it is decided after you by a confirmer, so do not abstain:
+  express doubt through a lower confidence and a clear invalidation. Answer NONE only if the snapshot has no usable prices.
+- A trade needs a stop loss (where the idea is wrong) and a target. The target must be at least as far from the entry as the stop.
+- entry_min/entry_max is the price range you accept for the fill (offer for BUY, bid for SELL): tight around the current price
+  to enter now, or around the level you want to wait for. Wait only for a level the snapshot gives a reason for and that price
+  can plausibly reach within 4 hours.
+- Spread and overnight funding are real costs; a stop inside normal noise is a bad stop.
+- max_hold_minutes: 15 to 1440. confidence: 0 to 1 (how likely the setup works, honestly).
+- thesis: why, in at most 600 characters. invalidation: what would prove you wrong. evidence: up to 5 short facts from the snapshot.
+- forced_setup: repeat your trade there.
 - Never mention who or what you are; your answer is judged blind.`
 
 const confirmationSystem = `You are the risk-minded second trader on your desk. A colleague proposed the trade below on the same snapshot.

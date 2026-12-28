@@ -22,6 +22,10 @@ import (
 // allowed). The next season starts only when the owner approves, with the
 // passkey, either the proposed lineup or the current one.
 
+// TriggerChatGPTDirect marks the record of a ChatGPT trade made outside the
+// rounds (season 2): it is not a round of the season.
+const TriggerChatGPTDirect = "chatgpt_direct"
+
 // SeasonRounds is how many rounds a season lasts (500 until 2026-12-28,
 // then 200: the owner's decision, so the teams are recalibrated sooner).
 const SeasonRounds = 200
@@ -80,7 +84,10 @@ var plannerSchema = strict(map[string]any{
 const plannerSystem = `You are the season planner of an AI trading competition. A season has ended. Teams are made of roles: discovery (proposes a trade or none), confirmation (confirms, adjusts or rejects it), judge (grades the other teams' proposals, blind) and manager (manages the team's open trades). A committee picks one proposal per round to trade with real money; every proposal is paper-traded.
 
 Using only the evidence given (leaderboard with per-role results, counterfactuals for confirmation and management, forced setups for discovery skill, the committee against its alternatives, costs, and the season review), propose the lineup for the next season.
+How the next season works (decided by the owner): every team's discovery always proposes its best setup and its confirmer decides whether to take it; the live trade follows the champion team's confirmed idea (no judges or committees: fill judge with the team's cheapest model and give one committee, they are kept only for the record); managers act on triggers only. So what matters is each discovery model's skill (its own ideas and forced setups together), each confirmer's value (rejections and waits that saved money) and each manager's value against leaving trades alone.
 Rules:
+- Drop a discovery model whose ideas (own and forced together) did worse than the coin-flip baseline per trade; say so in dropped.
+- A manager that lost value against unmanaged trades should be replaced by a cheaper model or one that did better.
 - Build teams by role: put the models that did best in each role together, across providers when the evidence supports it (mixed teams). Keep a team unchanged when the evidence is too thin to justify a change, and say so.
 - 2 to 5 teams. Names: lowercase letters, digits and dashes; keep an existing team's name only if its roles are unchanged.
 - Use only the listed models, each with its own provider. Effort is low, medium or high.
@@ -110,7 +117,7 @@ func (e *Engine) seasonRounds(ctx context.Context, uid string, s Season) (int, e
 	}
 	n := 0
 	for _, r := range rs {
-		if r.Season == s.Number {
+		if r.Season == s.Number && r.Trigger != TriggerChatGPTDirect {
 			n++
 		}
 	}
@@ -439,13 +446,30 @@ func (e *Engine) ApproveNewSeason(ctx context.Context, uid string, data json.Raw
 			return "", err
 		}
 	}
-	next := Season{Number: s.Number + 1, StartedAt: e.now().UTC(), Seed: l.Teams[randInt(len(l.Teams))].Name, MaxRounds: SeasonRounds}
+	// From season 2 on, the new structure (see Lineup.Structure), led by the
+	// team whose discovery model did best in the season that ended.
+	start := ""
+	if lb, err := e.Board(ctx, uid, s); err == nil {
+		start = startChampion(l.Teams, lb.Roles)
+	}
+	if l.Structure < 2 {
+		l.Structure = 2
+		if err := e.Store.PutSetting(ctx, uid, "autopilot_lineup", l); err != nil {
+			return "", err
+		}
+	}
+	next := Season{Number: s.Number + 1, StartedAt: e.now().UTC(), Seed: l.Teams[randInt(len(l.Teams))].Name, MaxRounds: SeasonRounds,
+		StartChampion: start}
 	if err := e.Store.PutSetting(ctx, uid, "autopilot_season", next); err != nil {
 		return "", err
 	}
 	_ = e.Store.Audit(ctx, uid, "user:"+uid, "autopilot.season_started", map[string]any{"season": next.Number, "lineup": d.Choice})
-	msg := fmt.Sprintf("Season %d started with the %s lineup (%s). It lasts %d rounds.", next.Number, d.Choice, teamNames(l.Teams),
-		next.Rounds())
+	lead := "no starting champion: live trades start once a team qualifies"
+	if start != "" {
+		lead = "live trades follow " + start + " until a team qualifies as champion"
+	}
+	msg := fmt.Sprintf("Season %d started with the %s lineup (%s). It lasts %d rounds; %s.", next.Number, d.Choice, teamNames(l.Teams),
+		next.Rounds(), lead)
 	e.publish(ctx, uid, "season_started", fmt.Sprintf("TradingFloor season %d started", next.Number), msg, "")
 	return msg, nil
 }
@@ -480,4 +504,28 @@ func (e *Engine) SeasonEnd(ctx context.Context, uid string) (*SeasonPlan, error)
 		return nil, store.ErrNotFound
 	}
 	return e.loadPlan(ctx, uid, s.Number), nil
+}
+
+// startChampMin is how many settled ideas (own trades and forced setups) a
+// discovery model needs before it can lead a season from the start.
+const startChampMin = 30
+
+// startChampion is the team whose discovery model made the most paper R in
+// the season that ended (its own ideas plus its forced setups, wherever that
+// model played), if that is positive with enough settled ideas; "" if none.
+func startChampion(teams []Team, roles []RoleStats) string {
+	best, bestR := "", 0.0
+	for _, t := range teams {
+		n, sum := 0, 0.0
+		for _, x := range roles {
+			if x.Role == "discovery" && x.Model == t.Discovery.Model && x.Provider == t.Discovery.Provider {
+				n += x.IdeasSettled + x.ForcedSettled
+				sum += x.IdeasR + x.ForcedR
+			}
+		}
+		if n >= startChampMin && sum > bestR {
+			best, bestR = t.Name, sum
+		}
+	}
+	return best
 }

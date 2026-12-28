@@ -128,11 +128,15 @@ type Gateway struct {
 	// RoleBudgets cap one agent role per day across providers, so support
 	// work (judges, evaluation, regime, scout) can't starve decisions.
 	RoleBudgets map[string]float64
-	SpendRole   func(ctx context.Context, role string, since time.Time) (float64, error)
-	Location    *time.Location
-	breakers    map[string]*breaker
-	Spend       SpendFunc
-	Now         func() time.Time
+	// Reserve is the fraction of each provider budget that only the
+	// DecisionRoles may use (0: none).
+	Reserve       float64
+	DecisionRoles map[string]bool
+	SpendRole     func(ctx context.Context, role string, since time.Time) (float64, error)
+	Location      *time.Location
+	breakers      map[string]*breaker
+	Spend         SpendFunc
+	Now           func() time.Time
 	// Guard screens inputs and outputs (Model Armor); GuardMode is block
 	// (default) or inspect (record only).
 	Guard      Screen
@@ -167,6 +171,18 @@ func RoleOf(agent string) string {
 }
 
 // SetRoleBudget sets one role's daily cap across providers (0 = none).
+// SetReserve keeps the last fraction of each provider budget for the given
+// decision roles (0 turns it off).
+func (g *Gateway) SetReserve(fraction float64, decisionRoles ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.Reserve = fraction
+	g.DecisionRoles = map[string]bool{}
+	for _, r := range decisionRoles {
+		g.DecisionRoles[r] = true
+	}
+}
+
 func (g *Gateway) SetRoleBudget(role string, usd float64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -311,6 +327,14 @@ func (g *Gateway) callOnceInner(ctx context.Context, r Route, req Request) (*Res
 		}{{month, MonthStart(now), "monthly"}, {day, DayStart(now, g.Location), "daily"}} {
 			if lim.usd <= 0 {
 				continue
+			}
+			// Support roles stop earlier, so the last part of the budget is
+			// kept for the trading decisions (the decision roles).
+			g.mu.RLock()
+			reserve, decision := g.Reserve, g.DecisionRoles[RoleOf(req.Agent)]
+			g.mu.RUnlock()
+			if reserve > 0 && !decision {
+				lim.usd *= 1 - reserve
 			}
 			spent, err := g.Spend(ctx, r.Provider, lim.since)
 			if err != nil {
