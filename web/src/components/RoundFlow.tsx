@@ -199,7 +199,7 @@ export function RoundFlow({ d, compact }: { d: RoundDetail; compact?: boolean })
       </div>
 
       <div className={compact ? "grid main" : "grid main"}>
-        <Section title="Decision" meta={running ? "In progress" : "Decided"}>
+        <Section title="Decision" meta={running ? "In progress" : d.round.status === "interrupted" ? "Interrupted" : "Decided"}>
           {committees.length === 0 ? (
             <Empty hint="The committee decides once the teams have proposed and graded each other.">
               {running ? "Waiting for the committee." : "No committee decision recorded."}
@@ -219,7 +219,13 @@ export function RoundFlow({ d, compact }: { d: RoundDetail; compact?: boolean })
               </div>
             ))
           )}
-          {!running && (
+          {d.round.status === "interrupted" && (
+            <div className="row" style={{ display: "block" }}>
+              <b>Interrupted</b>
+              <div className="sub">The round was cut off before the committee decided (the service restarted). Nothing was traded.</div>
+            </div>
+          )}
+          {!running && d.round.status !== "interrupted" && (
             <div className="row" style={{ display: "block" }}>
               <b>{winner ? `${teamName(winner)}'s idea won` : "No trade this round"}</b>
               <div className="sub">
