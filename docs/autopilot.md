@@ -97,7 +97,8 @@ leaderboard leader and only breaks committee ties.
   The seed is only used for the "follow the champion" comparison while there
   is no champion.
 - **Season length and the season end (the owner's decision, 2026-12-26):** a
-  season lasts 500 rounds. At the limit no new rounds start, so no new live
+  season lasts 200 rounds (500 until 2026-12-28; the owner can also end a
+  season early from the dashboard). At the limit no new rounds start, so no new live
   trades; open trades are still managed by their teams. The evaluation then
   runs by itself, one step per pass: the Performance Review over the whole
   season, then the Season Planner (the reviewer's model), which studies the

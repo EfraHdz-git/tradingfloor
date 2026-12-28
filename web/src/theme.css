@@ -192,6 +192,10 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .agent { grid-template-columns: 150px minmax(0, 1fr) 190px; }
 .table tr.total td { border-top: 1px solid var(--line); font-weight: 600; }
 
+.link-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+.section-head .meta .sep { margin: 0 6px; color: var(--faint); }
+
 /* Devices */
 .qr { display: block; width: 232px; height: 232px; margin: 14px 0; background: #fff; border-radius: 6px; }
 .code-big { font-size: 28px; font-weight: 700; letter-spacing: 3px; margin-top: 6px; font-variant-numeric: tabular-nums; }

@@ -22,8 +22,9 @@ import (
 // allowed). The next season starts only when the owner approves, with the
 // passkey, either the proposed lineup or the current one.
 
-// SeasonRounds is how many rounds a season lasts.
-const SeasonRounds = 500
+// SeasonRounds is how many rounds a season lasts (500 until 2026-12-28,
+// then 200: the owner's decision, so the teams are recalibrated sooner).
+const SeasonRounds = 200
 
 // NewSeasonAction is the passkey approval that starts the next season.
 const NewSeasonAction = "autopilot_new_season"
@@ -447,6 +448,29 @@ func (e *Engine) ApproveNewSeason(ctx context.Context, uid string, data json.Raw
 		next.Rounds())
 	e.publish(ctx, uid, "season_started", fmt.Sprintf("TradingFloor season %d started", next.Number), msg, "")
 	return msg, nil
+}
+
+// EndSeasonNow ends the playing season at its current round count (the
+// owner's button); the next pass starts the evaluation. It stops new rounds,
+// so it needs no passkey: it can only reduce trading.
+func (e *Engine) EndSeasonNow(ctx context.Context, uid string) (int, error) {
+	var s Season
+	if ok, err := e.Store.Setting(ctx, uid, "autopilot_season", &s); err != nil || !ok {
+		return 0, errors.New("no season yet")
+	}
+	if s.Phase != "" {
+		return 0, fmt.Errorf("season %d has already ended", s.Number)
+	}
+	n, err := e.seasonRounds(ctx, uid, s)
+	if err != nil {
+		return 0, err
+	}
+	s.MaxRounds = max(n, 1)
+	if err := e.Store.PutSetting(ctx, uid, "autopilot_season", s); err != nil {
+		return 0, err
+	}
+	_ = e.Store.Audit(ctx, uid, "user:"+uid, "autopilot.season_end_requested", map[string]any{"season": s.Number, "rounds": n})
+	return n, nil
 }
 
 // SeasonEnd is the ended season's evaluation for the dashboard (owner).

@@ -319,7 +319,15 @@ function LiveSeason({ d, sc, board }: { d: Dashboard; sc: Scorecard | null; boar
   const won = teams.reduce((n, t) => n + (t.real_won ?? 0), 0);
   const num = s?.season || board?.season;
   return (
-    <Section title={num ? `Season ${num}` : "Season"} meta={since(s?.started_at || board?.started, s?.max_rounds || board?.max_rounds)}>
+    <Section
+      title={num ? `Season ${num}` : "Season"}
+      meta={
+        <>
+          {since(s?.started_at || board?.started, s?.max_rounds || board?.max_rounds)}
+          {s && !s.phase && <EndSeasonButton rounds={s.rounds} />}
+        </>
+      }
+    >
       <div className="grid stats">
         <RoundStat
           n={s?.rounds}
@@ -437,5 +445,24 @@ function MonthSpend({ d, part }: { d: Dashboard | null; part: "live" | "paper" }
         </div>
       )}
     </Section>
+  );
+}
+
+// EndSeasonButton ends the season at its current round count; the
+// evaluation starts at the next pass.
+function EndSeasonButton({ rounds }: { rounds: number }) {
+  const [msg, setMsg] = useState("");
+  async function end() {
+    if (!window.confirm(`End this season now, after ${rounds} rounds? New rounds and live trades stop until you approve the next season. Open trades stay managed.`))
+      return;
+    const r = await fetch("/api/app/season/end", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const data = await r.json().catch(() => ({}));
+    setMsg(r.ok ? "Ending: the evaluation starts at the next pass" : data.error || `HTTP ${r.status}`);
+  }
+  return (
+    <>
+      <span className="sep">·</span>
+      {msg ? <span>{msg}</span> : <button className="link-btn" onClick={end}>End season now</button>}
+    </>
   );
 }
