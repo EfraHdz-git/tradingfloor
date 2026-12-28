@@ -62,7 +62,7 @@ func (e *Engine) SeasonSummary(ctx context.Context, uid string) (*SeasonSummary,
 		}
 		inSeason[r.ID] = true
 		out.Rounds++
-		if r.Status == "running" {
+		if r.Status == "running" && e.now().Sub(r.CreatedAt) < stuckAfter {
 			out.RoundsRunning++
 		}
 		if r.LiveDealID != "" {

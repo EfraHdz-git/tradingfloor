@@ -48,9 +48,38 @@ func (e *Engine) RoundsRunning(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for _, r := range rs {
-		if r.Status == "running" {
+		if r.Status == "running" && e.now().Sub(r.CreatedAt) < stuckAfter {
 			n++
 		}
 	}
 	return n, nil
+}
+
+// stuckAfter: a round still "running" this long after it started was cut
+// off (the service restarted in the middle of it); a real round takes
+// minutes.
+const stuckAfter = time.Hour
+
+// expireStuckRounds marks rounds cut off mid-way as interrupted, so they no
+// longer count as running (the dashboard, the deploy's quiet check). Their
+// trades are not touched: a round placed no order before its decision.
+func (e *Engine) expireStuckRounds(ctx context.Context, uid string) int {
+	rs, err := e.Store.Rounds(ctx, uid, e.now().AddDate(0, 0, -60), "", 100000)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, r := range rs {
+		if r.Status != "running" || e.now().Sub(r.CreatedAt) < stuckAfter {
+			continue
+		}
+		r.Status = "interrupted"
+		if e.Store.SaveRound(ctx, r) == nil {
+			n++
+			if e.Log != nil {
+				e.Log.Warn("round interrupted", "round_id", r.ID, "epic", r.Epic, "started", r.CreatedAt)
+			}
+		}
+	}
+	return n
 }

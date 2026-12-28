@@ -89,7 +89,7 @@ function RoundList() {
                         {teamName(r.winner_team)}
                       </Named>
                     ) : (
-                      <span className="faint">{r.status === "running" ? "—" : "No trade"}</span>
+                      <span className="faint">{r.status === "running" ? "—" : r.status === "interrupted" ? "Interrupted" : "No trade"}</span>
                     )}
                   </td>
                   <td className="muted">
@@ -134,6 +134,8 @@ function RoundPage({ id }: { id: string }) {
               <>
                 <span className="pulse" /> Running live
               </>
+            ) : d.round.status === "interrupted" ? (
+              "Interrupted"
             ) : (
               "Decided"
             )
