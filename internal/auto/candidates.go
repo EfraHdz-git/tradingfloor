@@ -142,6 +142,9 @@ func (e *Engine) processCandidate(ctx context.Context, c *store.Candidate, now t
 	ctx, span := tracing.Start(ctx, "candidate", tracing.S("candidate_id", c.ID), tracing.S("round_id", c.RoundID),
 		tracing.S("status", c.Status))
 	defer func() { tracing.End(span, err) }()
+	if c.Source == "chatgpt" && c.RoundID == "" && loadLineup(ctx, e.Store, c.UserID).V2() {
+		return e.directCandidate(ctx, c, now, rep)
+	}
 	r, err := e.Store.Round(ctx, c.RoundID)
 	if err != nil {
 		return err
@@ -317,6 +320,7 @@ type ProposalInput struct {
 	Epic, Direction, Strategy, Rationale string
 	EntryMin, EntryMax, Stop, Target     float64
 	MaxHoldMinutes, ExpiresInMinutes     int
+	Size                                 float64 // ChatGPT's own size (season 2); 0: the owner's ceiling for the market
 }
 
 // ProposeTrade queues ChatGPT's setup for the next round as the chatgpt
@@ -370,6 +374,19 @@ func (e *Engine) ProposeTrade(ctx context.Context, uid string, in ProposalInput)
 		MaxReviews: candidateReviews, ExpiresAt: now.Add(ttl), Team: ChatGPTTeam, MaxHoldMin: min(max(in.MaxHoldMinutes, 15), 1440)}
 	if in.MaxHoldMinutes == 0 {
 		c.MaxHoldMin = 240
+	}
+	if loadLineup(ctx, e.Store, uid).V2() {
+		// Season 2: no round; it trades directly when its price arrives.
+		if in.Size < 0 {
+			return nil, errors.New("size can't be negative")
+		}
+		if in.Size > 0 {
+			sz := in.Size
+			c.Size = &sz
+		}
+		c.Log(now, CandWaitingPrice, "submitted by ChatGPT; trades directly at its own size when the price is in its entry range")
+		c.NextAt = &now
+		return c, e.Store.CreateCandidate(ctx, c)
 	}
 	c.Log(now, CandQueued, "submitted by ChatGPT; competes in the next round")
 	if err := e.Store.CreateCandidate(ctx, c); err != nil {

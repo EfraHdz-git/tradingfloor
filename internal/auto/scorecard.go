@@ -438,6 +438,11 @@ func (e *Engine) BackfillPaperRisk(ctx context.Context) (int, error) {
 // chatgptAgents: ChatGPT's setups come from the chat; the rotating
 // confirmers (other providers) check them.
 func chatgptAgents(l Lineup, roles []RoleStats) []Agent {
+	if l.V2() {
+		return []Agent{{Role: "discovery", Provider: "openai", Model: "ChatGPT, in the chat", Unit: "R",
+			Measure: "its setups, traded directly at its own size",
+			Note:    "trades directly at its own entry and size, like your manual trades (no rounds, no confirmer)"}}
+	}
 	out := []Agent{{Role: "discovery", Provider: "openai", Model: "ChatGPT, in the chat", Unit: "R",
 		Measure: "its setups, submitted from the chat", Note: "its ideas are the team's result above"}}
 	for _, r := range l.ChatGPTConfirmers {

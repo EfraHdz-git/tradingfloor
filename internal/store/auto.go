@@ -71,11 +71,11 @@ func (s *Store) CreateCandidate(ctx context.Context, c *Candidate) error {
 	err := s.inTx(ctx, func(t *tx) error {
 		if _, err := t.ExecContext(ctx, `INSERT INTO candidates (id, user_id, source, epic, direction, strategy, entry_min, entry_max,
 		stop, target, rationale, status, reviews, max_reviews, next_at, expires_at, last_reason, created_at, updated_at, version,
-		round_id, proposal_id, team, max_hold_min, history)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+		round_id, proposal_id, team, max_hold_min, history, size)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
 			c.ID, c.UserID, c.Source, c.Epic, c.Direction, c.Strategy, c.EntryMin, c.EntryMax, c.Stop, c.Target, c.Rationale,
 			c.Status, c.Reviews, c.MaxReviews, unix(c.NextAt), c.ExpiresAt.Unix(), c.LastReason, now.Unix(), now.Unix(),
-			c.RoundID, c.ProposalID, c.Team, c.MaxHoldMin, string(h)); err != nil {
+			c.RoundID, c.ProposalID, c.Team, c.MaxHoldMin, string(h), c.Size); err != nil {
 			return err
 		}
 		return s.emit(ctx, t, EvCandidateCreated, c.ID, c.UserID, map[string]any{"source": c.Source, "epic": c.Epic,
