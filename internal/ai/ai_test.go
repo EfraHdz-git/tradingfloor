@@ -295,3 +295,24 @@ func TestRetryFallbackBreakerAndDailyBudget(t *testing.T) {
 		t.Fatalf("essential call must pass: %v", err)
 	}
 }
+
+// With a reserve, support roles stop at 70% of the budget while the decision
+// roles may use the rest.
+func TestReserveKeepsTheLastPartForDecisions(t *testing.T) {
+	fp := &fakeProvider{name: "openai", raw: `{"action":"NONE"}`}
+	g := NewGateway(fp)
+	g.DailyBudgets["openai"] = 10
+	g.Spend = func(ctx context.Context, p string, since time.Time) (float64, error) { return 7.5, nil }
+	g.SetReserve(0.3, "discovery", "confirmation")
+	r := Route{Provider: "openai", Model: "gpt-6.2-sol", Effort: EffortLow}
+	if _, err := g.Call(context.Background(), r, Request{Agent: "gemini:evaluator", Schema: schema}); !errors.Is(err, ErrBudget) {
+		t.Fatalf("a support role stops at 70%%, got %v", err)
+	}
+	if _, err := g.Call(context.Background(), r, Request{Agent: "gemini:discovery", Schema: schema}); err != nil {
+		t.Fatalf("discovery may use the reserve: %v", err)
+	}
+	g.SetReserve(0)
+	if _, err := g.Call(context.Background(), r, Request{Agent: "gemini:evaluator", Schema: schema}); err != nil {
+		t.Fatalf("no reserve: %v", err)
+	}
+}

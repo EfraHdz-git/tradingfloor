@@ -74,7 +74,7 @@ func (s *scripted) Generate(ctx context.Context, model, effort string, req ai.Re
 	s.mu.Unlock()
 	u := ai.Usage{In: 5000, Out: 800}
 	switch req.System {
-	case discoverySystem:
+	case discoverySystem, discoverySystemV2:
 		switch s.name {
 		case "google":
 			return json.RawMessage(`{"action":"BUY","entry_min":2649,"entry_max":2651,"stop":2640,"target":2670,"max_hold_minutes":120,

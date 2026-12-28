@@ -82,7 +82,7 @@ function RoundList() {
                   <td className="nowrap">
                     <Link to={`/app/rounds/${r.id}`}>{r.epic}</Link>
                   </td>
-                  <td className="muted">{r.trigger}</td>
+                  <td className="muted">{r.trigger === "chatgpt_direct" ? "ChatGPT, direct" : r.trigger}</td>
                   <td className="nowrap">
                     {r.winner_team ? (
                       <Named of={r.winner_team} size={14}>

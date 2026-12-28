@@ -26,6 +26,7 @@ type proposeIn struct {
 	ExpiresInMinutes int     `json:"expires_in_minutes,omitempty" jsonschema:"how long the candidate may wait for entry (default 240)"`
 	Strategy         string  `json:"strategy,omitempty" jsonschema:"short label, e.g. TREND_PULLBACK"`
 	Rationale        string  `json:"rationale" jsonschema:"why, grounded in market data"`
+	Size             float64 `json:"size,omitempty" jsonschema:"your own position size (season 2); omit to use the owner's size for the market"`
 }
 
 type candidateIn struct {
@@ -105,11 +106,11 @@ func (s *Server) addPipelineTools(srv *mcp.Server) {
 	}
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "propose_trade", Annotations: change,
-		Description: "Owner only: submit your own setup to the autopilot's candidate pipeline. It is NOT executed directly: it " +
-			"competes in the next round as the 'chatgpt' contender (same snapshot as the AI teams), gets an independent " +
-			"confirmation (CONFIRM / ADJUST / WAIT / REJECT), blind judging and the committee; if chosen and the autopilot is " +
-			"LIVE it goes through the Risk Engine (which sizes it) and the Execution Service, waiting for its entry range if " +
-			"needed. Its paper result is tracked on the leaderboard either way. Only when the user asks to submit a setup."},
+		Description: "Owner only: submit your own setup. From season 2 it trades directly, like the owner's manual trades: " +
+			"when the price is inside entry_min..entry_max (within its expiry) the order goes out at your size (or the owner's " +
+			"size for the market), with your stop and target; it never enters rounds, judges or committees, and the limits " +
+			"are recorded but not enforced. In paper mode it is tracked on paper. In season 1 it competed in the next round " +
+			"as the 'chatgpt' contender. Its result is tracked on the leaderboard either way. Only when the user asks to submit a setup."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in proposeIn) (*mcp.CallToolResult, *objOut, error) {
 			uid, bad := owner(ctx, req)
 			if bad != nil {
@@ -117,12 +118,15 @@ func (s *Server) addPipelineTools(srv *mcp.Server) {
 			}
 			c, err := e.ProposeTrade(ctx, uid, auto.ProposalInput{Epic: in.Epic, Direction: in.Direction, Strategy: in.Strategy,
 				Rationale: in.Rationale, EntryMin: in.EntryMin, EntryMax: in.EntryMax, Stop: in.Stop, Target: in.Target,
-				MaxHoldMinutes: in.MaxHoldMinutes, ExpiresInMinutes: in.ExpiresInMinutes})
+				MaxHoldMinutes: in.MaxHoldMinutes, ExpiresInMinutes: in.ExpiresInMinutes, Size: in.Size})
 			if err != nil {
 				return toolErr(err), nil, nil
 			}
-			return nil, &objOut{Item: asMap(c), Note: "Queued for the next 15-minute pass (during broker hours). The outcome " +
-				"arrives as an update; follow it with get_candidate."}, nil
+			note := "Queued for the next 15-minute pass (during broker hours). The outcome arrives as an update; follow it with get_candidate."
+			if c.Status == auto.CandWaitingPrice {
+				note = "Watching the price every minute; it trades when the price is in the entry range. The outcome arrives as an update; follow it with get_candidate."
+			}
+			return nil, &objOut{Item: asMap(c), Note: note}, nil
 		})
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "list_candidates", Annotations: readOnly,

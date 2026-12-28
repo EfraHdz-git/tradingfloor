@@ -63,9 +63,13 @@ type Season struct {
 	// "" while it plays, then "evaluating" (no new rounds; the review and
 	// the planner run) and "ready" (waiting for the owner's passkey to start
 	// the next season).
-	MaxRounds int       `json:"max_rounds,omitempty"`
-	Phase     string    `json:"phase,omitempty"`
-	EndedAt   time.Time `json:"ended_at,omitempty"`
+	// StartChampion (season 2) leads the live trades until a team qualifies
+	// as champion in the season; chosen at approval from the previous
+	// season's evidence.
+	StartChampion string    `json:"start_champion,omitempty"`
+	MaxRounds     int       `json:"max_rounds,omitempty"`
+	Phase         string    `json:"phase,omitempty"`
+	EndedAt       time.Time `json:"ended_at,omitempty"`
 }
 
 // Rounds is how many rounds the season lasts.
@@ -440,6 +444,13 @@ func (e *Engine) prepare(ctx context.Context, uid string) Lineup {
 	for role, v := range l.RoleBudgets {
 		e.AI.SetRoleBudget(role, v)
 	}
+	// Season 2: the last 30% of each provider budget is kept for the trading
+	// decisions, so support work can no longer block discovery as in season 1.
+	if l.V2() {
+		e.AI.SetReserve(0.3, "discovery", "confirmation", "manager", "candidate_review")
+	} else {
+		e.AI.SetReserve(0)
+	}
 	return l
 }
 
@@ -684,7 +695,12 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 		return o
 	}
 
-	res, err := e.AI.Call(ctx, t.Discovery, ai.Request{Agent: t.Name + ":discovery", Trace: r.ID, System: discoverySystem, Prompt: snap, Schema: discoverySchema,
+	v2 := loadLineup(ctx, e.Store, uid).V2()
+	sys := discoverySystem
+	if v2 {
+		sys = discoverySystemV2
+	}
+	res, err := e.AI.Call(ctx, t.Discovery, ai.Request{Agent: t.Name + ":discovery", Trace: r.ID, System: sys, Prompt: snap, Schema: discoverySchema,
 		MaxTokens: 8000})
 	e.record(ctx, uid, r.ID, t.Name+":discovery", r.Epic, res, err)
 	p.CostUSD += res.CostUSD
@@ -700,6 +716,15 @@ func (e *Engine) teamProposal(ctx context.Context, uid string, r *store.Round, t
 	detail["discovery"] = d
 	detail["grounding"] = grounding(d, snap, (m.Bid+m.Offer)/2)
 	p.Confidence, p.Thesis = d.Confidence, d.Thesis
+	if d.Action == "NONE" && v2 {
+		// Season 2: discovery always proposes; a NONE that still gave its
+		// setup goes on with that setup (the confirmer decides).
+		if f := d.Forced; f != nil && (f.Action == "BUY" || f.Action == "SELL") && levelsOK(*f, m.Bid, m.Offer) == nil {
+			d.idea = *f
+			detail["discovery"] = d
+			p.Confidence, p.Thesis = 0, f.Thesis
+		}
+	}
 	if d.Action == "NONE" {
 		// The setup it would take if it had to: paper-traded on its own
 		// (never judged, never live) to measure skill on the rounds it skips.
@@ -1117,192 +1142,206 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		answers = append(answers, ruleP)
 		sort.Slice(answers, func(i, j int) bool { return answers[i].Label < answers[j].Label })
 	}
-	ruleStudy := e.ruleStudy(ctx, uid, r, l, ruleP, snap, m)
-
-	// Blind cross-judging: each team's judge grades the other teams' answers.
-	scores := map[string][]float64{}
-	judgeDetail := map[string]any{}
-	if len(trading) > 0 || ruleP != nil {
-		for _, t := range l.Teams {
-			if !e.AI.Has(t.Judge.Provider) {
-				continue
-			}
-			var others []*store.Proposal
-			for _, p := range answers {
-				if p.Team != t.Name {
-					others = append(others, p)
-				}
-			}
-			if len(others) == 0 {
-				continue
-			}
-			res, err := e.AI.Call(ctx, t.Judge, ai.Request{Agent: t.Name + ":judge", Trace: r.ID, System: judgeSystem,
-				Prompt: snap + "\n\nProposals:\n" + blindText(others, nil, m.Bid, m.Offer), Schema: judgeSchema, MaxTokens: 3000, Timeout: 90 * time.Second})
-			e.record(ctx, uid, r.ID, t.Name+":judge", r.Epic, res, err)
-			r.CostUSD += res.CostUSD
-			if err != nil {
-				continue
-			}
-			var out struct {
-				Scores []struct {
-					Label          string `json:"label"`
-					Groundedness   int    `json:"groundedness"`
-					Logic          int    `json:"logic"`
-					RiskDiscipline int    `json:"risk_discipline"`
-					Consist        int    `json:"consistency"`
-					Comment        string `json:"comment"`
-				} `json:"scores"`
-			}
-			if json.Unmarshal(res.JSON, &out) != nil {
-				continue
-			}
-			var mine []any
-			for _, sc := range out.Scores {
-				var ok bool
-				for _, p := range others {
-					ok = ok || p.Label == sc.Label
-				}
-				if !ok {
-					continue
-				}
-				avg := float64(sc.Groundedness+sc.Logic+sc.RiskDiscipline+sc.Consist) / 4
-				scores[sc.Label] = append(scores[sc.Label], math.Min(10, math.Max(0, avg)))
-				mine = append(mine, sc)
-			}
-			judgeDetail[t.Name] = mine
-		}
-	}
-	avgScore := map[string]float64{}
-	for _, p := range answers {
-		if v := scores[p.Label]; len(v) > 0 {
-			var sum float64
-			for _, x := range v {
-				sum += x
-			}
-			a := round(sum/float64(len(v)), 2)
-			avgScore[p.Label] = a
-			p.JudgeScore = &a
-		}
+	var ruleStudy []*store.Proposal
+	if !l.V2() { // season 2 stops the rule study (its AI calls cost more than they told)
+		ruleStudy = e.ruleStudy(ctx, uid, r, l, ruleP, snap, m)
 	}
 
-	// The committee panel: one committee per provider decides independently
-	// on the same blind proposals; which one's decision counts rotates by
-	// round, the others are recorded as shadow committees for comparison.
 	var winner *store.Proposal
 	deciderProvider := ""
-	panel := l.Committees
-	if (len(trading) > 0 || ruleP != nil) && len(panel) > 0 {
-		labels := make([]string, len(answers))
-		for i, p := range answers {
-			labels[i] = p.Label
+	scores := map[string][]float64{}
+	judgeDetail := map[string]any{}
+	if l.V2() {
+		// Season 2: no judges or committees; the champion's confirmed idea is
+		// the round's pick (paper for every other idea, as always).
+		winner = e.championPick(ctx, uid, s, answers)
+		if winner != nil {
+			winner.Winner = true
+			r.WinnerTeam = winner.Team
 		}
-		type pick struct {
-			Route   ai.Route        `json:"route"`
-			Answer  json.RawMessage `json:"answer,omitempty"`
-			Error   string          `json:"error,omitempty"`
-			Winner  string          `json:"winner"`
-			Decides bool            `json:"decides"`
-		}
-		picks := make([]pick, len(panel))
-		decider := rotation(r.ID, len(panel))
-		var wg sync.WaitGroup
-		var costMu sync.Mutex
-		for i, cr := range panel {
-			if !e.AI.Has(cr.Provider) {
-				picks[i] = pick{Route: cr, Error: "provider not configured"}
-				continue
-			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				res, err := e.AI.Call(ctx, cr, ai.Request{Agent: "committee", Trace: r.ID, System: committeeSystem,
-					Prompt: snap + "\n\nProposals:\n" + blindText(answers, avgScore, m.Bid, m.Offer), Schema: committeeSchema(labels), MaxTokens: 8000})
-				e.record(ctx, uid, r.ID, "committee", r.Epic, res, err)
-				picks[i] = pick{Route: cr, Answer: res.JSON}
-				costMu.Lock()
+	} else {
+		// Blind cross-judging: each team's judge grades the other teams' answers.
+		if len(trading) > 0 || ruleP != nil {
+			for _, t := range l.Teams {
+				if !e.AI.Has(t.Judge.Provider) {
+					continue
+				}
+				var others []*store.Proposal
+				for _, p := range answers {
+					if p.Team != t.Name {
+						others = append(others, p)
+					}
+				}
+				if len(others) == 0 {
+					continue
+				}
+				res, err := e.AI.Call(ctx, t.Judge, ai.Request{Agent: t.Name + ":judge", Trace: r.ID, System: judgeSystem,
+					Prompt: snap + "\n\nProposals:\n" + blindText(others, nil, m.Bid, m.Offer), Schema: judgeSchema, MaxTokens: 3000, Timeout: 90 * time.Second})
+				e.record(ctx, uid, r.ID, t.Name+":judge", r.Epic, res, err)
 				r.CostUSD += res.CostUSD
-				costMu.Unlock()
 				if err != nil {
-					picks[i].Error = clipText(err.Error(), 200)
-					return
+					continue
 				}
 				var out struct {
-					Winner string `json:"winner"`
+					Scores []struct {
+						Label          string `json:"label"`
+						Groundedness   int    `json:"groundedness"`
+						Logic          int    `json:"logic"`
+						RiskDiscipline int    `json:"risk_discipline"`
+						Consist        int    `json:"consistency"`
+						Comment        string `json:"comment"`
+					} `json:"scores"`
 				}
-				_ = json.Unmarshal(res.JSON, &out)
-				picks[i].Winner = out.Winner
-			}()
-		}
-		wg.Wait()
-		// The rotating decider; if it failed, the next committee that answered.
-		for k := 0; k < len(panel); k++ {
-			i := (decider + k) % len(panel)
-			if picks[i].Error == "" && len(picks[i].Answer) > 0 {
-				decider = i
-				break
+				if json.Unmarshal(res.JSON, &out) != nil {
+					continue
+				}
+				var mine []any
+				for _, sc := range out.Scores {
+					var ok bool
+					for _, p := range others {
+						ok = ok || p.Label == sc.Label
+					}
+					if !ok {
+						continue
+					}
+					avg := float64(sc.Groundedness+sc.Logic+sc.RiskDiscipline+sc.Consist) / 4
+					scores[sc.Label] = append(scores[sc.Label], math.Min(10, math.Max(0, avg)))
+					mine = append(mine, sc)
+				}
+				judgeDetail[t.Name] = mine
 			}
 		}
-		picks[decider].Decides = true
-		deciderProvider = panel[decider].Provider
-		r.Committee, _ = json.Marshal(map[string]any{"decider": panel[decider].Provider, "panel": picks})
-		var out struct {
-			Winner  string `json:"winner"`
-			Ranking []struct {
-				Label string  `json:"label"`
-				Score float64 `json:"score"`
-			} `json:"ranking"`
+		avgScore := map[string]float64{}
+		for _, p := range answers {
+			if v := scores[p.Label]; len(v) > 0 {
+				var sum float64
+				for _, x := range v {
+					sum += x
+				}
+				a := round(sum/float64(len(v)), 2)
+				avgScore[p.Label] = a
+				p.JudgeScore = &a
+			}
 		}
-		if json.Unmarshal(picks[decider].Answer, &out) == nil {
-			cs := map[string]float64{}
-			for _, rk := range out.Ranking {
-				cs[rk.Label] = rk.Score
+
+		// The committee panel: one committee per provider decides independently
+		// on the same blind proposals; which one's decision counts rotates by
+		// round, the others are recorded as shadow committees for comparison.
+		panel := l.Committees
+		if (len(trading) > 0 || ruleP != nil) && len(panel) > 0 {
+			labels := make([]string, len(answers))
+			for i, p := range answers {
+				labels[i] = p.Label
 			}
-			for _, p := range answers {
-				if v, ok := cs[p.Label]; ok {
-					v := v
-					p.CommitteeScore = &v
+			type pick struct {
+				Route   ai.Route        `json:"route"`
+				Answer  json.RawMessage `json:"answer,omitempty"`
+				Error   string          `json:"error,omitempty"`
+				Winner  string          `json:"winner"`
+				Decides bool            `json:"decides"`
+			}
+			picks := make([]pick, len(panel))
+			decider := rotation(r.ID, len(panel))
+			var wg sync.WaitGroup
+			var costMu sync.Mutex
+			for i, cr := range panel {
+				if !e.AI.Has(cr.Provider) {
+					picks[i] = pick{Route: cr, Error: "provider not configured"}
+					continue
 				}
-				if p.Label == out.Winner {
-					winner = p
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					res, err := e.AI.Call(ctx, cr, ai.Request{Agent: "committee", Trace: r.ID, System: committeeSystem,
+						Prompt: snap + "\n\nProposals:\n" + blindText(answers, avgScore, m.Bid, m.Offer), Schema: committeeSchema(labels), MaxTokens: 8000})
+					e.record(ctx, uid, r.ID, "committee", r.Epic, res, err)
+					picks[i] = pick{Route: cr, Answer: res.JSON}
+					costMu.Lock()
+					r.CostUSD += res.CostUSD
+					costMu.Unlock()
+					if err != nil {
+						picks[i].Error = clipText(err.Error(), 200)
+						return
+					}
+					var out struct {
+						Winner string `json:"winner"`
+					}
+					_ = json.Unmarshal(res.JSON, &out)
+					picks[i].Winner = out.Winner
+				}()
+			}
+			wg.Wait()
+			// The rotating decider; if it failed, the next committee that answered.
+			for k := 0; k < len(panel); k++ {
+				i := (decider + k) % len(panel)
+				if picks[i].Error == "" && len(picks[i].Answer) > 0 {
+					decider = i
+					break
 				}
 			}
-			// A tie with the champion's proposal goes to the champion.
-			if winner != nil {
-				champ := e.champion(ctx, uid, s)
+			picks[decider].Decides = true
+			deciderProvider = panel[decider].Provider
+			r.Committee, _ = json.Marshal(map[string]any{"decider": panel[decider].Provider, "panel": picks})
+			var out struct {
+				Winner  string `json:"winner"`
+				Ranking []struct {
+					Label string  `json:"label"`
+					Score float64 `json:"score"`
+				} `json:"ranking"`
+			}
+			if json.Unmarshal(picks[decider].Answer, &out) == nil {
+				cs := map[string]float64{}
+				for _, rk := range out.Ranking {
+					cs[rk.Label] = rk.Score
+				}
 				for _, p := range answers {
-					if p != winner && p.Team == champ && p.CommitteeScore != nil && winner.CommitteeScore != nil &&
-						*p.CommitteeScore == *winner.CommitteeScore {
+					if v, ok := cs[p.Label]; ok {
+						v := v
+						p.CommitteeScore = &v
+					}
+					if p.Label == out.Winner {
 						winner = p
+					}
+				}
+				// A tie with the champion's proposal goes to the champion.
+				if winner != nil {
+					champ := e.champion(ctx, uid, s)
+					for _, p := range answers {
+						if p != winner && p.Team == champ && p.CommitteeScore != nil && winner.CommitteeScore != nil &&
+							*p.CommitteeScore == *winner.CommitteeScore {
+							winner = p
+						}
 					}
 				}
 			}
 		}
-	}
-	if winner != nil {
-		winner.Winner = true
-		r.WinnerTeam = winner.Team
-	}
-	// When the simple rule wins, record the AI proposal the committee ranked
-	// best without it, so the committee's own results stay comparable.
-	if winner != nil && winner.Team == BaselineRule {
-		var best *store.Proposal
-		for _, p := range answers {
-			if p.Team != BaselineRule && p.CommitteeScore != nil && (best == nil || *p.CommitteeScore > *best.CommitteeScore) {
-				best = p
+		if winner != nil {
+			winner.Winner = true
+			r.WinnerTeam = winner.Team
+		}
+		// When the simple rule wins, record the AI proposal the committee ranked
+		// best without it, so the committee's own results stay comparable.
+		if winner != nil && winner.Team == BaselineRule {
+			var best *store.Proposal
+			for _, p := range answers {
+				if p.Team != BaselineRule && p.CommitteeScore != nil && (best == nil || *p.CommitteeScore > *best.CommitteeScore) {
+					best = p
+				}
 			}
+			var c map[string]any
+			_ = json.Unmarshal(r.Committee, &c)
+			if c == nil {
+				c = map[string]any{}
+			}
+			if best != nil {
+				setDetail(best, "ai_only_pick", true)
+				c["ai_only_pick"] = map[string]any{"label": best.Label, "team": best.Team}
+			} else {
+				c["ai_only_pick"] = nil
+			}
+			r.Committee, _ = json.Marshal(c)
 		}
-		var c map[string]any
-		_ = json.Unmarshal(r.Committee, &c)
-		if c == nil {
-			c = map[string]any{}
-		}
-		if best != nil {
-			setDetail(best, "ai_only_pick", true)
-			c["ai_only_pick"] = map[string]any{"label": best.Label, "team": best.Team}
-		} else {
-			c["ai_only_pick"] = nil
-		}
-		r.Committee, _ = json.Marshal(c)
+
 	}
 
 	// Paper trades for every trading proposal (the winner's too), every
@@ -1423,7 +1462,9 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 			_ = e.Store.UpdateCandidate(ctx, cand)
 		}
 	}
-	r.CostUSD += e.evaluateRound(ctx, uid, l, r, props)
+	if !l.V2() { // season 2 stops the per-round AI evaluators
+		r.CostUSD += e.evaluateRound(ctx, uid, l, r, props)
+	}
 	r.Status = "decided"
 	if err := e.Store.SaveRound(ctx, r); err != nil {
 		return r, err
@@ -1693,4 +1734,24 @@ func (e *Engine) budgetEvents(ctx context.Context, uid string, l Lineup, now tim
 	if changed {
 		_ = e.Store.PutSetting(ctx, uid, "autopilot_budget_events", sent)
 	}
+}
+
+// championPick (season 2) is the round's pick: the champion's valid trading
+// idea, or none. Until a team qualifies as champion in the season, the
+// starting champion chosen at the season's approval (from the previous
+// season's evidence) leads.
+func (e *Engine) championPick(ctx context.Context, uid string, s Season, answers []*store.Proposal) *store.Proposal {
+	champ := e.champion(ctx, uid, s)
+	if champ == "" {
+		champ = s.StartChampion
+	}
+	if champ == "" {
+		return nil
+	}
+	for _, p := range answers {
+		if p.Team == champ && p.Valid && p.Action != "NONE" {
+			return p
+		}
+	}
+	return nil
 }

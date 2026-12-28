@@ -251,7 +251,13 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 			views[p.Epic] = v
 		}
 		trigKey, trigWhy := e.eventTrigger(ctx, p, v, prog, now)
-		if !weekend && trigKey == "" && !requested[p.ID] && !requested[p.RoundID] && !reviewDue(p, prog, now) {
+		// Season 2: managers act on triggers only (milestones, market events,
+		// the Friday review, chat requests), not on the hourly check-in.
+		due := reviewDue(p, prog, now)
+		if l.V2() {
+			due = milestoneLevel(prog) > p.Milestone
+		}
+		if !weekend && trigKey == "" && !requested[p.ID] && !requested[p.RoundID] && !due {
 			_ = e.Store.SaveProposal(ctx, p) // keeps the peak
 			continue
 		}

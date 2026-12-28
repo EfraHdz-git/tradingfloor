@@ -124,6 +124,28 @@ export function RoundFlow({ d, compact }: { d: RoundDetail; compact?: boolean })
     return p.valid === false ? "Invalid" : "—";
   };
   const timeline = [...steps].filter((s) => s.role !== "evaluator");
+  if (d.round.trigger === "chatgpt_direct") {
+    const p = props.find((x) => x.team === "chatgpt");
+    return (
+      <Section title="ChatGPT trade" meta="Direct, outside rounds">
+        <div className="muted">
+          ChatGPT's own setup: {p ? `${p.action === "BUY" ? "Buy" : "Sell"} ${d.round.epic}` : d.round.epic}, traded at its own entry and
+          size like your manual trades. No round, confirmer or committee.
+        </div>
+        <div className="facts">
+          <span>
+            Live <b>{d.round.live_status || "paper only"}</b>
+          </span>
+          {d.round.live_note && <span>{d.round.live_note}</span>}
+          {p?.paper_status && (
+            <span>
+              Paper <b>{outcome("chatgpt")}</b>
+            </span>
+          )}
+        </div>
+      </Section>
+    );
+  }
   return (
     <div className="stack">
       <div className="scroll-x flow-wrap">
@@ -201,9 +223,13 @@ export function RoundFlow({ d, compact }: { d: RoundDetail; compact?: boolean })
       <div className={compact ? "grid main" : "grid main"}>
         <Section title="Decision" meta={running ? "In progress" : d.round.status === "interrupted" ? "Interrupted" : "Decided"}>
           {committees.length === 0 ? (
-            <Empty hint="The committee decides once the teams have proposed and graded each other.">
-              {running ? "Waiting for the committee." : "No committee decision recorded."}
-            </Empty>
+            running ? (
+              <Empty hint="The pick is made once the teams have proposed and been confirmed.">Waiting for the decision.</Empty>
+            ) : (
+              <Empty hint="From season 2 there is no committee: the champion's confirmed idea is the pick.">
+                {winner ? "The champion's idea was picked." : "The champion had no confirmed idea this round."}
+              </Empty>
+            )
           ) : (
             committees.map((c, i) => (
               <div key={i} className="row" style={{ display: "block" }}>

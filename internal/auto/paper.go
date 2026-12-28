@@ -193,6 +193,9 @@ func (e *Engine) enterWaiting(ctx context.Context, b brokers.Client, waiting []*
 	if len(waiting) > 0 {
 		pol, _ = loadPolicy(ctx, e.Store, waiting[0].UserID)
 	}
+	// Season 2: a WAIT enters when its price arrives (after its delay),
+	// without an AI re-check.
+	v2 := len(waiting) > 0 && loadLineup(ctx, e.Store, waiting[0].UserID).V2()
 	rounds := map[string]*store.Round{}
 	roundOf := func(id string) *store.Round {
 		if r, ok := rounds[id]; ok {
@@ -235,7 +238,9 @@ func (e *Engine) enterWaiting(ctx context.Context, b brokers.Client, waiting []*
 			default:
 				continue // still waiting for its re-check, like the live order
 			}
-		} else if d.NotBefore > 0 {
+		} else if d.NotBefore > 0 && v2 && now.Unix() < d.NotBefore {
+			continue // season 2: the WAIT's delay still holds; then the price decides
+		} else if d.NotBefore > 0 && !v2 {
 			if now.Unix() < d.NotBefore || d.TwinOf != "" {
 				continue // its confirmation said WAIT (a twin follows its trade's re-check)
 			}
