@@ -27,6 +27,10 @@ type proposeIn struct {
 	Strategy         string  `json:"strategy,omitempty" jsonschema:"short label, e.g. TREND_PULLBACK"`
 	Rationale        string  `json:"rationale" jsonschema:"why, grounded in market data"`
 	Size             float64 `json:"size,omitempty" jsonschema:"your own position size (season 2); omit to use the owner's size for the market"`
+	Trigger          string  `json:"trigger,omitempty" jsonschema:"entry condition: price (default: enter when the price is inside entry_min..entry_max) or candle_close (also wait for a completed candle to close beyond trigger_level)"`
+	Timeframe        string  `json:"timeframe,omitempty" jsonschema:"candle_close only: 5m, 15m or 1h"`
+	TriggerSide      string  `json:"trigger_side,omitempty" jsonschema:"candle_close only: above or below (default: above for BUY, below for SELL)"`
+	TriggerLevel     float64 `json:"trigger_level,omitempty" jsonschema:"candle_close only: the price the candle must close beyond"`
 }
 
 type candidateIn struct {
@@ -105,29 +109,41 @@ func (s *Server) addPipelineTools(srv *mcp.Server) {
 		return uid, nil
 	}
 
+	entryOrder := func(ctx context.Context, req *mcp.CallToolRequest, in proposeIn) (*mcp.CallToolResult, *objOut, error) {
+		uid, bad := owner(ctx, req)
+		if bad != nil {
+			return bad, nil, nil
+		}
+		var trig *store.EntryTrigger
+		if strings.TrimSpace(in.Trigger) != "" {
+			trig = &store.EntryTrigger{Kind: in.Trigger, Timeframe: in.Timeframe, Side: in.TriggerSide, Level: in.TriggerLevel}
+		}
+		c, err := e.ProposeTrade(ctx, uid, auto.ProposalInput{Epic: in.Epic, Direction: in.Direction, Strategy: in.Strategy,
+			Rationale: in.Rationale, EntryMin: in.EntryMin, EntryMax: in.EntryMax, Stop: in.Stop, Target: in.Target,
+			MaxHoldMinutes: in.MaxHoldMinutes, ExpiresInMinutes: in.ExpiresInMinutes, Size: in.Size, Trigger: trig})
+		if err != nil {
+			return toolErr(err), nil, nil
+		}
+		note := "Queued for the next 15-minute pass (during broker hours). The outcome arrives as an update; follow it with get_candidate."
+		if c.Status == auto.CandWaitingPrice {
+			note = "Checked every minute: " + c.LastReason + ". When the condition is met the order goes out by itself. " +
+				"The outcome arrives as an update; follow it with get_candidate."
+		}
+		return nil, &objOut{Item: asMap(c), Note: note}, nil
+	}
+	const entryOrderHelp = "From season 2 it trades directly, like the owner's manual trades: checked every minute until its " +
+		"expiry, the order goes out by itself at your size (or the owner's size for the market), with your stop and target, as " +
+		"soon as its condition is met. Conditions: trigger 'price' (default): the price is inside entry_min..entry_max; trigger " +
+		"'candle_close': a completed candle of timeframe 5m, 15m or 1h closed above/below trigger_level after the order was " +
+		"placed AND the price is still inside entry_min..entry_max (set the range to how far you accept to chase). It never " +
+		"enters rounds, judges or committees; the limits are recorded but not enforced. In paper mode it is tracked on paper. " +
+		"Its result is tracked on the leaderboard as the chatgpt team. Only when the user asks to place or submit a setup."
+	mcp.AddTool(srv, &mcp.Tool{Name: "place_entry_order", Annotations: change,
+		Description: "Owner only: the alert that places the trade. Use this, not set_alert, when the user wants a trade " +
+			"entered automatically when a price or candle condition hits. " + entryOrderHelp}, entryOrder)
 	mcp.AddTool(srv, &mcp.Tool{Name: "propose_trade", Annotations: change,
-		Description: "Owner only: submit your own setup. From season 2 it trades directly, like the owner's manual trades: " +
-			"when the price is inside entry_min..entry_max (within its expiry) the order goes out at your size (or the owner's " +
-			"size for the market), with your stop and target; it never enters rounds, judges or committees, and the limits " +
-			"are recorded but not enforced. In paper mode it is tracked on paper. In season 1 it competed in the next round " +
-			"as the 'chatgpt' contender. Its result is tracked on the leaderboard either way. Only when the user asks to submit a setup."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in proposeIn) (*mcp.CallToolResult, *objOut, error) {
-			uid, bad := owner(ctx, req)
-			if bad != nil {
-				return bad, nil, nil
-			}
-			c, err := e.ProposeTrade(ctx, uid, auto.ProposalInput{Epic: in.Epic, Direction: in.Direction, Strategy: in.Strategy,
-				Rationale: in.Rationale, EntryMin: in.EntryMin, EntryMax: in.EntryMax, Stop: in.Stop, Target: in.Target,
-				MaxHoldMinutes: in.MaxHoldMinutes, ExpiresInMinutes: in.ExpiresInMinutes, Size: in.Size})
-			if err != nil {
-				return toolErr(err), nil, nil
-			}
-			note := "Queued for the next 15-minute pass (during broker hours). The outcome arrives as an update; follow it with get_candidate."
-			if c.Status == auto.CandWaitingPrice {
-				note = "Watching the price every minute; it trades when the price is in the entry range. The outcome arrives as an update; follow it with get_candidate."
-			}
-			return nil, &objOut{Item: asMap(c), Note: note}, nil
-		})
+		Description: "Owner only: submit your own setup (same as place_entry_order). " + entryOrderHelp +
+			" In season 1 it competed in the next round as the 'chatgpt' contender."}, entryOrder)
 
 	mcp.AddTool(srv, &mcp.Tool{Name: "list_candidates", Annotations: readOnly,
 		Description: "Owner only: the autopilot's trade candidates (ChatGPT submissions and round winners waiting for entry " +

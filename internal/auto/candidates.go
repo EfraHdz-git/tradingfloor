@@ -321,6 +321,10 @@ type ProposalInput struct {
 	EntryMin, EntryMax, Stop, Target     float64
 	MaxHoldMinutes, ExpiresInMinutes     int
 	Size                                 float64 // ChatGPT's own size (season 2); 0: the owner's ceiling for the market
+	// Trigger (season 2 entry orders): nil or kind "price" = enter when the
+	// price is inside the entry range; kind "candle_close" = also wait for a
+	// completed candle of Timeframe to close beyond Level (Side above/below).
+	Trigger *store.EntryTrigger
 }
 
 // ProposeTrade queues ChatGPT's setup for the next round as the chatgpt
@@ -384,7 +388,12 @@ func (e *Engine) ProposeTrade(ctx context.Context, uid string, in ProposalInput)
 			sz := in.Size
 			c.Size = &sz
 		}
-		c.Log(now, CandWaitingPrice, "submitted by ChatGPT; trades directly at its own size when the price is in its entry range")
+		t, err := normalizeTrigger(in.Trigger, in.Direction)
+		if err != nil {
+			return nil, err
+		}
+		c.Trigger = t
+		c.Log(now, CandWaitingPrice, "submitted by ChatGPT; "+waitingNote(c))
 		c.NextAt = &now
 		return c, e.Store.CreateCandidate(ctx, c)
 	}

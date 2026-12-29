@@ -2,11 +2,13 @@ package auto
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/EfraHdz-git/tradingbud/internal/brokers"
+	"github.com/EfraHdz-git/tradingbud/internal/capital"
 	"github.com/EfraHdz-git/tradingbud/internal/store"
 )
 
@@ -47,11 +49,23 @@ func (e *Engine) directCandidate(ctx context.Context, c *store.Candidate, now ti
 	if err != nil {
 		return err
 	}
-	if _, ok := inRange(c.Direction, m.Bid, m.Offer, c.EntryMin, c.EntryMax); !ok || !TradingHours(now) || !tradeable(m.MarketStatus) {
+	_, ok := inRange(c.Direction, m.Bid, m.Offer, c.EntryMin, c.EntryMax)
+	if ok && TradingHours(now) && tradeable(m.MarketStatus) {
+		// An entry order with a candle condition also needs a completed
+		// candle that closed beyond its level after the order was placed.
+		fired, err := e.triggerFired(ctx, b, c, now)
+		if err != nil {
+			return err
+		}
+		ok = fired
+	} else {
+		ok = false
+	}
+	if !ok {
 		next := now.Add(time.Minute)
 		c.NextAt = &next
-		if c.Status != CandWaitingPrice {
-			c.Log(now, CandWaitingPrice, "waiting for its entry range")
+		if note := waitingNote(c); c.Status != CandWaitingPrice || c.LastReason != note {
+			c.Log(now, CandWaitingPrice, note)
 		}
 		return e.Store.UpdateCandidate(ctx, c)
 	}
@@ -148,4 +162,83 @@ func (e *Engine) directOpen(ctx context.Context, uid string, b brokers.Client, p
 	e.emit(ctx, store.EvPositionOpened, r.ID, uid, map[string]any{"epic": r.Epic, "team": ChatGPTTeam, "deal_id": x.DealID,
 		"size": size, "entry": x.ExecutedPrice, "stop": w.Stop, "target": w.Target})
 	return nil
+}
+
+// Entry-order triggers (season 2): the price inside the entry range is the
+// default; a candle_close trigger also waits for a completed candle of its
+// timeframe to close beyond its level.
+
+var triggerResolutions = map[string]string{"5m": "MINUTE_5", "15m": "MINUTE_15", "1h": "HOUR"}
+
+// normalizeTrigger checks an entry order's trigger; nil or "price" means the
+// price in range is enough.
+func normalizeTrigger(t *store.EntryTrigger, direction string) (*store.EntryTrigger, error) {
+	if t == nil {
+		return nil, nil
+	}
+	n := *t
+	n.Kind = strings.ToLower(strings.TrimSpace(n.Kind))
+	n.Timeframe = strings.ToLower(strings.TrimSpace(n.Timeframe))
+	n.Side = strings.ToLower(strings.TrimSpace(n.Side))
+	switch n.Kind {
+	case "", "price":
+		return nil, nil
+	case "candle_close":
+		if _, ok := triggerResolutions[n.Timeframe]; !ok {
+			return nil, errors.New("timeframe must be 5m, 15m or 1h")
+		}
+		if n.Side == "" {
+			n.Side = map[string]string{"BUY": "above", "SELL": "below"}[direction]
+		}
+		if n.Side != "above" && n.Side != "below" {
+			return nil, errors.New("side must be above or below")
+		}
+		if n.Level <= 0 {
+			return nil, errors.New("level must be a positive price")
+		}
+		return &n, nil
+	}
+	return nil, fmt.Errorf("trigger must be price or candle_close, not %q", t.Kind)
+}
+
+// waitingNote says what an entry order is waiting for.
+func waitingNote(c *store.Candidate) string {
+	rng := fmt.Sprintf("the price inside %s-%s", num(c.EntryMin), num(c.EntryMax))
+	if t := c.Trigger; t != nil && t.Kind == "candle_close" {
+		return fmt.Sprintf("waiting for a %s candle to close %s %s, with %s", t.Timeframe, t.Side, num(t.Level), rng)
+	}
+	return "waiting for " + rng + ", then it trades at its own size"
+}
+
+// triggerFired says whether the entry order's condition is met: always for
+// a price trigger; for candle_close, a completed candle (not the forming
+// one) that ended after the order was placed and closed beyond the level.
+func (e *Engine) triggerFired(ctx context.Context, b brokers.Client, c *store.Candidate, now time.Time) (bool, error) {
+	t := c.Trigger
+	if t == nil || t.Kind != "candle_close" {
+		return true, nil
+	}
+	res := triggerResolutions[t.Timeframe]
+	step := capital.Resolutions[res]
+	if step <= 0 {
+		return false, fmt.Errorf("unknown resolution %s", res)
+	}
+	cs, err := b.Candles(ctx, c.Epic, res, 6)
+	if err != nil {
+		return false, err
+	}
+	for i := len(cs) - 1; i >= 0; i-- {
+		end := cs[i].Time.Add(step)
+		if end.After(now) {
+			continue // still forming
+		}
+		if !end.After(c.CreatedAt) {
+			return false, nil // the latest completed candle ended before the order existed
+		}
+		if t.Side == "above" {
+			return cs[i].Close > t.Level, nil
+		}
+		return cs[i].Close < t.Level, nil
+	}
+	return false, nil
 }

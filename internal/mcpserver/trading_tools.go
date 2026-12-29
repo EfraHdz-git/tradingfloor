@@ -323,7 +323,8 @@ func (s *Server) addTradingTools(srv *mcp.Server) {
 	}
 	mcp.AddTool(srv, &mcp.Tool{Name: "set_alert", Annotations: change,
 		Description: "Notify the user once when a condition is met (checked every minute; one-shot), as a TradingFloor update " +
-			"to their assistant (ChatGPT event subscription or Claude routine). Informational only: it never trades. " +
+			"to their assistant (ChatGPT event subscription or Claude routine). It only notifies and never trades: to have a " +
+			"trade placed automatically when a price or candle condition hits, use place_entry_order. " +
 			"No approval needed. Kinds: " + strings.Join(sortStrings(kinds), "; ") + "."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in alertIn) (*mcp.CallToolResult, *store.Alert, error) {
 			epic := ""
