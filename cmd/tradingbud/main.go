@@ -279,6 +279,8 @@ func run() error {
 	tr.Handle(auto.NewSeasonAction, autopilot.ApproveNewSeason)
 	// Rule-only trading (the AI teams stop) is switched on with the passkey.
 	tr.Handle(auto.RuleOnlyAction, autopilot.ApproveRuleOnly)
+	// The owner's risk limits, from the dashboard, with the passkey.
+	tr.Handle(auto.RiskLimitsAction, autopilot.ApproveRiskLimits)
 	mcpSrv.SetAutopilot(autopilot)
 	// Analytics: evaluation data to BigQuery after every autopilot pass (on Cloud Run only).
 	var exporter *analytics.Exporter

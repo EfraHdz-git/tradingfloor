@@ -48,6 +48,9 @@ func (f *fakeEngine) RequestRuleOnly(context.Context, string) (string, error) { 
 func (f *fakeEngine) ShadowManager(context.Context, string) (*auto.ShadowScore, error) {
 	return &auto.ShadowScore{}, nil
 }
+func (f *fakeEngine) RequestRiskLimits(context.Context, string, auto.RiskLimits) (string, error) {
+	return "", nil
+}
 func (f *fakeEngine) RoundsRunning(context.Context) (int, error) {
 	return 2, nil
 }

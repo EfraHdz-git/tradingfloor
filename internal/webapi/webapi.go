@@ -28,6 +28,7 @@ type Engine interface {
 	RequestNewSeason(ctx context.Context, uid, choice string) (string, error)
 	EndSeasonNow(ctx context.Context, uid string) (int, error)
 	RequestRuleOnly(ctx context.Context, uid string) (string, error)
+	RequestRiskLimits(ctx context.Context, uid string, in auto.RiskLimits) (string, error)
 	ShadowManager(ctx context.Context, uid string) (*auto.ShadowScore, error)
 	Rounds(ctx context.Context, uid string, limit int) ([]auto.RoundSummary, error)
 	RoundDetail(ctx context.Context, uid, id string) (*auto.RoundDetail, error)
@@ -119,6 +120,7 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/app/season/next", post(a.nextSeason))
 	mux.HandleFunc("POST /api/app/season/end", post(a.endSeason))
 	mux.HandleFunc("POST /api/app/rule-only", post(a.ruleOnly))
+	mux.HandleFunc("POST /api/app/risk-limits", post(a.riskLimits))
 }
 
 // rounds lists the latest rounds (owner only).
@@ -207,6 +209,32 @@ func (a *API) ruleOnly(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.season.invalidate()
+	writeJSON(w, map[string]string{"approval_url": url}, false)
+}
+
+// riskLimits asks for the passkey to change the risk limits (owner only).
+func (a *API) riskLimits(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil {
+		http.Error(w, "sign in", http.StatusUnauthorized)
+		return
+	}
+	if !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	var in auto.RiskLimits
+	if json.NewDecoder(r.Body).Decode(&in) != nil {
+		http.Error(w, "JSON expected", http.StatusBadRequest)
+		return
+	}
+	url, err := a.Engine.RequestRiskLimits(r.Context(), u.ID, in)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
 	writeJSON(w, map[string]string{"approval_url": url}, false)
 }
 
@@ -397,7 +425,8 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 		"account": acct, "positions": ps, "today": today, "season": season, "shadow_manager": shadow, "mode": st.Mode, "in_entry_window": st.InEntryWindow,
 		"ai_spend": st.Spend, "rounds_today": st.RoundsToday, "policy": map[string]any{
 			"max_daily_loss_pct": st.Policy.MaxDailyLossPct, "max_margin_pct": st.Policy.MaxMarginPct,
-			"max_aggregate_risk_pct": st.Policy.MaxAggregateRiskPct},
+			"max_aggregate_risk_pct": st.Policy.MaxAggregateRiskPct, "max_correlated_risk_pct": st.Policy.MaxCorrelatedRiskPct,
+			"max_pilot_drawdown_pct": st.Policy.MaxPilotDrawdownPct, "max_risk_per_trade_pct": st.Policy.MaxRiskPerTradePct},
 	}, false)
 }
 
