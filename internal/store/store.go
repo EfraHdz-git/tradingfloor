@@ -290,3 +290,6 @@ func (s *Store) VerifyAudit(ctx context.Context) (int64, error) {
 	}
 	return 0, rows.Err()
 }
+
+// SetClock replaces the store's clock (tests that run on a fixed time).
+func (s *Store) SetClock(now func() time.Time) { s.now = now }
