@@ -46,6 +46,12 @@ type Policy struct {
 	ScoutEveryMinutes int    `json:"scout_every_minutes"` // cheap full scan of all markets
 	MaxRoundsPerScan  int    `json:"max_rounds_per_scan"`
 	RoundCooldownMin  int    `json:"round_cooldown_minutes"` // before the same market again
+	// OneRuleTradePerMarketDay: the screener rule opens at most one live
+	// trade per market and direction per day (policy time zone); the other
+	// direction is allowed (the owner's decision of 2026-12-29: quick
+	// re-entries in the same direction, especially after a win, lost money on
+	// paper). Its paper trades go on, to measure it.
+	OneRuleTradePerMarketDay bool `json:"one_rule_trade_per_market_per_day"`
 }
 
 var DefaultMarkets = []string{"NATURALGAS", "OIL_CRUDE", "GOLD", "SILVER", "COPPER", "US100", "US500",
@@ -67,7 +73,7 @@ func DefaultPolicy() Policy {
 		InstrumentSizes: DefaultSizes(), Markets: DefaultMarkets, AIMonthlyBudgetUSD: 15,
 		DiscoveryEveryMinutes: 15, Timezone: "America/Mexico_City",
 		EntryWindowStart: "22:00", EntryWindowEnd: "11:00", ScoutEveryMinutes: 60,
-		MaxRoundsPerScan: 2, RoundCooldownMin: 90}
+		MaxRoundsPerScan: 2, RoundCooldownMin: 90, OneRuleTradePerMarketDay: true}
 }
 
 // State is the autopilot's switch and pilot bookkeeping.

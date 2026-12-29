@@ -1442,6 +1442,9 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		r.LiveNote = winner.Team + "'s decision not to trade was chosen"
 	case winner.Team == BaselineRule && !l.RuleOnly():
 		r.LiveNote = "the simple rule's idea was chosen (shadow contender: paper only)"
+	case winner.Team == BaselineRule && pol.OneRuleTradePerMarketDay && e.ruleTradedToday(ctx, uid, pol, r, winner.Action):
+		r.LiveStatus, r.LiveNote = "skipped", fmt.Sprintf("the rule already traded %s %s today (one trade per market and direction per day); paper only",
+			strings.ToLower(winner.Action), r.Epic)
 	case st.Mode != ModeLive:
 		r.LiveNote = "paper mode"
 	default:
@@ -1776,4 +1779,34 @@ func (e *Engine) championPick(ctx context.Context, uid string, s Season, answers
 		}
 	}
 	return nil
+}
+
+// ruleTradedToday says whether the screener rule already opened a live trade
+// on this round's market in this direction today (policy time zone),
+// ChatGPT's and the owner's own trades aside.
+func (e *Engine) ruleTradedToday(ctx context.Context, uid string, pol Policy, r *store.Round, direction string) bool {
+	loc, err := time.LoadLocation(pol.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	lt := e.now().In(loc)
+	rs, err := e.Store.Rounds(ctx, uid, time.Date(lt.Year(), lt.Month(), lt.Day(), 0, 0, 0, 0, loc), "", 1000)
+	if err != nil {
+		return false
+	}
+	for _, x := range rs {
+		if x.ID == r.ID || x.Epic != r.Epic || x.WinnerTeam != BaselineRule || x.LiveDealID == "" {
+			continue
+		}
+		ps, err := e.Store.Proposals(ctx, store.ProposalFilter{RoundID: x.ID, Kind: store.KindRule})
+		if err != nil {
+			continue
+		}
+		for _, p := range ps {
+			if p.Winner && p.Action == direction {
+				return true
+			}
+		}
+	}
+	return false
 }
