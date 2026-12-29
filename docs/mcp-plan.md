@@ -115,7 +115,7 @@ US$10–25 a month.
   `tb_monitor_duration`, `tb_capital_failures`, `tb_event_failures`, `tb_approval_failures`. Uptime
   check on `/readyz` every 5 min from Oregon, Virginia and Iowa. Seven alert policies (down, monitor
   stopped, monitor errors, Capital.com errors, updates not delivered, approved action failed, 5xx) email
-  efraim.hernandez@codetrend.com; about US$0.70/month at $0.10 per condition. Dashboard "TradingFloor".
+  alerts@codetrend.com; about US$0.70/month at $0.10 per condition. Dashboard "TradingFloor".
   The owner's `system_status` tool reports the same counters since the last restart.
 - Cloud Run reserves `/healthz`; use `/health` (liveness) and `/readyz` (database).
 - Broker credentials are per user, entered on `/connect`, sealed with AES-256-GCM in

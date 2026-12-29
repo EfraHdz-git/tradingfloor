@@ -6,7 +6,7 @@ Run once with an access token in GTOKEN (it skips channels, policies and dashboa
 import json, os, sys, urllib.request, urllib.error
 P = "codetrend-personal-tradelab"
 TOK = os.environ["GTOKEN"]
-EMAIL = "efraim.hernandez@codetrend.com"
+EMAIL = "alerts@codetrend.com"
 SVC = 'resource.type="cloud_run_revision" AND resource.labels.service_name="tradingbud"'
 
 def call(method, url, body=None):
