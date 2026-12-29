@@ -95,3 +95,40 @@ func TestApproveRuleOnly(t *testing.T) {
 		t.Fatal("all broker hours are open")
 	}
 }
+
+// The rule opens at most one live trade per market and direction per day;
+// a second signal in the same direction stays on paper, the other direction trades.
+func TestRuleTradesAMarketOncePerDay(t *testing.T) {
+	ctx := context.Background()
+	x, eb := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	b := &seasonBroker{execBroker: *eb}
+	e := &Engine{Store: st, Brokers: oneBroker{b}, Pub: &pubs{}, AI: ai.NewGateway(), Exec: x}
+	l := DefaultLineup()
+	l.Structure = 3
+	_ = st.PutSetting(ctx, user.ID, "autopilot_lineup", l)
+	pol := testPolicy()
+	pol.MaxRiskPerTradePct, pol.OneRuleTradePerMarketDay = 0, true
+	pol.MaxAggregateRiskPct, pol.MaxCorrelatedRiskPct, pol.MaxMarginPct = 0, 0, 0
+	pol.InstrumentSizes = map[string]float64{"GOLD": 0.3}
+	season := Season{Number: 2, StartedAt: time.Now().Add(-time.Hour)}
+	hit := Hit{Epic: "GOLD", Reason: "broke the hourly high", Trigger: "screener", Direction: "BUY"}
+	r1, err := e.RunRound(ctx, user.ID, b, pol, State{Mode: ModeLive}, l, season, hit)
+	if err != nil || r1.LiveStatus != "open" {
+		t.Fatalf("first GOLD trade: %v %s %q", err, r1.LiveStatus, r1.LiveNote)
+	}
+	r2, err := e.RunRound(ctx, user.ID, b, pol, State{Mode: ModeLive}, l, season, hit)
+	if err != nil || r2.LiveStatus != "skipped" || b.opens != 1 {
+		t.Fatalf("a second GOLD buy the same day must stay on paper: %v %s %q opens %d", err, r2.LiveStatus, r2.LiveNote, b.opens)
+	}
+	hit.Direction = "SELL"
+	if r3, err := e.RunRound(ctx, user.ID, b, pol, State{Mode: ModeLive}, l, season, hit); err != nil || r3.LiveStatus != "open" || b.opens != 2 {
+		t.Fatalf("the other direction is allowed: %v %s %q opens %d", err, r3.LiveStatus, r3.LiveNote, b.opens)
+	}
+	props, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r2.ID, Kind: store.KindRule})
+	if len(props) != 1 || props[0].PaperStatus == "none" {
+		t.Fatalf("its paper trade still runs: %+v", props)
+	}
+}

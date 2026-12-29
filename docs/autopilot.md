@@ -121,6 +121,11 @@ leaderboard leader and only breaks committee ties.
   only after 30+ settled pairs with positive value. ChatGPT's entry orders
   and the owner's manual trades go on as before. The switch also removes the
   entry window: new trades at any broker trading hour.
+  The rule opens at most one live trade per market and direction per day
+  (policy `one_rule_trade_per_market_per_day`, on by default since
+  2026-12-29): on paper, re-entering the same move soon after a close lost
+  money, most of all after a win (-0.55R per trade within an hour). The other
+  direction is allowed, and the rule's paper trades go on, to measure it.
 - **Judging the judge:** over settled rounds, the committee's picks are
   compared with a random pick (no trade included), with always following the
   champion, and with the best single team.
