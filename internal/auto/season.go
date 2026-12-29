@@ -521,7 +521,7 @@ func equity(ctx context.Context, b brokers.Client) (float64, error) {
 			a = x
 		}
 	}
-	return a.Balance + a.ProfitLoss, nil
+	return a.Balance, nil // Capital.com's account "balance" already includes open profit/loss (balance = deposit + profitLoss).
 }
 
 func (e *Engine) scout(ctx context.Context, uid string, r ai.Route, views map[string]*marketView, markets []string) ([]Hit, float64, error) {
@@ -1575,7 +1575,7 @@ func (e *Engine) dayStartEquity(ctx context.Context, uid string, b brokers.Clien
 	if a.Balance <= 0 {
 		return 0
 	}
-	ds.Day, ds.Equity = day, round(a.Balance+a.ProfitLoss, 2)
+	ds.Day, ds.Equity = day, round(a.Balance, 2) // balance is already the account value
 	_ = e.Store.PutSetting(ctx, uid, "autopilot_day_start", ds)
 	return ds.Equity
 }

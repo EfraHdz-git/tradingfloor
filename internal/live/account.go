@@ -119,8 +119,14 @@ func (c *AccountCache) Refresh(ctx context.Context) {
 			upl += ps[i].UPL
 			ps[i].PnLCurrency = a.Currency
 		}
-		eq := a.Balance + upl
-		c.snap = Account{Currency: a.Currency, Balance: a.Balance, Equity: round2(eq), OpenPnL: round2(upl),
+		// Capital.com's "balance" is already the account value (deposit plus
+		// open profit/loss); the settled cash balance is "deposit".
+		eq := a.Balance
+		cash := a.Deposit
+		if cash == 0 {
+			cash = a.Balance - upl
+		}
+		c.snap = Account{Currency: a.Currency, Balance: round2(cash), Equity: round2(eq), OpenPnL: round2(upl),
 			Available: a.Available, Margin: round2(math.Max(0, eq-a.Available)), Positions: ps, UpdatedAt: now}
 	}
 	snap := c.snap

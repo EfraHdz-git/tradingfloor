@@ -65,7 +65,7 @@ func newAPI(user *store.User) (*API, *fakeEngine) {
 	fe := &fakeEngine{}
 	stop, target := 2640.0, 2670.0
 	cache := &live.AccountCache{Fetch: func(context.Context) (capital.Account, []capital.Position, error) {
-		return capital.Account{Currency: "MXN", Balance: 1600, Available: 1000},
+		return capital.Account{Currency: "MXN", Balance: 1780, Deposit: 1600, ProfitLoss: 180, Available: 1000},
 			[]capital.Position{{DealID: "d1", Epic: "GOLD", Direction: "BUY", Level: 2650, Bid: 2660, Offer: 2660.3,
 				StopLevel: &stop, ProfitLevel: &target, UPL: 180}}, nil
 	}}

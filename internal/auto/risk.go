@@ -295,7 +295,7 @@ func evaluate(ctx context.Context, b brokers.Client, pol Policy, pr Proposal, to
 	prefs, _ := b.Preferences(ctx)
 	if mp := capital.MarginPct(m, prefs); mp > 0 {
 		v.MarginAcct = round(size*pr.Entry*mp/100*rate, 2)
-		equity := acct.Balance + acct.ProfitLoss
+		equity := acct.Balance // equity: Capital.com's account "balance" already includes open profit/loss (balance = deposit + profitLoss).
 		used := math.Max(0, equity-acct.Available)
 		if equity > 0 {
 			v.MarginPct = round(100*(used+v.MarginAcct)/equity, 1)
