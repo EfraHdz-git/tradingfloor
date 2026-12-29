@@ -245,7 +245,7 @@ function progressOf(p: Position, price: number): number {
 }
 
 type TeamMoney = { team: string; kind?: string; champion?: boolean; total?: number; settled?: number; won?: number; real_money?: number; real_trades?: number; real_won?: number; real_open?: number };
-type Scorecard = { currency: string; teams: TeamMoney[] | null; committee_money?: number; committee_settled?: number; committee_won?: number };
+type Scorecard = { rule_only?: boolean; currency: string; teams: TeamMoney[] | null; committee_money?: number; committee_settled?: number; committee_won?: number };
 
 const usd = (v: number | undefined) => (v === undefined ? "—" : `$${v.toFixed(2)}`);
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -271,7 +271,7 @@ function RoundStat({ n, max, sub }: { n: number | undefined; max?: number; sub: 
 
 function liveRows(sc: Scorecard): Standing[] {
   return (sc.teams ?? [])
-    .filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule")
+    .filter((t) => playing(t, sc))
     .map((t) => ({
       key: t.team,
       name: teamName(t.team),
@@ -288,7 +288,7 @@ function liveRows(sc: Scorecard): Standing[] {
 
 function paperRows(b: Board | null, sc: Scorecard): Standing[] {
   return (sc.teams ?? [])
-    .filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule")
+    .filter((t) => playing(t, sc))
     .map((t) => {
       const r = b?.teams.find((x) => x.team === t.team);
       const parts = [
@@ -313,7 +313,7 @@ function paperRows(b: Board | null, sc: Scorecard): Standing[] {
 // and what the AI calls behind live trades cost.
 function LiveSeason({ d, sc, board }: { d: Dashboard; sc: Scorecard | null; board: Board | null }) {
   const s = d.season;
-  const teams = (sc?.teams ?? []).filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule");
+  const teams = (sc?.teams ?? []).filter((t) => playing(t, sc));
   const top = [...teams].sort((a, b) => (b.real_money ?? 0) - (a.real_money ?? 0))[0];
   const ccy = sc?.currency ?? "MXN";
   const total = teams.reduce((n, t) => n + (t.real_money ?? 0), 0);
@@ -362,7 +362,7 @@ function PaperSeason({ board, season, sc }: { board: Board | null; season: Dashb
       </Section>
     );
   const ccy = sc.currency;
-  const teams = (sc.teams ?? []).filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule");
+  const teams = (sc.teams ?? []).filter((t) => playing(t, sc));
   const top = [...teams].sort((a, b) => (b.total ?? 0) - (a.total ?? 0))[0];
   const champ = teams.find((t) => t.champion)?.team;
   const ideas = board.teams.reduce((n, t) => n + (t.cost_usd ?? 0), 0);
@@ -545,4 +545,11 @@ function ShadowManagerCard({ s }: { s: NonNullable<Dashboard["shadow_manager"]> 
       </div>
     </Section>
   );
+}
+
+// playing: the teams shown in the standings (in rule-only mode only the
+// simple rule and ChatGPT trade; the stopped AI teams are hidden).
+function playing(t: { team: string; kind?: string }, sc: { rule_only?: boolean } | null | undefined) {
+  if (sc?.rule_only) return t.team === "baseline-rule" || t.team === "chatgpt";
+  return t.kind !== "benchmark" || t.team === "baseline-rule";
 }

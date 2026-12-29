@@ -38,7 +38,7 @@ type TeamMoney = {
   curve: number[];
   agents?: Agent[];
 };
-type Scorecard = { currency: string; teams: TeamMoney[] | null; rounds: number; since: string };
+type Scorecard = { rule_only?: boolean; currency: string; teams: TeamMoney[] | null; rounds: number; since: string };
 type Me = { signed_in: boolean; owner: boolean };
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -225,7 +225,7 @@ function Real({ sc, me }: { sc: Scorecard; me: Me }) {
         </div>
       </Section>
     );
-  const teams = (sc.teams ?? []).filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule");
+  const teams = (sc.teams ?? []).filter((t) => playing(t, sc));
   const ranked = [...teams].sort((a, b) => (b.real_money ?? 0) - (a.real_money ?? 0));
   const total = teams.reduce((s, t) => s + (t.real_money ?? 0), 0);
   const trades = teams.reduce((s, t) => s + (t.real_trades ?? 0), 0);
@@ -280,7 +280,7 @@ function Real({ sc, me }: { sc: Scorecard; me: Me }) {
 }
 
 function Paper({ sc }: { sc: Scorecard }) {
-  const teams = (sc.teams ?? []).filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule");
+  const teams = (sc.teams ?? []).filter((t) => playing(t, sc));
   const bench = (sc.teams ?? []).filter((t) => t.kind === "benchmark" && t.team !== "baseline-rule");
   const ranked = [...teams].sort((a, b) => b.total - a.total);
   const leads = ranked.length > 0 && ranked[0].total > 0 && (ranked.length < 2 || ranked[0].total > ranked[1].total);
@@ -419,7 +419,7 @@ function Human({ sc }: { sc: Scorecard }) {
       </Section>
     );
   const cur = b.trades?.find((t) => t.Currency)?.Currency || sc.currency;
-  const ai = (sc.teams ?? []).filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule").reduce((s, t) => s + (t.real_money ?? 0), 0);
+  const ai = (sc.teams ?? []).filter((t) => playing(t, sc)).reduce((s, t) => s + (t.real_money ?? 0), 0);
   const all = b.all;
   const channels = [...(b.channels ?? [])].sort((x, y) => channelOrder.indexOf(x.channel) - channelOrder.indexOf(y.channel));
   const unclassified = channels.find((c) => c.channel === "HUMAN_UNCLASSIFIED")?.trades ?? 0;
@@ -554,4 +554,11 @@ function Human({ sc }: { sc: Scorecard }) {
       </Section>
     </div>
   );
+}
+
+// playing: the teams shown in the standings (in rule-only mode only the
+// simple rule and ChatGPT trade; the stopped AI teams are hidden).
+function playing(t: { team: string; kind?: string }, sc: { rule_only?: boolean } | null | undefined) {
+  if (sc?.rule_only) return t.team === "baseline-rule" || t.team === "chatgpt";
+  return t.kind !== "benchmark" || t.team === "baseline-rule";
 }

@@ -185,6 +185,9 @@ type Scorecard struct {
 	CommitteeMoney   float64 `json:"committee_money"`
 	CommitteeSettled int     `json:"committee_settled"`
 	CommitteeWon     int     `json:"committee_won"`
+	// RuleOnly: only the simple rule (and ChatGPT) trade; the stopped AI
+	// teams are hidden from the standings.
+	RuleOnly bool `json:"rule_only,omitempty"`
 }
 
 // Scorecard builds the money cards. With owner false, real money is left out
@@ -360,6 +363,7 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 		lineup[t.Name] = t
 	}
 	l := loadLineup(ctx, e.Store, uid)
+	sc.RuleOnly = l.RuleOnly()
 	for i := range sc.Teams {
 		if t, ok := lineup[sc.Teams[i].Team]; ok {
 			sc.Teams[i].Agents = agentsOf(t, roles)
