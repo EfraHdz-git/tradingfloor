@@ -57,7 +57,17 @@ export type ShadowScore = {
   actions: { action: string; pairs: number; value_r: number; hits: number }[];
 };
 
+export type RiskPolicy = {
+  max_daily_loss_pct: number;
+  max_margin_pct: number;
+  max_aggregate_risk_pct: number;
+  max_correlated_risk_pct?: number;
+  max_pilot_drawdown_pct?: number;
+  max_risk_per_trade_pct?: number;
+};
+
 export type Dashboard = {
+  policy?: RiskPolicy;
   shadow_manager?: ShadowScore | null;
   season?: SeasonSummary | null;
   account: Account;
