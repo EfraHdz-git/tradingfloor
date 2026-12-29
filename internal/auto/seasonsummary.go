@@ -26,6 +26,7 @@ type SeasonSummary struct {
 	MaxRounds     int          `json:"max_rounds"`
 	Phase         string       `json:"phase,omitempty"`
 	EndedAt       time.Time    `json:"ended_at,omitempty"`
+	Structure     int          `json:"structure"`
 }
 
 // SpendSplit is one provider's spend, by what it was for.
@@ -52,7 +53,8 @@ func (e *Engine) SeasonSummary(ctx context.Context, uid string) (*SeasonSummary,
 	if err != nil {
 		return nil, err
 	}
-	out := &SeasonSummary{Season: s.Number, StartedAt: s.StartedAt, MaxRounds: s.Rounds(), Phase: s.Phase, EndedAt: s.EndedAt}
+	out := &SeasonSummary{Season: s.Number, StartedAt: s.StartedAt, MaxRounds: s.Rounds(), Phase: s.Phase, EndedAt: s.EndedAt,
+		Structure: loadLineup(ctx, e.Store, uid).Structure}
 	live := map[string]bool{} // round id -> traded live
 	inSeason := map[string]bool{}
 	for _, r := range rs {

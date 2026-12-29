@@ -162,11 +162,22 @@ func evaluate(ctx context.Context, b brokers.Client, pol Policy, pr Proposal, to
 	}
 
 	// Size from risk, capped by the user's size for this market, on the broker's increment.
-	budget := acct.Balance * pol.MaxRiskPerTradePct / 100
+	// With no risk-per-trade limit (0, the owner's decision of 2026-12-29:
+	// "use my sizes"), the owner's size for the market is used as it is.
 	unitRisk := stopDist * rate
-	size := budget / unitRisk
-	if us := pol.InstrumentSizes[pr.Epic]; us > 0 && us < size {
-		size = us
+	exact := pol.MaxRiskPerTradePct <= 0
+	var size float64
+	if exact {
+		size = pol.InstrumentSizes[pr.Epic]
+		if size <= 0 {
+			v.refuse("no size is set for %s", pr.Epic)
+			return v, nil
+		}
+	} else {
+		size = acct.Balance * pol.MaxRiskPerTradePct / 100 / unitRisk
+		if us := pol.InstrumentSizes[pr.Epic]; us > 0 && us < size {
+			size = us
+		}
 	}
 	inc := m.MinSizeIncrement
 	if inc <= 0 {
@@ -177,6 +188,10 @@ func evaluate(ctx context.Context, b brokers.Client, pol Policy, pr Proposal, to
 	}
 	if m.MaxDealSize > 0 && size > m.MaxDealSize {
 		size = m.MaxDealSize
+	}
+	if m.MinDealSize > 0 && size < m.MinDealSize && exact {
+		v.refuse("your size %s for %s is under Capital.com's minimum %s", num(size), pr.Epic, num(m.MinDealSize))
+		return v, nil
 	}
 	if m.MinDealSize > 0 && size < m.MinDealSize {
 		minRisk := m.MinDealSize * unitRisk
@@ -203,7 +218,11 @@ func evaluate(ctx context.Context, b brokers.Client, pol Policy, pr Proposal, to
 	if pol.MaxTradesPerDay > 0 && tradesToday >= pol.MaxTradesPerDay {
 		v.refuse("%d trades opened today (limit %d)", tradesToday, pol.MaxTradesPerDay)
 	}
-	fallback := budget
+	// The risk assumed for an open position without a stop.
+	fallback := acct.Balance * pol.MaxRiskPerTradePct / 100
+	if exact {
+		fallback = size * unitRisk
+	}
 	var openRisk, groupRisk, upl float64
 	g := groups[pr.Epic]
 	for _, p := range ps {
@@ -220,7 +239,18 @@ func evaluate(ctx context.Context, b brokers.Client, pol Policy, pr Proposal, to
 	// stop, with spread, conversion and a slippage allowance, must fit: the
 	// size shrinks to fit, the stop never moves, and a trade that can't fit
 	// even at the broker's minimum asks for the passkey.
-	if pol.MaxDailyLossPct > 0 && !has(pr.Overrides, "daily_loss") {
+	if pol.MaxDailyLossPct > 0 && exact {
+		// With the owner's sizes the daily limit never resizes a trade: once
+		// today's realized loss reaches it, no new trade starts until tomorrow.
+		ref := pr.DayStartEquity
+		if ref <= 0 {
+			ref = acct.Balance
+		}
+		if lim := ref * pol.MaxDailyLossPct / 100; todayPnL <= -lim {
+			v.refuse("today's loss %.2f %s reached the daily limit (%.1f%% of %.2f): no new trades until tomorrow", -todayPnL,
+				acct.Currency, pol.MaxDailyLossPct, ref)
+		}
+	} else if pol.MaxDailyLossPct > 0 && !has(pr.Overrides, "daily_loss") {
 		ref := pr.DayStartEquity
 		if ref <= 0 {
 			ref = acct.Balance
@@ -286,7 +316,9 @@ func evaluate(ctx context.Context, b brokers.Client, pol Policy, pr Proposal, to
 	if dayRef <= 0 {
 		dayRef = acct.Balance
 	}
-	if lossToday := -(todayPnL + upl); pol.MaxDailyLossPct > 0 && lossToday >= dayRef*pol.MaxDailyLossPct/100 &&
+	// (With the owner's sizes the stop-for-the-day rule above replaces it:
+	// no passkey requests.)
+	if lossToday := -(todayPnL + upl); !exact && pol.MaxDailyLossPct > 0 && lossToday >= dayRef*pol.MaxDailyLossPct/100 &&
 		!has(pr.Overrides, "daily_loss") && !has(v.Exceptions, "daily_loss") {
 		v.Exceptions = append(v.Exceptions, "daily_loss")
 		v.ExceptionMsg = append(v.ExceptionMsg, fmt.Sprintf("today's loss is %.2f %s including open positions (limit %.1f%% = %.2f)",

@@ -27,6 +27,8 @@ type Engine interface {
 	SeasonEnd(ctx context.Context, uid string) (*auto.SeasonPlan, error)
 	RequestNewSeason(ctx context.Context, uid, choice string) (string, error)
 	EndSeasonNow(ctx context.Context, uid string) (int, error)
+	RequestRuleOnly(ctx context.Context, uid string) (string, error)
+	ShadowManager(ctx context.Context, uid string) (*auto.ShadowScore, error)
 	Rounds(ctx context.Context, uid string, limit int) ([]auto.RoundSummary, error)
 	RoundDetail(ctx context.Context, uid, id string) (*auto.RoundDetail, error)
 	Status(ctx context.Context, uid string) (*auto.StatusOut, error)
@@ -116,6 +118,7 @@ func (a *API) Routes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("POST /api/app/season/next", post(a.nextSeason))
 	mux.HandleFunc("POST /api/app/season/end", post(a.endSeason))
+	mux.HandleFunc("POST /api/app/rule-only", post(a.ruleOnly))
 }
 
 // rounds lists the latest rounds (owner only).
@@ -183,6 +186,28 @@ func (a *API) seasonEnd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, p, false)
+}
+
+// ruleOnly asks for the passkey to switch to rule-only trading (owner only).
+func (a *API) ruleOnly(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil {
+		http.Error(w, "sign in", http.StatusUnauthorized)
+		return
+	}
+	if !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	url, err := a.Engine.RequestRuleOnly(r.Context(), u.ID)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	a.season.invalidate()
+	writeJSON(w, map[string]string{"approval_url": url}, false)
 }
 
 // endSeason ends the season at its current round count (owner only); the
@@ -367,8 +392,9 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		season = nil
 	}
+	shadow, _ := a.Engine.ShadowManager(r.Context(), u.ID)
 	writeJSON(w, map[string]any{
-		"account": acct, "positions": ps, "today": today, "season": season, "mode": st.Mode, "in_entry_window": st.InEntryWindow,
+		"account": acct, "positions": ps, "today": today, "season": season, "shadow_manager": shadow, "mode": st.Mode, "in_entry_window": st.InEntryWindow,
 		"ai_spend": st.Spend, "rounds_today": st.RoundsToday, "policy": map[string]any{
 			"max_daily_loss_pct": st.Policy.MaxDailyLossPct, "max_margin_pct": st.Policy.MaxMarginPct,
 			"max_aggregate_risk_pct": st.Policy.MaxAggregateRiskPct},

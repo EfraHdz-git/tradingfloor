@@ -25,6 +25,7 @@ func TestEntryOrderCandleCloseTrigger(t *testing.T) {
 	base := time.Date(2026, 12, 29, 15, 2, 0, 0, time.UTC) // broker hours
 	now := base
 	e.Now = func() time.Time { return now }
+	st.SetClock(func() time.Time { return now }) // the order's creation time on the same clock
 	l := DefaultLineup()
 	l.Structure = 2
 	_ = st.PutSetting(ctx, user.ID, "autopilot_lineup", l)

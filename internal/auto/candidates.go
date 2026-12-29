@@ -65,6 +65,11 @@ func (e *Engine) liveOrCandidate(ctx context.Context, uid string, b brokers.Clie
 	if q, err := b.Quote(ctx, w.Epic); err == nil {
 		_, ok = inRange(w.Action, q.Bid, q.Offer, w.EntryMin, w.EntryMax)
 	}
+	if !ok && w.Team == BaselineRule {
+		// The rule has no confirmer to re-check a waiting idea: it trades now or not at all.
+		r.LiveStatus, r.LiveNote = "skipped", "the price left the rule's entry range"
+		return
+	}
 	if ok && waitMin == 0 {
 		e.goLive(ctx, uid, b, pol, r, w, "")
 		if r.LiveStatus != LiveOutsideEntry {

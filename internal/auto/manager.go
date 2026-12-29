@@ -210,6 +210,10 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 	for _, t := range l.Teams {
 		teams[t.Name] = t
 	}
+	if l.RuleOnly() {
+		// The shadow manager manages the paper copies of the rule's trades.
+		teams[ShadowTeam] = Team{Name: ShadowTeam, Manager: l.ShadowManager}
+	}
 	now := e.now().UTC()
 	var n int
 	var cost float64

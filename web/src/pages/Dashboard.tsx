@@ -186,6 +186,7 @@ export default function DashboardPage() {
         paper
       ) : (
       <div className="stack">
+        {d.season && (d.season.structure ?? 0) < 3 && !d.season.phase && <RuleOnlySwitch />}
         <LiveRound />
         <LiveSeason d={d} sc={sc} board={ok} />
         <Standings
@@ -194,6 +195,7 @@ export default function DashboardPage() {
           rows={sc ? liveRows(sc) : null}
           empty={<Empty hint="A team shows here once one of its picks trades live.">No live trades yet.</Empty>}
         />
+        {(d.season?.structure ?? 0) >= 3 && d.shadow_manager && <ShadowManagerCard s={d.shadow_manager} />}
         <Section title="Account" meta={ccy}>
           <div className="grid stats">
             <Stat label="Account value" value={money(acct.equity, ccy)} sub={`Balance ${money(acct.balance, ccy)}`} large />
@@ -269,7 +271,7 @@ function RoundStat({ n, max, sub }: { n: number | undefined; max?: number; sub: 
 
 function liveRows(sc: Scorecard): Standing[] {
   return (sc.teams ?? [])
-    .filter((t) => t.kind !== "benchmark")
+    .filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule")
     .map((t) => ({
       key: t.team,
       name: teamName(t.team),
@@ -286,7 +288,7 @@ function liveRows(sc: Scorecard): Standing[] {
 
 function paperRows(b: Board | null, sc: Scorecard): Standing[] {
   return (sc.teams ?? [])
-    .filter((t) => t.kind !== "benchmark")
+    .filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule")
     .map((t) => {
       const r = b?.teams.find((x) => x.team === t.team);
       const parts = [
@@ -311,7 +313,7 @@ function paperRows(b: Board | null, sc: Scorecard): Standing[] {
 // and what the AI calls behind live trades cost.
 function LiveSeason({ d, sc, board }: { d: Dashboard; sc: Scorecard | null; board: Board | null }) {
   const s = d.season;
-  const teams = (sc?.teams ?? []).filter((t) => t.kind !== "benchmark");
+  const teams = (sc?.teams ?? []).filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule");
   const top = [...teams].sort((a, b) => (b.real_money ?? 0) - (a.real_money ?? 0))[0];
   const ccy = sc?.currency ?? "MXN";
   const total = teams.reduce((n, t) => n + (t.real_money ?? 0), 0);
@@ -360,7 +362,7 @@ function PaperSeason({ board, season, sc }: { board: Board | null; season: Dashb
       </Section>
     );
   const ccy = sc.currency;
-  const teams = (sc.teams ?? []).filter((t) => t.kind !== "benchmark");
+  const teams = (sc.teams ?? []).filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule");
   const top = [...teams].sort((a, b) => (b.total ?? 0) - (a.total ?? 0))[0];
   const champ = teams.find((t) => t.champion)?.team;
   const ideas = board.teams.reduce((n, t) => n + (t.cost_usd ?? 0), 0);
@@ -464,5 +466,83 @@ function EndSeasonButton({ rounds }: { rounds: number }) {
       <span className="sep">·</span>
       {msg ? <span>{msg}</span> : <button className="link-btn" onClick={end}>End season now</button>}
     </>
+  );
+}
+
+// RuleOnlySwitch: the owner's passkey switches the season to rule-only trading.
+function RuleOnlySwitch() {
+  const [err, setErr] = useState("");
+  async function go() {
+    setErr("");
+    const r = await fetch("/api/app/rule-only", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const data = await r.json().catch(() => ({}));
+    if (r.ok && data.approval_url) window.location.href = data.approval_url;
+    else setErr(data.error || `HTTP ${r.status}`);
+  }
+  return (
+    <Section title="Switch to rule-only trading" meta="Your decision, with the passkey">
+      <div className="muted">
+        The AI teams stop. The screener rule trades live at your sizes for each market, at any market hour (the entry window is
+        removed), with no risk-per-trade limit; the daily loss
+        limit only stops new trades for the day. A shadow manager manages paper copies of the rule's trades so its calls can be judged.
+        ChatGPT's entry orders and your manual trades go on as before.
+      </div>
+      <div className="actions">
+        <button className="btn" onClick={go}>
+          Switch with passkey
+        </button>
+      </div>
+      {err && <div className="err">{err}</div>}
+    </Section>
+  );
+}
+
+const actionName: Record<string, string> = {
+  closed_early: "Closed early",
+  moved_stop: "Moved the stop",
+  moved_target: "Moved the target",
+  left_alone: "Left it alone",
+};
+
+// ShadowManagerCard: the shadow manager's calls against leaving the rule's
+// trades alone, by kind of call.
+function ShadowManagerCard({ s }: { s: NonNullable<Dashboard["shadow_manager"]> }) {
+  const r = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}R`;
+  return (
+    <Section
+      title="Shadow manager"
+      meta={s.promotable ? "Proven: ready for your decision on live trades" : `Paper only · ${s.pairs} of 30 settled pairs needed`}
+      flush
+    >
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Call</th>
+            <th className="r">Settled</th>
+            <th className="r">Helped</th>
+            <th className="r">Value vs leaving it alone</th>
+          </tr>
+        </thead>
+        <tbody>
+          {s.actions.map((a) => (
+            <tr key={a.action}>
+              <td>{actionName[a.action] ?? a.action}</td>
+              <td className="r num muted">{a.pairs}</td>
+              <td className="r num muted">{a.pairs ? `${Math.round((100 * a.hits) / a.pairs)}%` : "—"}</td>
+              <td className={`r num ${a.value_r > 0 ? "up" : a.value_r < 0 ? "down" : ""}`}>{a.pairs ? r(a.value_r) : "—"}</td>
+            </tr>
+          ))}
+          <tr className="total">
+            <td>All calls</td>
+            <td className="r num">{s.pairs}</td>
+            <td className="r num">{s.pairs ? `${Math.round((100 * s.hits) / s.pairs)}%` : "—"}</td>
+            <td className={`r num ${s.value_r > 0 ? "up" : s.value_r < 0 ? "down" : ""}`}>{s.pairs ? r(s.value_r) : "—"}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div className="section-body sub">
+        It manages a paper copy of every rule trade; the live trade keeps its own stop and target. {s.reviews} reviews so far.
+      </div>
+    </Section>
   );
 }

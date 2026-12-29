@@ -166,7 +166,9 @@ function TeamCard({
           <div className="sub" style={{ marginTop: 6 }}>
             {t.kind === "chatgpt"
               ? "Ideas come from ChatGPT in the chat; another provider confirms them before they compete."
-              : "No agents recorded for this team."}
+              : t.team === "baseline-rule"
+                ? "No AI: the screener rule trades in the direction of the move, stop 1 ATR (1h), target 1.5 ATR, 4-hour hold, at your sizes. A shadow manager manages a paper copy of each trade."
+                : "No agents recorded for this team."}
           </div>
         )}
       </div>
@@ -223,7 +225,7 @@ function Real({ sc, me }: { sc: Scorecard; me: Me }) {
         </div>
       </Section>
     );
-  const teams = (sc.teams ?? []).filter((t) => t.kind !== "benchmark");
+  const teams = (sc.teams ?? []).filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule");
   const ranked = [...teams].sort((a, b) => (b.real_money ?? 0) - (a.real_money ?? 0));
   const total = teams.reduce((s, t) => s + (t.real_money ?? 0), 0);
   const trades = teams.reduce((s, t) => s + (t.real_trades ?? 0), 0);
@@ -278,8 +280,8 @@ function Real({ sc, me }: { sc: Scorecard; me: Me }) {
 }
 
 function Paper({ sc }: { sc: Scorecard }) {
-  const teams = (sc.teams ?? []).filter((t) => t.kind !== "benchmark");
-  const bench = (sc.teams ?? []).filter((t) => t.kind === "benchmark");
+  const teams = (sc.teams ?? []).filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule");
+  const bench = (sc.teams ?? []).filter((t) => t.kind === "benchmark" && t.team !== "baseline-rule");
   const ranked = [...teams].sort((a, b) => b.total - a.total);
   const leads = ranked.length > 0 && ranked[0].total > 0 && (ranked.length < 2 || ranked[0].total > ranked[1].total);
   const rows: Standing[] = ranked.map((t) => ({
@@ -417,7 +419,7 @@ function Human({ sc }: { sc: Scorecard }) {
       </Section>
     );
   const cur = b.trades?.find((t) => t.Currency)?.Currency || sc.currency;
-  const ai = (sc.teams ?? []).filter((t) => t.kind !== "benchmark").reduce((s, t) => s + (t.real_money ?? 0), 0);
+  const ai = (sc.teams ?? []).filter((t) => t.kind !== "benchmark" || t.team === "baseline-rule").reduce((s, t) => s + (t.real_money ?? 0), 0);
   const all = b.all;
   const channels = [...(b.channels ?? [])].sort((x, y) => channelOrder.indexOf(x.channel) - channelOrder.indexOf(y.channel));
   const unclassified = channels.find((c) => c.channel === "HUMAN_UNCLASSIFIED")?.trades ?? 0;
