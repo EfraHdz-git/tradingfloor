@@ -226,9 +226,15 @@ export function RoundFlow({ d, compact }: { d: RoundDetail; compact?: boolean })
             running ? (
               <Empty hint="The pick is made once the teams have proposed and been confirmed.">Waiting for the decision.</Empty>
             ) : (
-              <Empty hint="From season 2 there is no committee: the champion's confirmed idea is the pick.">
-                {winner ? "The champion's idea was picked." : "The champion had no confirmed idea this round."}
-              </Empty>
+              winner === "baseline-rule" ? (
+                <Empty hint="Rule-only trading: no AI teams; the screener rule's signal is the trade, at your size.">
+                  The simple rule's signal was traded.
+                </Empty>
+              ) : (
+                <Empty hint="From season 2 there is no committee: the champion's confirmed idea is the pick.">
+                  {winner ? "The champion's idea was picked." : "The champion had no confirmed idea this round."}
+                </Empty>
+              )
             )
           ) : (
             committees.map((c, i) => (
