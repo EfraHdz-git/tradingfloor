@@ -1,0 +1,74 @@
+package auto
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/EfraHdz-git/tradingbud/internal/ai"
+	"github.com/EfraHdz-git/tradingbud/internal/store"
+)
+
+// With no risk-per-trade limit the owner's size is used as it is, even
+// when its loss at the stop is large; the daily limit never shrinks it and
+// only stops new trades once today's realized loss reaches it.
+func TestOwnerSizesAsTheyAre(t *testing.T) {
+	b := newRiskBroker()
+	b.acct.Balance, b.acct.Available = 6000, 6000
+	pol := DefaultPolicy()
+	pol.MaxRiskPerTradePct, pol.MaxMarginPct, pol.MaxAggregateRiskPct, pol.MaxCorrelatedRiskPct = 0, 0, 0, 0
+	pol.InstrumentSizes = map[string]float64{"GOLD": 2}
+	// A 40-point stop: 2 units risk 1440 MXN (24% of the balance), over the 5% daily limit: still size 2.
+	v := eval(t, b, pol, Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2610, Target: 2730}, 0)
+	if !v.Allowed || v.Size != 2 || v.SizedForDay {
+		t.Fatalf("want the owner's size 2, got %v %v %v", v.Size, v.Reasons, v.ExceptionMsg)
+	}
+	// Today's realized loss is past 5% of 6000: no new trade, no passkey request.
+	v = eval(t, b, pol, Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2670}, -301)
+	if v.Allowed || len(v.Exceptions) != 0 {
+		t.Fatalf("the daily limit stops new trades for the day: %+v", v)
+	}
+	pol.InstrumentSizes = map[string]float64{}
+	if v = eval(t, b, pol, Proposal{Epic: "GOLD", Direction: "BUY", Entry: 2650, Stop: 2640, Target: 2670}, 0); v.Allowed {
+		t.Fatal("no size set: no trade")
+	}
+}
+
+// Rule-only mode: no AI team runs, the rule's idea goes live at the owner's
+// size, and the shadow manager gets a paper copy of it.
+func TestRuleOnlyRoundTradesTheRuleAtTheOwnersSize(t *testing.T) {
+	ctx := context.Background()
+	x, eb := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	b := &seasonBroker{execBroker: *eb}
+	e := &Engine{Store: st, Brokers: oneBroker{b}, Pub: &pubs{},
+		AI: ai.NewGateway(&scripted{name: "google"}, &scripted{name: "openai"}, &scripted{name: "anthropic"}), Exec: x}
+	l := DefaultLineup()
+	l.Structure = 3
+	_ = st.PutSetting(ctx, user.ID, "autopilot_lineup", l)
+	pol := testPolicy()
+	pol.MaxRiskPerTradePct = 0
+	pol.InstrumentSizes = map[string]float64{"GOLD": 0.3}
+	season := Season{Number: 2, StartedAt: time.Now().Add(-time.Hour)}
+	r, err := e.RunRound(ctx, user.ID, b, pol, State{Mode: ModeLive}, l, season,
+		Hit{Epic: "GOLD", Reason: "broke the hourly high", Trigger: "screener", Direction: "BUY"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.WinnerTeam != BaselineRule || r.LiveStatus != "open" || b.lastOrder.Size != 0.3 {
+		t.Fatalf("rule live at the owner's size: winner %q live %s %q size %v", r.WinnerTeam, r.LiveStatus, r.LiveNote, b.lastOrder.Size)
+	}
+	if decs, _ := st.Decisions(ctx, user.ID, time.Time{}, 100); len(decs) != 0 {
+		t.Fatalf("rule-only rounds make no AI call, got %d", len(decs))
+	}
+	copies, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID, Kind: store.KindRuleManaged})
+	if len(copies) != 1 || copies[0].Team != BaselineRule {
+		t.Fatalf("the shadow manager's copy: %+v", copies)
+	}
+	sc, err := e.ShadowManager(ctx, user.ID)
+	if err != nil || sc.Pairs != 0 || len(sc.Actions) != 4 {
+		t.Fatalf("shadow score %+v %v", sc, err)
+	}
+}

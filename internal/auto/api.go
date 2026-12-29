@@ -158,9 +158,7 @@ func (p Policy) Validate() error {
 			return fmt.Errorf("%s must be between 0 and 100", name)
 		}
 	}
-	if p.MaxRiskPerTradePct == 0 {
-		return errors.New("max_risk_per_trade_pct can't be 0: it sizes every trade")
-	}
+	// max_risk_per_trade_pct 0 means "use the owner's sizes as they are".
 	for epic, sz := range p.InstrumentSizes {
 		if sz < 0 {
 			return fmt.Errorf("size for %s must be positive", epic)

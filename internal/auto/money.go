@@ -49,8 +49,8 @@ func (rb *riskBasis) risk(pol Policy, epic string, entry, stop float64) float64 
 		return 0
 	}
 	size := rb.balance * pol.MaxRiskPerTradePct / 100 / unit
-	if us := pol.InstrumentSizes[epic]; us > 0 && us < size {
-		size = us
+	if us := pol.InstrumentSizes[epic]; us > 0 && (us < size || pol.MaxRiskPerTradePct <= 0) {
+		size = us // with no risk-per-trade limit, the owner's size as it is
 	}
 	inc := rb.m.MinSizeIncrement
 	if inc <= 0 {

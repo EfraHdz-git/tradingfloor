@@ -53,11 +53,24 @@ type Lineup struct {
 	// or committees); managers act on triggers only; decision roles keep a
 	// budget reserve; the rule study, evaluators and paper re-checks stop;
 	// ChatGPT trades directly, outside rounds.
+	// 3 (rule only, the owner's decision of 2026-12-29): no AI teams; the
+	// screener rule's idea is each round's pick and trades live at the
+	// owner's sizes; the shadow manager manages a paper copy of each rule
+	// trade (never the live one) so its calls are measured against the
+	// untouched trade; ChatGPT and the owner's manual trades go on as before.
 	Structure int `json:"structure,omitempty"`
+	// ShadowManager manages the paper copies in rule-only mode.
+	ShadowManager ai.Route `json:"shadow_manager,omitempty"`
 }
 
-// V2 says whether the season-2 structure is on.
+// V2 says whether the season-2 structure is on (also in rule-only mode).
 func (l Lineup) V2() bool { return l.Structure >= 2 }
+
+// RuleOnly says whether only the screener rule trades (structure 3).
+func (l Lineup) RuleOnly() bool { return l.Structure >= 3 }
+
+// ShadowTeam is the name the shadow manager manages its copies under.
+const ShadowTeam = "shadow"
 
 func DefaultLineup() Lineup {
 	r := func(p, m, e string) ai.Route { return ai.Route{Provider: p, Model: m, Effort: e} }

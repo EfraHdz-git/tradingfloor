@@ -109,6 +109,17 @@ leaderboard leader and only breaks committee ties.
   or the current one (`autopilot_new_season`). Teams that leave the lineup
   keep managing the trades they still have open (`retired_teams`).
   Standings (scorecard and leaderboard) count the current season only.
+- **Rule-only trading (the owner's decision of 2026-12-29, switched on with
+  the passkey, lineup structure 3):** the AI teams stop; the screener rule's
+  idea is every round's pick and trades live at the owner's size for the
+  market (the risk-per-trade limit is 0: sizes are never reduced); the daily
+  loss limit only stops new trades once today's realized loss reaches it (no
+  resizing, no passkey requests). A shadow manager (`shadow_manager` route)
+  manages a paper copy of every rule trade, never the live one; its calls are
+  scored against the untouched trade by kind (closed early, moved the stop,
+  moved the target, left alone) and it can be considered for live trades
+  only after 30+ settled pairs with positive value. ChatGPT's entry orders
+  and the owner's manual trades go on as before.
 - **Judging the judge:** over settled rounds, the committee's picks are
   compared with a random pick (no trade included), with always following the
   champion, and with the best single team.

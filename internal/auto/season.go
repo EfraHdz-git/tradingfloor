@@ -169,6 +169,9 @@ func loadLineup(ctx context.Context, st *store.Store, uid string) Lineup {
 	if len(l.Evaluators) == 0 {
 		l.Evaluators = DefaultLineup().Evaluators
 	}
+	if l.ShadowManager.Model == "" {
+		l.ShadowManager = ai.Route{Provider: "anthropic", Model: "claude-sonnet-5-5", Effort: ai.EffortLow}
+	}
 	for i := range l.Teams {
 		if l.Teams[i].Manager.Model == "" {
 			l.Teams[i].Manager = def[l.Teams[i].Name].Manager
@@ -340,7 +343,11 @@ func (e *Engine) Plan(ctx context.Context) (TickReport, error) {
 	}
 	// The 4-hourly regime view, then open positions (any broker hour).
 	if TradingHours(now) {
-		cost, err := e.UpdateRegimes(ctx, uid, b, pol, e.prepare(ctx, uid))
+		var cost float64
+		var err error
+		if !e.prepare(ctx, uid).RuleOnly() { // rule-only mode makes no regime calls
+			cost, err = e.UpdateRegimes(ctx, uid, b, pol, e.prepare(ctx, uid))
+		}
 		rep.CostUSD += cost
 		if err != nil {
 			rep.Errors = append(rep.Errors, "regime: "+err.Error())
@@ -389,7 +396,7 @@ func (e *Engine) Plan(ctx context.Context) (TickReport, error) {
 	st.LastScreenAt = now
 	hits, views := Screen(ctx, b, markets)
 	if pol.ScoutEveryMinutes > 0 && now.Sub(st.LastScoutAt) >= time.Duration(pol.ScoutEveryMinutes)*time.Minute-time.Minute &&
-		e.AI.Has(lineup.Scout.Provider) {
+		e.AI.Has(lineup.Scout.Provider) && !lineup.RuleOnly() {
 		st.LastScoutAt = now
 		sh, cost, err := e.scout(ctx, uid, lineup.Scout, views, markets)
 		rep.CostUSD += cost
@@ -447,7 +454,7 @@ func (e *Engine) prepare(ctx context.Context, uid string) Lineup {
 	// Season 2: the last 30% of each provider budget is kept for the trading
 	// decisions, so support work can no longer block discovery as in season 1.
 	if l.V2() {
-		e.AI.SetReserve(0.3, "discovery", "confirmation", "manager", "candidate_review")
+		e.AI.SetReserve(0.3, "discovery", "confirmation", "manager", "candidate_review", "rule_manager")
 	} else {
 		e.AI.SetReserve(0)
 	}
@@ -938,7 +945,7 @@ func decisionKind(winner *store.Proposal, r *store.Round) string {
 		return "NONE"
 	case winner.Action == "NONE":
 		return "NO_TRADE"
-	case winner.Team == BaselineRule:
+	case winner.Team == BaselineRule && r.LiveStatus == "":
 		return "SHADOW" // the simple rule won: paper only
 	case r.LiveStatus == "candidate":
 		return "WAIT"
@@ -1041,13 +1048,13 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		"Why this market now: " + h.Reason + "\n"
 	r := &store.Round{UserID: uid, Season: s.Number, Epic: h.Epic, Trigger: h.Trigger, Status: "running", Snapshot: snap,
 		Labels: map[string]string{}, TraceID: tracing.TraceID(ctx)}
-	var teams []Team
+	var teams []Team // none in rule-only mode
 	for _, t := range l.Teams {
-		if e.AI.Has(t.Discovery.Provider) && e.AI.Has(t.Confirmation.Provider) {
+		if e.AI.Has(t.Discovery.Provider) && e.AI.Has(t.Confirmation.Provider) && !l.RuleOnly() {
 			teams = append(teams, t)
 		}
 	}
-	if len(teams) == 0 {
+	if len(teams) == 0 && !l.RuleOnly() {
 		return nil, errors.New("no team has its provider configured")
 	}
 	// ChatGPT's submitted setup, if this round is for one, is a contender too.
@@ -1143,6 +1150,15 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		sort.Slice(answers, func(i, j int) bool { return answers[i].Label < answers[j].Label })
 	}
 	var ruleStudy []*store.Proposal
+	if l.RuleOnly() && ruleP != nil && ruleP.Action != "NONE" {
+		// The shadow manager's copy: managed like the live trade would be,
+		// measured against the untouched rule trade.
+		c := *ruleP
+		c.ID, c.Kind, c.Label, c.Winner, c.Detail = "", store.KindRuleManaged, "", false, nil
+		setDetail(&c, "study_team", ShadowTeam)
+		setDetail(&c, "shadow", true)
+		ruleStudy = []*store.Proposal{&c}
+	}
 	if !l.V2() { // season 2 stops the rule study (its AI calls cost more than they told)
 		ruleStudy = e.ruleStudy(ctx, uid, r, l, ruleP, snap, m)
 	}
@@ -1155,6 +1171,12 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		// Season 2: no judges or committees; the champion's confirmed idea is
 		// the round's pick (paper for every other idea, as always).
 		winner = e.championPick(ctx, uid, s, answers)
+		if l.RuleOnly() {
+			winner = nil
+			if ruleP != nil && ruleP.Valid && ruleP.Action != "NONE" {
+				winner = ruleP
+			}
+		}
 		if winner != nil {
 			winner.Winner = true
 			r.WinnerTeam = winner.Team
@@ -1418,7 +1440,7 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		r.LiveNote = "no proposal chosen"
 	case winner.Action == "NONE":
 		r.LiveNote = winner.Team + "'s decision not to trade was chosen"
-	case winner.Team == BaselineRule:
+	case winner.Team == BaselineRule && !l.RuleOnly():
 		r.LiveNote = "the simple rule's idea was chosen (shadow contender: paper only)"
 	case st.Mode != ModeLive:
 		r.LiveNote = "paper mode"

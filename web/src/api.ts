@@ -41,13 +41,24 @@ export type SeasonSummary = {
   paper_usd: number;
   other_usd: number;
   total_usd: number;
+  structure?: number;
   max_rounds: number;
   phase?: string;
   ended_at?: string;
   month: { provider: string; live_usd: number; paper_usd: number; other_usd: number }[];
 };
 
+export type ShadowScore = {
+  pairs: number;
+  value_r: number;
+  hits: number;
+  reviews: number;
+  promotable: boolean;
+  actions: { action: string; pairs: number; value_r: number; hits: number }[];
+};
+
 export type Dashboard = {
+  shadow_manager?: ShadowScore | null;
   season?: SeasonSummary | null;
   account: Account;
   positions: Position[] | null;
