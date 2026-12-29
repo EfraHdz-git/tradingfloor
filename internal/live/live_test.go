@@ -60,7 +60,8 @@ func TestAccountCacheCoalescesAndKeepsLastGood(t *testing.T) {
 			if fail.Load() {
 				return capital.Account{}, nil, errors.New("broker down")
 			}
-			return capital.Account{Currency: "MXN", Balance: 1600, Available: 1200},
+			// as Capital.com reports it: balance = deposit + open profit/loss
+			return capital.Account{Currency: "MXN", Balance: 1625.5, Deposit: 1600, ProfitLoss: 25.5, Available: 1200},
 				[]capital.Position{{DealID: "d1", Epic: "GOLD", UPL: 25.5}}, nil
 		}}
 	ctx, stop := context.WithCancel(context.Background())
@@ -68,7 +69,8 @@ func TestAccountCacheCoalescesAndKeepsLastGood(t *testing.T) {
 	go c.Run(ctx)
 	e := <-ch
 	a := e.Data.(Account)
-	if a.Equity != 1625.5 || a.Margin != 425.5 || a.Positions[0].PnLCurrency != "MXN" {
+	// The account value is Capital.com's balance (not balance plus open P&L again); the cash balance is the deposit.
+	if a.Equity != 1625.5 || a.Balance != 1600 || a.Margin != 425.5 || a.Positions[0].PnLCurrency != "MXN" {
 		t.Fatalf("snapshot %+v", a)
 	}
 	// Many invalidations in a burst cause at most a couple of reads.
