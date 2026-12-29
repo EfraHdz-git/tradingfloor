@@ -23,11 +23,15 @@ type seasonBroker struct {
 	execBroker
 	minute  []capital.Candle
 	updates []float64
+	byRes   map[string][]capital.Candle // fixed candles per resolution (entry-order tests)
 }
 
 func (b *seasonBroker) Candles(ctx context.Context, epic, res string, n int) ([]capital.Candle, error) {
 	if res == "MINUTE" {
 		return b.minute, nil
+	}
+	if cs, ok := b.byRes[res]; ok {
+		return cs, nil
 	}
 	step := capital.Resolutions[res]
 	start := time.Now().Add(-time.Duration(n) * step)

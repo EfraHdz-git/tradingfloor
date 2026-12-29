@@ -586,4 +586,8 @@ CREATE TABLE human_trades (
 );
 CREATE INDEX human_trades_user ON human_trades(user_id, opened_at);
 `,
+	// entry orders: a ChatGPT setup's trigger (JSON; '' = price in range).
+	`
+ALTER TABLE candidates ADD COLUMN entry_trigger TEXT NOT NULL DEFAULT '';
+`,
 }

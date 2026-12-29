@@ -124,6 +124,13 @@ leaderboard leader and only breaks committee ties.
 
 ## Visibility
 
+- **ChatGPT entry orders (season 2, decided 2026-12-29):** `place_entry_order`
+  (same as `propose_trade`) is the alert that places the trade. Checked every
+  minute until its expiry, it goes out at ChatGPT's own size, stop and target
+  when its condition is met: trigger `price` (the price inside
+  entry_min..entry_max) or `candle_close` (a completed 5m/15m/1h candle that
+  closed above/below `trigger_level` after the order was placed, and the
+  price still inside the entry range). `set_alert` only notifies.
 - **ChatGPT:** `autopilot_dashboard`, `autopilot_leaderboard` and
   `autopilot_rounds`, plus updates for rounds, manager actions, closes,
   approvals and the Sunday champion review.

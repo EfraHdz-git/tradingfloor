@@ -37,6 +37,26 @@ type Candidate struct {
 	Team       string     `json:"team,omitempty"`
 	MaxHoldMin int        `json:"max_hold_minutes,omitempty"`
 	History    []Event    `json:"history"`
+	// Trigger is an entry order's condition (nil: the price inside the
+	// entry range is enough).
+	Trigger *EntryTrigger `json:"trigger,omitempty"`
+}
+
+// EntryTrigger is what must happen before an entry order goes out, besides
+// the price being inside its entry range.
+type EntryTrigger struct {
+	Kind      string  `json:"kind"`                // "price" or "candle_close"
+	Timeframe string  `json:"timeframe,omitempty"` // 5m, 15m or 1h (candle_close)
+	Side      string  `json:"side,omitempty"`      // above or below (candle_close)
+	Level     float64 `json:"level,omitempty"`     // the close must be beyond it (candle_close)
+}
+
+func triggerJSON(t *EntryTrigger) string {
+	if t == nil {
+		return ""
+	}
+	b, _ := json.Marshal(t)
+	return string(b)
 }
 
 // Event is one candidate state change or review.
@@ -71,11 +91,11 @@ func (s *Store) CreateCandidate(ctx context.Context, c *Candidate) error {
 	err := s.inTx(ctx, func(t *tx) error {
 		if _, err := t.ExecContext(ctx, `INSERT INTO candidates (id, user_id, source, epic, direction, strategy, entry_min, entry_max,
 		stop, target, rationale, status, reviews, max_reviews, next_at, expires_at, last_reason, created_at, updated_at, version,
-		round_id, proposal_id, team, max_hold_min, history, size)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
+		round_id, proposal_id, team, max_hold_min, history, size, entry_trigger)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
 			c.ID, c.UserID, c.Source, c.Epic, c.Direction, c.Strategy, c.EntryMin, c.EntryMax, c.Stop, c.Target, c.Rationale,
 			c.Status, c.Reviews, c.MaxReviews, unix(c.NextAt), c.ExpiresAt.Unix(), c.LastReason, now.Unix(), now.Unix(),
-			c.RoundID, c.ProposalID, c.Team, c.MaxHoldMin, string(h), c.Size); err != nil {
+			c.RoundID, c.ProposalID, c.Team, c.MaxHoldMin, string(h), c.Size, triggerJSON(c.Trigger)); err != nil {
 			return err
 		}
 		return s.emit(ctx, t, EvCandidateCreated, c.ID, c.UserID, map[string]any{"source": c.Source, "epic": c.Epic,
@@ -93,10 +113,11 @@ func (s *Store) UpdateCandidate(ctx context.Context, c *Candidate) error {
 		var err error
 		res, err = t.ExecContext(ctx, `UPDATE candidates SET entry_min = ?, entry_max = ?, stop = ?, target = ?, status = ?,
 		reviews = ?, next_at = ?, expires_at = ?, last_reason = ?, size = ?, deal_id = ?, updated_at = ?, version = version + 1,
-		round_id = ?, proposal_id = ?, team = ?, max_hold_min = ?, history = ?, rationale = ?
+		round_id = ?, proposal_id = ?, team = ?, max_hold_min = ?, history = ?, rationale = ?, entry_trigger = ?
 		WHERE id = ? AND version = ?`,
 			c.EntryMin, c.EntryMax, c.Stop, c.Target, c.Status, c.Reviews, unix(c.NextAt), c.ExpiresAt.Unix(), c.LastReason,
-			c.Size, nullable(c.DealID), now.Unix(), c.RoundID, c.ProposalID, c.Team, c.MaxHoldMin, string(h), c.Rationale, c.ID, c.Version)
+			c.Size, nullable(c.DealID), now.Unix(), c.RoundID, c.ProposalID, c.Team, c.MaxHoldMin, string(h), c.Rationale,
+			triggerJSON(c.Trigger), c.ID, c.Version)
 		if err != nil {
 			return err
 		}
@@ -128,13 +149,19 @@ func scanCandidate(rs interface{ Scan(...any) error }) (*Candidate, error) {
 	var size sql.NullFloat64
 	var deal sql.NullString
 	var exp, created, updated int64
-	var hist string
+	var hist, trig string
 	if err := rs.Scan(&c.ID, &c.UserID, &c.Source, &c.Epic, &c.Direction, &c.Strategy, &c.EntryMin, &c.EntryMax, &c.Stop,
 		&c.Target, &c.Rationale, &c.Status, &c.Reviews, &c.MaxReviews, &next, &exp, &c.LastReason, &size, &deal, &created,
-		&updated, &c.Version, &c.RoundID, &c.ProposalID, &c.Team, &c.MaxHoldMin, &hist); err != nil {
+		&updated, &c.Version, &c.RoundID, &c.ProposalID, &c.Team, &c.MaxHoldMin, &hist, &trig); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(hist), &c.History)
+	if trig != "" {
+		var t EntryTrigger
+		if json.Unmarshal([]byte(trig), &t) == nil {
+			c.Trigger = &t
+		}
+	}
 	if next.Valid {
 		t := time.Unix(next.Int64, 0).UTC()
 		c.NextAt = &t
@@ -149,7 +176,7 @@ func scanCandidate(rs interface{ Scan(...any) error }) (*Candidate, error) {
 
 const candidateCols = `id, user_id, source, epic, direction, strategy, entry_min, entry_max, stop, target, rationale, status,
 	reviews, max_reviews, next_at, expires_at, last_reason, size, deal_id, created_at, updated_at, version, round_id, proposal_id,
-	team, max_hold_min, history`
+	team, max_hold_min, history, entry_trigger`
 
 func (s *Store) Candidate(ctx context.Context, id string) (*Candidate, error) {
 	c, err := scanCandidate(s.db.QueryRowContext(ctx, `SELECT `+candidateCols+` FROM candidates WHERE id = ?`, id))
