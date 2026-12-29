@@ -31,6 +31,7 @@ func (e *Engine) RequestRuleOnly(ctx context.Context, uid string) (string, error
 		[]string{"The AI teams stop: no more AI rounds.", "The screener rule's trades go live at your sizes for each market.",
 			"The risk-per-trade limit is removed (sizes are never reduced); the daily loss limit only stops new trades for the day.",
 			"A shadow manager manages paper copies of the rule's trades, never the live ones.",
+			"The entry window is removed: new trades at any broker trading hour (Sunday 23:00 UTC to Friday 19:00 UTC).",
 			"ChatGPT's entry orders and your manual trades go on as before."},
 		[]string{"Every rule signal in the entry window can open a live trade at your full size."}, map[string]any{"structure": 3})
 	if err != nil {
@@ -51,12 +52,15 @@ func (e *Engine) ApproveRuleOnly(ctx context.Context, uid string, _ json.RawMess
 		return "", err
 	}
 	pol.MaxRiskPerTradePct = 0
+	// With no AI teams a round costs almost nothing: trade all market hours
+	// (the owner's decision of 2026-12-29); the broker's hours still apply.
+	pol.EntryWindowStart, pol.EntryWindowEnd = "", ""
 	if err := e.Store.PutSetting(ctx, uid, "autopilot_policy", pol); err != nil {
 		return "", err
 	}
 	_ = e.Store.Audit(ctx, uid, "user:"+uid, "autopilot.rule_only", map[string]any{"structure": 3})
-	msg := "Rule-only trading is on: the screener rule trades at your sizes, the AI teams have stopped, and the shadow manager " +
-		"manages paper copies of the rule's trades."
+	msg := "Rule-only trading is on: the screener rule trades at your sizes at any market hour, the AI teams have stopped, and " +
+		"the shadow manager manages paper copies of the rule's trades."
 	e.publish(ctx, uid, "autopilot_rule_only", "Rule-only trading on", msg, "")
 	return msg, nil
 }

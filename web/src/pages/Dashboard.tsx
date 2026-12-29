@@ -482,7 +482,8 @@ function RuleOnlySwitch() {
   return (
     <Section title="Switch to rule-only trading" meta="Your decision, with the passkey">
       <div className="muted">
-        The AI teams stop. The screener rule trades live at your sizes for each market, with no risk-per-trade limit; the daily loss
+        The AI teams stop. The screener rule trades live at your sizes for each market, at any market hour (the entry window is
+        removed), with no risk-per-trade limit; the daily loss
         limit only stops new trades for the day. A shadow manager manages paper copies of the rule's trades so its calls can be judged.
         ChatGPT's entry orders and your manual trades go on as before.
       </div>

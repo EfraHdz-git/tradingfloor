@@ -72,3 +72,26 @@ func TestRuleOnlyRoundTradesTheRuleAtTheOwnersSize(t *testing.T) {
 		t.Fatalf("shadow score %+v %v", sc, err)
 	}
 }
+
+// The passkey approval switches the lineup to rule-only, removes the
+// risk-per-trade limit and opens trading to all market hours.
+func TestApproveRuleOnly(t *testing.T) {
+	ctx := context.Background()
+	x, _ := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	e := &Engine{Store: st, Pub: &pubs{}}
+	if _, err := e.ApproveRuleOnly(ctx, user.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	pol, _ := loadPolicy(ctx, st, user.ID)
+	if !loadLineup(ctx, st, user.ID).RuleOnly() || pol.MaxRiskPerTradePct != 0 || pol.EntryWindowStart != "" || pol.EntryWindowEnd != "" {
+		t.Fatalf("after approval: rule-only %v, policy %+v", loadLineup(ctx, st, user.ID).RuleOnly(), pol)
+	}
+	monday := time.Date(2026, 12, 28, 16, 0, 0, 0, time.UTC)    // 10:00 Mexico City
+	afternoon := time.Date(2026, 12, 28, 21, 0, 0, 0, time.UTC) // 15:00 Mexico City, outside the old 22:00-11:00 window
+	if !pol.InEntryWindow(monday) || !pol.InEntryWindow(afternoon) {
+		t.Fatal("all broker hours are open")
+	}
+}

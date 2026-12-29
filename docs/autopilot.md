@@ -119,7 +119,8 @@ leaderboard leader and only breaks committee ties.
   scored against the untouched trade by kind (closed early, moved the stop,
   moved the target, left alone) and it can be considered for live trades
   only after 30+ settled pairs with positive value. ChatGPT's entry orders
-  and the owner's manual trades go on as before.
+  and the owner's manual trades go on as before. The switch also removes the
+  entry window: new trades at any broker trading hour.
 - **Judging the judge:** over settled rounds, the committee's picks are
   compared with a random pick (no trade included), with always following the
   champion, and with the best single team.
