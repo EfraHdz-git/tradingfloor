@@ -6,6 +6,7 @@ import { Board, CommitteePanel, CommitteeResults, RecentRounds, useScoreboard } 
 import { Standing, Standings } from "../components/Standings";
 import { Named } from "../components/Logo";
 import { SeasonEnd } from "../components/SeasonEnd";
+import { StrategyLeague } from "../components/StrategyLeague";
 import { LiveRound } from "../components/LiveRound";
 import { Empty, Loading, PageHead, Section, Stat } from "../components/Section";
 
@@ -59,6 +60,7 @@ export default function DashboardPage() {
         rows={sc ? paperRows(ok, sc) : board === "error" ? [] : null}
         empty={<Empty>Couldn't load the standings right now.</Empty>}
       />
+      <StrategyLeague teams={sc?.teams as any} />
       <div className="grid main">
         <RecentRounds board={board} limit={16} />
         <div className="stack top">
@@ -552,7 +554,7 @@ function ShadowManagerCard({ s }: { s: NonNullable<Dashboard["shadow_manager"]> 
 // simple rule and ChatGPT trade; the stopped AI teams are hidden).
 function playing(t: { team: string; kind?: string }, sc: { rule_only?: boolean } | null | undefined) {
   if (sc?.rule_only) return t.team === "baseline-rule" || t.team === "chatgpt";
-  return t.kind !== "benchmark" || t.team === "baseline-rule";
+  return (t.kind !== "benchmark" && t.kind !== "strategy") || t.team === "baseline-rule";
 }
 
 const limitFields: { key: string; label: string; what: string }[] = [

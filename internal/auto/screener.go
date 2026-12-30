@@ -40,6 +40,8 @@ type marketView struct {
 	LastDir          float64 // +1 if that bar closed up, -1 if down
 	HourCloses       []float64
 	ChangePct        float64
+	// The candles read for the screen, kept for the strategy league.
+	Hourly, M15 []capital.Candle
 }
 
 func view(ctx context.Context, b brokers.Client, epic string) (*marketView, error) {
@@ -63,10 +65,15 @@ func view(ctx context.Context, b brokers.Client, epic string) (*marketView, erro
 	if c15[last].Close < c15[last].Open {
 		v.LastDir = -1
 	}
-	ch, err := b.Candles(ctx, epic, "HOUR", 60)
-	if err != nil || len(ch) < 30 {
+	v.M15 = c15
+	// 220 hourly bars for the strategy league (SMA200); the screener itself
+	// still measures the last 60, as before.
+	all, err := b.Candles(ctx, epic, "HOUR", 220)
+	if err != nil || len(all) < 30 {
 		return nil, fmt.Errorf("%s: hourly candles unavailable", epic)
 	}
+	v.Hourly = all
+	ch := all[max(0, len(all)-60):]
 	sh := analysis.Compute(analysis.FromCandles(ch, capital.Resolutions["HOUR"]))
 	i := len(ch) - 1
 	v.ATRH, v.RSIH = sh.ATR[i], sh.RSI[i]

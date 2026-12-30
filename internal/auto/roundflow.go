@@ -63,6 +63,9 @@ func (e *Engine) Rounds(ctx context.Context, uid string, limit int) ([]RoundSumm
 	}
 	out := make([]RoundSummary, 0, len(rs))
 	for _, r := range rs {
+		if r.Trigger == TriggerStrategy {
+			continue // the strategy league's paper trades are not rounds
+		}
 		out = append(out, RoundSummary{ID: r.ID, Epic: r.Epic, Trigger: r.Trigger, Status: r.Status, WinnerTeam: r.WinnerTeam,
 			LiveStatus: r.LiveStatus, LiveR: r.LiveR, CostUSD: round(r.CostUSD, 4), CreatedAt: r.CreatedAt})
 	}

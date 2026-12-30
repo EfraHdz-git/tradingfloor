@@ -300,6 +300,9 @@ func (e *Engine) RecentRounds(ctx context.Context, uid string, limit int) ([]Rou
 	}
 	out := make([]RoundView, 0, len(rs))
 	for _, r := range rs {
+		if r.Trigger == TriggerStrategy {
+			continue // the strategy league's paper trades are not rounds
+		}
 		ps, err := e.Store.Proposals(ctx, store.ProposalFilter{RoundID: r.ID})
 		if err != nil {
 			return nil, err

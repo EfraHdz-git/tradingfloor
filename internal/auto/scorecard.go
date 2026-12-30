@@ -18,15 +18,19 @@ import (
 
 // TeamMoney is one team's card.
 type TeamMoney struct {
-	Team       string    `json:"team"`
-	Kind       string    `json:"kind"` // team, chatgpt or benchmark (no AI)
-	Week       float64   `json:"week"` // would-be money, last 7 days
-	Month      float64   `json:"month"`
-	Total      float64   `json:"total"`
-	Settled    int       `json:"settled"` // ideas with a result
-	Won        int       `json:"won"`
-	Open       int       `json:"open"`
-	Picked     int       `json:"picked"`               // rounds the committee chose this team
+	Team    string  `json:"team"`
+	Kind    string  `json:"kind"` // team, chatgpt or benchmark (no AI)
+	Week    float64 `json:"week"` // would-be money, last 7 days
+	Month   float64 `json:"month"`
+	Total   float64 `json:"total"`
+	Settled int     `json:"settled"` // ideas with a result
+	Won     int     `json:"won"`
+	Open    int     `json:"open"`
+	Picked  int     `json:"picked"` // rounds the committee chose this team
+	// Settled paper trades in R (every card; the strategy league is scored this way).
+	RTrades    int       `json:"r_trades,omitempty"`
+	RWon       int       `json:"r_won,omitempty"`
+	TotalR     float64   `json:"total_r,omitempty"`
 	RealMoney  float64   `json:"real_money,omitempty"` // live trades' realized money (owner only)
 	RealTrades int       `json:"real_trades,omitempty"`
 	RealWon    int       `json:"real_won,omitempty"`
@@ -230,6 +234,8 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 			kind = "benchmark"
 		case store.KindRuleConfirmed, store.KindRuleManaged:
 			kind = "benchmark" // the rule's AI-checked and AI-managed versions
+		case store.KindStrategy:
+			kind = "strategy" // the paper-only strategy league
 		default:
 			continue
 		}
@@ -249,6 +255,13 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 		}
 		if p.PaperStatus == "open" || p.PaperStatus == "waiting" {
 			c.Open++
+		}
+		if p.PaperStatus == "closed" && p.R != nil {
+			c.RTrades++
+			c.TotalR += *p.R
+			if *p.R > 0 {
+				c.RWon++
+			}
 		}
 		m, ok := Money(p)
 		if !ok {
@@ -295,6 +308,9 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 	}
 	var rounds []*store.Round
 	for _, r := range all2 {
+		if r.Trigger == TriggerStrategy {
+			continue // the strategy league's records are not rounds
+		}
 		if season.Number == 0 || r.Season == season.Number {
 			rounds = append(rounds, r)
 		}
@@ -350,6 +366,7 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 			}
 		}
 		c.Week, c.Month, c.Total, c.RealMoney = round(c.Week, 2), round(c.Month, 2), round(c.Total, 2), round(c.RealMoney, 2)
+		c.TotalR = round(c.TotalR, 3)
 		sc.Teams = append(sc.Teams, *c)
 	}
 	sc.CommitteeMoney = round(sc.CommitteeMoney, 2)
@@ -371,7 +388,7 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 			sc.Teams[i].Agents = chatgptAgents(l, roles)
 		}
 	}
-	order := map[string]int{"team": 0, "chatgpt": 1, "benchmark": 2}
+	order := map[string]int{"team": 0, "chatgpt": 1, "benchmark": 2, "strategy": 3}
 	sort.Slice(sc.Teams, func(i, j int) bool {
 		a, b := sc.Teams[i], sc.Teams[j]
 		if order[a.Kind] != order[b.Kind] {

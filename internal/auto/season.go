@@ -390,11 +390,14 @@ func (e *Engine) Plan(ctx context.Context) (TickReport, error) {
 		return rep, nil
 	}
 	lineup := e.prepare(ctx, uid)
-	if _, err := e.season(ctx, uid, lineup); err != nil {
+	season, err := e.season(ctx, uid, lineup)
+	if err != nil {
 		return rep, err
 	}
 	st.LastScreenAt = now
 	hits, views := Screen(ctx, b, markets)
+	// The strategy league trades on paper on every screened market.
+	e.runStrategies(ctx, uid, pol, season, views, now)
 	if pol.ScoutEveryMinutes > 0 && now.Sub(st.LastScoutAt) >= time.Duration(pol.ScoutEveryMinutes)*time.Minute-time.Minute &&
 		e.AI.Has(lineup.Scout.Provider) && !lineup.RuleOnly() {
 		st.LastScoutAt = now
@@ -480,6 +483,9 @@ func (e *Engine) pick(ctx context.Context, uid string, pol Policy, hits []Hit, n
 	busy := map[string]bool{}
 	cool := time.Duration(pol.RoundCooldownMin) * time.Minute
 	for _, r := range today {
+		if r.Trigger == TriggerStrategy {
+			continue // the strategy league's paper trades don't cool a market down
+		}
 		if now.Sub(r.CreatedAt) < cool {
 			busy[r.Epic] = true
 		}

@@ -59,7 +59,8 @@ func (e *Engine) SeasonSummary(ctx context.Context, uid string) (*SeasonSummary,
 	inSeason := map[string]bool{}
 	for _, r := range rs {
 		live[r.ID] = r.LiveDealID != ""
-		if r.CreatedAt.Before(since) || (s.Number > 0 && r.Season != s.Number) {
+		if r.CreatedAt.Before(since) || (s.Number > 0 && r.Season != s.Number) || r.Trigger == TriggerStrategy ||
+			r.Trigger == TriggerChatGPTDirect {
 			continue
 		}
 		inSeason[r.ID] = true

@@ -117,7 +117,7 @@ func (e *Engine) seasonRounds(ctx context.Context, uid string, s Season) (int, e
 	}
 	n := 0
 	for _, r := range rs {
-		if r.Season == s.Number && r.Trigger != TriggerChatGPTDirect {
+		if r.Season == s.Number && r.Trigger != TriggerChatGPTDirect && r.Trigger != TriggerStrategy {
 			n++
 		}
 	}

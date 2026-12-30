@@ -226,3 +226,41 @@ func mean(x []float64) float64 {
 	}
 	return s / float64(len(x))
 }
+
+// SMA is the simple moving average (NaN before the first full window).
+func SMA(x []float64, period int) []float64 {
+	out := nanSlice(len(x))
+	if period <= 0 || len(x) < period {
+		return out
+	}
+	var sum float64
+	for i, v := range x {
+		sum += v
+		if i >= period {
+			sum -= x[i-period]
+		}
+		if i >= period-1 {
+			out[i] = sum / float64(period)
+		}
+	}
+	return out
+}
+
+// StdDev is the rolling population standard deviation (NaN before the
+// first full window), as Bollinger Bands use it.
+func StdDev(x []float64, period int) []float64 {
+	out := nanSlice(len(x))
+	if period <= 0 || len(x) < period {
+		return out
+	}
+	m := SMA(x, period)
+	for i := period - 1; i < len(x); i++ {
+		var ss float64
+		for _, v := range x[i-period+1 : i+1] {
+			d := v - m[i]
+			ss += d * d
+		}
+		out[i] = math.Sqrt(ss / float64(period))
+	}
+	return out
+}

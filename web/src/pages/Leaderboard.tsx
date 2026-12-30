@@ -4,6 +4,7 @@ import { Logo, Named } from "../components/Logo";
 import { Empty, Loading, PageHead, Section, Stat } from "../components/Section";
 import Sparkline from "../components/Sparkline";
 import { Standing, Standings } from "../components/Standings";
+import { StrategyLeague } from "../components/StrategyLeague";
 
 type Agent = {
   role: string;
@@ -323,6 +324,7 @@ function Paper({ sc }: { sc: Scorecard }) {
           </div>
         </>
       )}
+      <StrategyLeague teams={sc.teams as any} />
       {bench.length > 0 && (
         <Section title="Without AI, for comparison" meta="The same rounds, decided by simple rules" flush>
           <table className="table">
@@ -560,5 +562,5 @@ function Human({ sc }: { sc: Scorecard }) {
 // simple rule and ChatGPT trade; the stopped AI teams are hidden).
 function playing(t: { team: string; kind?: string }, sc: { rule_only?: boolean } | null | undefined) {
   if (sc?.rule_only) return t.team === "baseline-rule" || t.team === "chatgpt";
-  return t.kind !== "benchmark" || t.team === "baseline-rule";
+  return (t.kind !== "benchmark" && t.kind !== "strategy") || t.team === "baseline-rule";
 }
