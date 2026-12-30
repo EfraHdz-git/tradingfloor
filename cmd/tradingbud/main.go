@@ -281,6 +281,9 @@ func run() error {
 	tr.Handle(auto.RuleOnlyAction, autopilot.ApproveRuleOnly)
 	// The owner's risk limits, from the dashboard, with the passkey.
 	tr.Handle(auto.RiskLimitsAction, autopilot.ApproveRiskLimits)
+	// Resuming trading and the trading hours, from the Settings page, with the passkey.
+	tr.Handle(auto.ResumeAction, autopilot.ApproveResume)
+	tr.Handle(auto.ScheduleAction, autopilot.ApproveSchedule)
 	mcpSrv.SetAutopilot(autopilot)
 	// Analytics: evaluation data to BigQuery after every autopilot pass (on Cloud Run only).
 	var exporter *analytics.Exporter

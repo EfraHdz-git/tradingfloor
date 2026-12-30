@@ -194,6 +194,12 @@ leaderboard leader and only breaks committee ties.
   latency and the prompt version.
 - There is no daily round cap: rounds run all through the entry window, and the per-provider budgets bound the cost.
 
+## Trading schedule (Settings page)
+
+- **Pause trading now** (`POST /api/app/trading/pause`): instant, no passkey. Open trades keep their stops; no new trades start.
+- **Resume** (`POST /api/app/trading/resume`, mode LIVE or PAPER): passkey (`autopilot_resume`).
+- **Trading hours** (`POST /api/app/trading/schedule`): start and end entered in the browser's time zone and stored with it (`Timezone`, `EntryWindowStart`, `EntryWindowEnd`); passkey (`autopilot_schedule`). The window is checked in that zone, so daylight saving and the server's clock never shift it. Overnight windows (start after end) work. Empty start and end mean all broker hours. Broker hours and the 22:00 to 23:00 UTC maintenance break always apply. The page shows the UTC equivalent for reference.
+
 ## Visibility
 
 - **ChatGPT entry orders (season 2, decided 2026-12-29):** `place_entry_order`
