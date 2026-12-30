@@ -32,6 +32,8 @@ type Engine interface {
 	Pause(ctx context.Context, uid, reason string) error
 	RequestResume(ctx context.Context, uid, mode string) (string, error)
 	RequestSchedule(ctx context.Context, uid string, s auto.Schedule) (string, error)
+	ToriBoardFor(ctx context.Context, uid string) (*auto.ToriBoard, error)
+	ToriChartFor(ctx context.Context, uid, epic string) (*auto.ToriChart, error)
 	SetLiveTimeLimit(ctx context.Context, uid, dealID, action string) (*time.Time, error)
 	ShadowManager(ctx context.Context, uid string) (*auto.ShadowScore, error)
 	OwnerInterventions(ctx context.Context, uid string) (*auto.Interventions, error)
@@ -127,6 +129,8 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/app/rule-only", post(a.ruleOnly))
 	mux.HandleFunc("POST /api/app/risk-limits", post(a.riskLimits))
 	mux.HandleFunc("POST /api/app/trading/pause", post(a.pauseTrading))
+	mux.HandleFunc("GET /api/app/tori", a.tori)
+	mux.HandleFunc("GET /api/app/tori/{epic}", a.toriChart)
 	mux.HandleFunc("POST /api/app/trading/resume", post(a.resumeTrading))
 	mux.HandleFunc("POST /api/app/trading/schedule", post(a.tradingSchedule))
 	mux.HandleFunc("POST /api/app/positions/{deal}/time-limit", post(a.timeLimit))
@@ -247,6 +251,41 @@ func (a *API) timeLimit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"closes_at": until}, false)
+}
+
+// tori is the Tori trend line strategy's page: lines watched and trades.
+func (a *API) tori(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil || !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	b, err := a.Engine.ToriBoardFor(r.Context(), u.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, b, false)
+}
+
+// toriChart is one market's 4-hour chart with the strategy's lines.
+func (a *API) toriChart(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil || !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	epic := r.PathValue("epic")
+	if epic == "" || len(epic) > 32 {
+		http.Error(w, "market expected", http.StatusBadRequest)
+		return
+	}
+	c, err := a.Engine.ToriChartFor(r.Context(), u.ID, epic)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, c, false)
 }
 
 // pauseTrading pauses the autopilot at once (owner only, no passkey: it only

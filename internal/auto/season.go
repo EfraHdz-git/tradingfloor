@@ -102,6 +102,9 @@ type Engine struct {
 	Now   func() time.Time
 
 	mu sync.Mutex
+
+	toriMu    sync.Mutex
+	toriCache map[string]toriCandles // 4-hour candles by market
 }
 
 func (e *Engine) now() time.Time {
