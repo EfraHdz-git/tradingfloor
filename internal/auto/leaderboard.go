@@ -206,9 +206,15 @@ func (e *Engine) Board(ctx context.Context, uid string, s Season) (*Leaderboard,
 			}
 		}
 	}
-	rounds, err := e.Store.Rounds(ctx, uid, s.StartedAt.Add(-1), "", 100000)
+	allRounds, err := e.Store.Rounds(ctx, uid, s.StartedAt.Add(-1), "", 100000)
 	if err != nil {
 		return nil, err
+	}
+	var rounds []*store.Round
+	for _, r := range allRounds {
+		if r.Trigger != TriggerStrategy { // the strategy league's records are not rounds
+			rounds = append(rounds, r)
+		}
 	}
 	lb := &Leaderboard{Season: s.Number, Seed: s.Seed, Rounds: len(rounds),
 		ChampionRule: "the team whose ideas made the most money on paper, once it has 30 closed paper trades and only while that money is positive; none until a team qualifies"}

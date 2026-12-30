@@ -104,6 +104,8 @@ const (
 	// a copy an AI manager manages (the rule's own trade stays untouched).
 	KindRuleConfirmed = "rule_confirmed"
 	KindRuleManaged   = "rule_managed"
+	// KindStrategy is a paper-only rule strategy's trade (the strategy league).
+	KindStrategy = "strategy"
 )
 
 func jsonOr(b json.RawMessage, def string) string {

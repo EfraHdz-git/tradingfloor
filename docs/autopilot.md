@@ -132,6 +132,28 @@ leaderboard leader and only breaks committee ties.
   owner's decision of 2026-12-29: on paper they won 32% and 35% of the time,
   -7.9R and -6.5R, while the other three setups made money); they keep being
   recorded.
+- **The rule-strategy league (paper only, the owner's decision of
+  2026-12-29):** seven classic, free strategies check every market at every
+  screener scan, independent of the screener's picks, and paper-trade their
+  signals (team `strat-<name>`, kind `strategy`; at most one trade per
+  strategy, market and direction per day; same trade shape as the screener
+  rule: entry within a 15-minute ATR, stop 1 hourly ATR, target 1.5 hourly
+  ATR, 4-hour hold). No AI calls, no broker orders, no manager; their records
+  are not season rounds and stay out of the rounds list. Scored in R on the
+  Paper tabs, so the next season can compare them with the screener rule.
+  - Trend pullback: hourly close and EMA20 above EMA50, the last 15-minute bar
+    dips to the hourly EMA20 and closes back above it: buy (mirror: sell).
+  - Donchian 20-hour breakout: the hourly close breaks the previous 20 bars'
+    high (buy) or low (sell).
+  - RSI extremes: hourly RSI(14) under 25 buy, over 75 sell.
+  - Opening-range breakout: within 4 hours of the London (07:00 UTC) or New
+    York (13:30 UTC) open, a 15-minute close beyond the first hour's range.
+  - Connors RSI(2): above the 200-hour average, below the 5-hour average and
+    RSI(2) under 10: buy (mirror: sell).
+  - NR7 breakout: the last hourly bar is the narrowest of 7, all 7 above
+    (below) the EMA20, and the price breaks its high (low).
+  - Bollinger squeeze breakout: the hourly Bollinger(20,2) width hit its
+    50-bar low in the last 3 bars and the close is outside a band.
 - **Judging the judge:** over settled rounds, the committee's picks are
   compared with a random pick (no trade included), with always following the
   champion, and with the best single team.
