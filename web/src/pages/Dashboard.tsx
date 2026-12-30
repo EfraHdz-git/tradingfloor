@@ -8,6 +8,7 @@ import { Named } from "../components/Logo";
 import { SeasonEnd } from "../components/SeasonEnd";
 import { StrategyLeague } from "../components/StrategyLeague";
 import { LiveRound } from "../components/LiveRound";
+import { useConfirm } from "../components/Modal";
 import { Empty, Loading, PageHead, Section, Stat } from "../components/Section";
 
 type Status = "loading" | "signin" | "forbidden" | "error" | "ok";
@@ -456,8 +457,16 @@ function MonthSpend({ d, part }: { d: Dashboard | null; part: "live" | "paper" }
 // evaluation starts at the next pass.
 function EndSeasonButton({ rounds }: { rounds: number }) {
   const [msg, setMsg] = useState("");
+  const confirm = useConfirm();
   async function end() {
-    if (!window.confirm(`End this season now, after ${rounds} rounds? New rounds and live trades stop until you approve the next season. Open trades stay managed.`))
+    if (
+      !(await confirm({
+        title: `End this season now, after ${rounds} rounds?`,
+        body: "New rounds and live trades stop until you approve the next season. Open trades stay managed.",
+        confirm: "End season",
+        danger: true,
+      }))
+    )
       return;
     const r = await fetch("/api/app/season/end", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" });
     const data = await r.json().catch(() => ({}));

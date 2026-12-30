@@ -17,7 +17,7 @@ export default function SettingsPage() {
     <main className="page">
       <PageHead title="Settings" sub="When the autopilot trades, and your limits. Each change is confirmed with your passkey." />
       {d?.policy ? (
-        <div className="grid main">
+        <div className="stack settings">
           <TradingScheduleCard d={d} />
           <RiskLimitsCard p={d.policy} />
         </div>
