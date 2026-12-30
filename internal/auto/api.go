@@ -32,8 +32,9 @@ type LiveView struct {
 	Reason   string  `json:"reason,omitempty"` // why it was opened: the winning idea's thesis
 	// ClosesAt is when its time limit closes it (unless the stop or target
 	// comes first).
-	ClosesAt *time.Time `json:"closes_at,omitempty"`
-	OpenedAt time.Time  `json:"opened_at"`
+	ClosesAt         *time.Time `json:"closes_at,omitempty"`
+	TimeLimitRemoved bool       `json:"time_limit_removed,omitempty"`
+	OpenedAt         time.Time  `json:"opened_at"`
 }
 
 // StatusOut is the autopilot at a glance.
@@ -89,7 +90,8 @@ func (e *Engine) Status(ctx context.Context, uid string) (*StatusOut, error) {
 			lv := LiveView{RoundID: r.ID, Epic: r.Epic, Team: r.WinnerTeam, DealID: r.LiveDealID,
 				Size: r.LiveSize, Entry: r.LiveEntry, RiskAcct: r.LiveRisk, Note: r.LiveNote, OpenedAt: r.CreatedAt}
 			if w := e.winner(ctx, r); w != nil {
-				lv.Reason, lv.ClosesAt = clipText(w.Thesis, 240), w.HoldUntil
+				lv.Reason, lv.ClosesAt = clipText(w.Thesis, 240), liveHoldUntil(w)
+				lv.TimeLimitRemoved = liveHoldUntil(w) == nil && w.HoldUntil != nil
 			}
 			out.OpenLive = append(out.OpenLive, lv)
 		}

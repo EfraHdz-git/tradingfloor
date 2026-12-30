@@ -294,7 +294,7 @@ func (e *Engine) trackLive(ctx context.Context, uid string, b brokers.Client, r 
 	}
 	if pos != nil {
 		w := e.winner(ctx, r)
-		if w != nil && w.HoldUntil != nil && !now.Before(*w.HoldUntil) && TradingHours(now) {
+		if until := liveHoldUntil(w); until != nil && !now.Before(*until) && TradingHours(now) {
 			if _, err := e.Exec.Close(ctx, b, uid, "close:"+r.ID+":time:"+now.Format("200601021504"), r.Epic, r.LiveDealID); err != nil && e.Log != nil {
 				e.Log.Warn("autopilot time-limit close", "round", r.ID, "err", err)
 			}
@@ -452,4 +452,26 @@ func (e *Engine) paperRecheck(ctx context.Context, b brokers.Client, p *store.Pr
 		}
 		_ = e.Store.SaveProposal(ctx, x)
 	}
+}
+
+// liveHoldUntil is when the live trade's time limit closes it: the owner's
+// override (restarted, or removed: nil) or else the idea's own time limit.
+// The paper trade keeps its own time limit, so its record stays comparable.
+func liveHoldUntil(w *store.Proposal) *time.Time {
+	if w == nil {
+		return nil
+	}
+	var d struct {
+		NoLimit bool  `json:"live_no_time_limit"`
+		Until   int64 `json:"live_hold_until"`
+	}
+	_ = json.Unmarshal(w.Detail, &d)
+	switch {
+	case d.NoLimit:
+		return nil
+	case d.Until > 0:
+		t := time.Unix(d.Until, 0).UTC()
+		return &t
+	}
+	return w.HoldUntil
 }

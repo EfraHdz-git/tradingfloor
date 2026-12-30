@@ -29,6 +29,7 @@ type Engine interface {
 	EndSeasonNow(ctx context.Context, uid string) (int, error)
 	RequestRuleOnly(ctx context.Context, uid string) (string, error)
 	RequestRiskLimits(ctx context.Context, uid string, in auto.RiskLimits) (string, error)
+	SetLiveTimeLimit(ctx context.Context, uid, dealID, action string) (*time.Time, error)
 	ShadowManager(ctx context.Context, uid string) (*auto.ShadowScore, error)
 	Rounds(ctx context.Context, uid string, limit int) ([]auto.RoundSummary, error)
 	RoundDetail(ctx context.Context, uid, id string) (*auto.RoundDetail, error)
@@ -121,6 +122,7 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/app/season/end", post(a.endSeason))
 	mux.HandleFunc("POST /api/app/rule-only", post(a.ruleOnly))
 	mux.HandleFunc("POST /api/app/risk-limits", post(a.riskLimits))
+	mux.HandleFunc("POST /api/app/positions/{deal}/time-limit", post(a.timeLimit))
 }
 
 // rounds lists the latest rounds (owner only).
@@ -210,6 +212,34 @@ func (a *API) ruleOnly(w http.ResponseWriter, r *http.Request) {
 	}
 	a.season.invalidate()
 	writeJSON(w, map[string]string{"approval_url": url}, false)
+}
+
+// timeLimit restarts or removes an open live trade's time limit (owner only).
+func (a *API) timeLimit(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil {
+		http.Error(w, "sign in", http.StatusUnauthorized)
+		return
+	}
+	if !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	var in struct {
+		Action string `json:"action"`
+	}
+	if json.NewDecoder(r.Body).Decode(&in) != nil {
+		http.Error(w, "JSON expected", http.StatusBadRequest)
+		return
+	}
+	until, err := a.Engine.SetLiveTimeLimit(r.Context(), u.ID, r.PathValue("deal"), in.Action)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"closes_at": until}, false)
 }
 
 // riskLimits asks for the passkey to change the risk limits (owner only).
@@ -365,11 +395,12 @@ type DashPosition struct {
 	Stop      *float64 `json:"stop,omitempty"`
 	Target    *float64 `json:"target,omitempty"`
 	// Progress: -1 at the stop, 0 at the entry, 1 at the target.
-	Progress float64    `json:"progress"`
-	Team     string     `json:"team"`                // the autopilot team, or "manual"
-	Reason   string     `json:"reason,omitempty"`    // why the autopilot opened it
-	ClosesAt *time.Time `json:"closes_at,omitempty"` // when its time limit closes it
-	Opened   string     `json:"opened"`
+	Progress         float64    `json:"progress"`
+	Team             string     `json:"team"`                // the autopilot team, or "manual"
+	Reason           string     `json:"reason,omitempty"`    // why the autopilot opened it
+	ClosesAt         *time.Time `json:"closes_at,omitempty"` // when its time limit closes it
+	TimeLimitRemoved bool       `json:"time_limit_removed,omitempty"`
+	Opened           string     `json:"opened"`
 }
 
 func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
@@ -388,14 +419,14 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	teamOf, reasonOf, closesOf := map[string]string{}, map[string]string{}, map[string]*time.Time{}
+	teamOf, reasonOf, closesOf, removedOf := map[string]string{}, map[string]string{}, map[string]*time.Time{}, map[string]bool{}
 	for _, v := range st.OpenLive {
-		teamOf[v.DealID], reasonOf[v.DealID], closesOf[v.DealID] = v.Team, v.Reason, v.ClosesAt
+		teamOf[v.DealID], reasonOf[v.DealID], closesOf[v.DealID], removedOf[v.DealID] = v.Team, v.Reason, v.ClosesAt, v.TimeLimitRemoved
 	}
 	var ps []DashPosition
 	for _, p := range acct.Positions {
 		dp := DashPosition{DealID: p.DealID, Epic: p.Epic, Name: p.Instrument, Direction: p.Direction, Size: p.Size,
-			Entry: p.Level, PnL: p.UPL, Stop: p.StopLevel, Target: p.ProfitLevel, Team: teamOf[p.DealID], Reason: reasonOf[p.DealID], ClosesAt: closesOf[p.DealID],
+			Entry: p.Level, PnL: p.UPL, Stop: p.StopLevel, Target: p.ProfitLevel, Team: teamOf[p.DealID], Reason: reasonOf[p.DealID], ClosesAt: closesOf[p.DealID], TimeLimitRemoved: removedOf[p.DealID],
 			Opened: p.OpenedUTC}
 		if dp.Team == "" {
 			dp.Team = "manual"

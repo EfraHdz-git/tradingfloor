@@ -16,6 +16,7 @@ export type Position = {
   team: string;
   reason?: string;
   closes_at?: string;
+  time_limit_removed?: boolean;
   opened: string;
 };
 

@@ -228,7 +228,7 @@ export default function DashboardPage() {
             {positions.length === 0 ? (
               <Empty hint="New trades appear here as soon as they open.">No open trades.</Empty>
             ) : (
-              positions.map((p) => <PositionCard key={p.deal_id} p={p} currency={ccy} />)
+              positions.map((p) => <PositionCard key={p.deal_id} p={p} currency={ccy} onChanged={load} />)
             )}
           </Section>
           <MonthSpend d={d} part="live" />
