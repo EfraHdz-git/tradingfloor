@@ -123,7 +123,7 @@ func (e *Engine) ModeChange(ctx context.Context, uid, mode string) (State, []str
 	var warnings []string
 	missing := []string{}
 	for _, p := range []string{"google", "openai", "anthropic"} {
-		if !e.AI.Has(p) {
+		if e.AI == nil || !e.AI.Has(p) {
 			missing = append(missing, p)
 		}
 	}
@@ -352,7 +352,7 @@ func (e *Engine) CheckProviders(ctx context.Context, uid string) []ProviderCheck
 	var out []ProviderCheck
 	for _, p := range []string{"google", "openai", "anthropic"} {
 		c := ProviderCheck{Provider: p, Model: checkModels[p]}
-		if !e.AI.Has(p) {
+		if e.AI == nil || !e.AI.Has(p) {
 			c.Error = "not configured"
 			out = append(out, c)
 			continue

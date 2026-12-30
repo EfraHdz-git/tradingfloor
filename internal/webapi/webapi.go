@@ -29,6 +29,9 @@ type Engine interface {
 	EndSeasonNow(ctx context.Context, uid string) (int, error)
 	RequestRuleOnly(ctx context.Context, uid string) (string, error)
 	RequestRiskLimits(ctx context.Context, uid string, in auto.RiskLimits) (string, error)
+	Pause(ctx context.Context, uid, reason string) error
+	RequestResume(ctx context.Context, uid, mode string) (string, error)
+	RequestSchedule(ctx context.Context, uid string, s auto.Schedule) (string, error)
 	SetLiveTimeLimit(ctx context.Context, uid, dealID, action string) (*time.Time, error)
 	ShadowManager(ctx context.Context, uid string) (*auto.ShadowScore, error)
 	OwnerInterventions(ctx context.Context, uid string) (*auto.Interventions, error)
@@ -123,6 +126,9 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/app/season/end", post(a.endSeason))
 	mux.HandleFunc("POST /api/app/rule-only", post(a.ruleOnly))
 	mux.HandleFunc("POST /api/app/risk-limits", post(a.riskLimits))
+	mux.HandleFunc("POST /api/app/trading/pause", post(a.pauseTrading))
+	mux.HandleFunc("POST /api/app/trading/resume", post(a.resumeTrading))
+	mux.HandleFunc("POST /api/app/trading/schedule", post(a.tradingSchedule))
 	mux.HandleFunc("POST /api/app/positions/{deal}/time-limit", post(a.timeLimit))
 }
 
@@ -241,6 +247,65 @@ func (a *API) timeLimit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"closes_at": until}, false)
+}
+
+// pauseTrading pauses the autopilot at once (owner only, no passkey: it only
+// reduces risk).
+func (a *API) pauseTrading(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil || !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	if err := a.Engine.Pause(r.Context(), u.ID, "paused from the Settings page"); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]string{"mode": "PAUSED"}, false)
+}
+
+// resumeTrading asks for the passkey to switch to LIVE or PAPER.
+func (a *API) resumeTrading(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil || !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	var in struct {
+		Mode string `json:"mode"`
+	}
+	if json.NewDecoder(r.Body).Decode(&in) != nil {
+		http.Error(w, "JSON expected", http.StatusBadRequest)
+		return
+	}
+	a.approval(w, func() (string, error) { return a.Engine.RequestResume(r.Context(), u.ID, in.Mode) })
+}
+
+// tradingSchedule asks for the passkey to change the trading hours.
+func (a *API) tradingSchedule(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil || !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	var in auto.Schedule
+	if json.NewDecoder(r.Body).Decode(&in) != nil {
+		http.Error(w, "JSON expected", http.StatusBadRequest)
+		return
+	}
+	a.approval(w, func() (string, error) { return a.Engine.RequestSchedule(r.Context(), u.ID, in) })
+}
+
+// approval writes an approval link, or the reason it couldn't be made.
+func (a *API) approval(w http.ResponseWriter, f func() (string, error)) {
+	url, err := f()
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]string{"approval_url": url}, false)
 }
 
 // riskLimits asks for the passkey to change the risk limits (owner only).
@@ -462,7 +527,9 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 		"ai_spend": st.Spend, "rounds_today": st.RoundsToday, "policy": map[string]any{
 			"max_daily_loss_pct": st.Policy.MaxDailyLossPct, "max_margin_pct": st.Policy.MaxMarginPct,
 			"max_aggregate_risk_pct": st.Policy.MaxAggregateRiskPct, "max_correlated_risk_pct": st.Policy.MaxCorrelatedRiskPct,
-			"max_pilot_drawdown_pct": st.Policy.MaxPilotDrawdownPct, "max_risk_per_trade_pct": st.Policy.MaxRiskPerTradePct},
+			"max_pilot_drawdown_pct": st.Policy.MaxPilotDrawdownPct, "max_risk_per_trade_pct": st.Policy.MaxRiskPerTradePct,
+			"timezone": st.Policy.Timezone, "entry_window_start": st.Policy.EntryWindowStart, "entry_window_end": st.Policy.EntryWindowEnd},
+		"mode_reason": st.Reason,
 	}, false)
 }
 

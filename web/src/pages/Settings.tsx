@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Dashboard, HttpError, getJSON } from "../api";
 import { RiskLimitsCard } from "../components/RiskLimits";
+import { TradingScheduleCard } from "../components/TradingSchedule";
 import { Empty, Loading, PageHead, Section } from "../components/Section";
 
-// Settings: the owner's risk limits (changed with the passkey).
+// Settings: the owner's trading schedule and risk limits (changed with the passkey).
 export default function SettingsPage() {
   const [d, setD] = useState<Dashboard | null>(null);
   const [err, setErr] = useState<number | null>(null);
@@ -14,9 +15,10 @@ export default function SettingsPage() {
   }, []);
   return (
     <main className="page">
-      <PageHead title="Settings" sub="Your trading limits. Each change is confirmed with your passkey." />
+      <PageHead title="Settings" sub="When the autopilot trades, and your limits. Each change is confirmed with your passkey." />
       {d?.policy ? (
         <div className="grid main">
+          <TradingScheduleCard d={d} />
           <RiskLimitsCard p={d.policy} />
         </div>
       ) : (

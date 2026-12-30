@@ -74,6 +74,9 @@ export type RiskPolicy = {
   max_aggregate_risk_pct: number;
   max_correlated_risk_pct?: number;
   max_pilot_drawdown_pct?: number;
+  timezone?: string;
+  entry_window_start?: string;
+  entry_window_end?: string;
   max_risk_per_trade_pct?: number;
 };
 
@@ -87,6 +90,7 @@ export type Dashboard = {
   today: { realized?: number; trades?: number; error?: string };
   mode: string;
   in_entry_window: boolean;
+  mode_reason?: string;
   ai_spend: Spend[];
   rounds_today: number;
 };
