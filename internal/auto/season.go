@@ -1145,7 +1145,10 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	if ruleP != nil {
 		ruleP.Label = label[BaselineRule]
 		ruleP.Confidence = 0.5
-		ruleP.Thesis = "Momentum setup in the direction of the move: " + h.Reason
+		ruleP.Thesis = SetupName(h.Setup) + ": " + h.Reason
+		if h.Setup != "" {
+			setDetail(ruleP, "setup", h.Setup)
+		}
 		answers = append(answers, ruleP)
 		sort.Slice(answers, func(i, j int) bool { return answers[i].Label < answers[j].Label })
 	}
@@ -1442,6 +1445,8 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 		r.LiveNote = winner.Team + "'s decision not to trade was chosen"
 	case winner.Team == BaselineRule && !l.RuleOnly():
 		r.LiveNote = "the simple rule's idea was chosen (shadow contender: paper only)"
+	case winner.Team == BaselineRule && h.Setup != "" && !pol.setupLive(h.Setup):
+		r.LiveStatus, r.LiveNote = "skipped", strings.ToLower(SetupName(h.Setup))+" is a paper-only setup; paper only"
 	case winner.Team == BaselineRule && pol.OneRuleTradePerMarketDay && e.ruleTradedToday(ctx, uid, pol, r, winner.Action):
 		r.LiveStatus, r.LiveNote = "skipped", fmt.Sprintf("the rule already traded %s %s today (one trade per market and direction per day); paper only",
 			strings.ToLower(winner.Action), r.Epic)

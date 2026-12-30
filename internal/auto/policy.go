@@ -52,6 +52,20 @@ type Policy struct {
 	// re-entries in the same direction, especially after a win, lost money on
 	// paper). Its paper trades go on, to measure it.
 	OneRuleTradePerMarketDay bool `json:"one_rule_trade_per_market_per_day"`
+	// RulePaperOnlySetups are the screener rule's setups that trade on paper
+	// only (the owner's decision of 2026-12-29: bounce_low and expansion lost
+	// on paper; they keep being recorded to see whether that holds).
+	RulePaperOnlySetups []string `json:"rule_paper_only_setups"`
+}
+
+// setupLive says whether a rule setup may trade live.
+func (p Policy) setupLive(setup string) bool {
+	for _, s := range p.RulePaperOnlySetups {
+		if s == setup {
+			return false
+		}
+	}
+	return true
 }
 
 var DefaultMarkets = []string{"NATURALGAS", "OIL_CRUDE", "GOLD", "SILVER", "COPPER", "US100", "US500",
@@ -73,7 +87,8 @@ func DefaultPolicy() Policy {
 		InstrumentSizes: DefaultSizes(), Markets: DefaultMarkets, AIMonthlyBudgetUSD: 15,
 		DiscoveryEveryMinutes: 15, Timezone: "America/Mexico_City",
 		EntryWindowStart: "22:00", EntryWindowEnd: "11:00", ScoutEveryMinutes: 60,
-		MaxRoundsPerScan: 2, RoundCooldownMin: 90, OneRuleTradePerMarketDay: true}
+		MaxRoundsPerScan: 2, RoundCooldownMin: 90, OneRuleTradePerMarketDay: true,
+		RulePaperOnlySetups: []string{SetupBounceLow, SetupExpansion}}
 }
 
 // State is the autopilot's switch and pilot bookkeeping.
