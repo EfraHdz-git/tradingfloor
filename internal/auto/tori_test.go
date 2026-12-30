@@ -1,0 +1,102 @@
+package auto
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"github.com/EfraHdz-git/tradingbud/internal/analysis"
+	"github.com/EfraHdz-git/tradingbud/internal/capital"
+)
+
+// toriChart builds 4-hour candles under a falling line L(i) = 200 - 0.1i whose
+// highs touch it every 40 bars (taps at 40, 80, 120, 160...); the last bar
+// closes at L + lastAbove when lastAbove is set.
+func toriChart(n int, lastAbove float64) []capital.Candle {
+	start := stratNow.Truncate(toriStep).Add(-time.Duration(n) * toriStep)
+	out := make([]capital.Candle, n)
+	prev := 0.0
+	for i := 0; i < n; i++ {
+		l := 200 - 0.1*float64(i)
+		c := l - 4*(1-math.Cos(2*math.Pi*float64(i)/40))/2 - 0.3
+		if i == n-1 && lastAbove != 0 {
+			c = l + lastAbove
+		}
+		if i == 0 {
+			prev = c
+		}
+		out[i] = capital.Candle{Time: start.Add(time.Duration(i) * toriStep), Open: prev, Close: c,
+			High: math.Max(prev, c) + 0.1, Low: math.Min(prev, c) - 0.1}
+		if i%40 == 0 && i != n-1 {
+			out[i].High = l // a tap
+		}
+		prev = c
+	}
+	return out
+}
+
+func TestToriWatchesAndTradesTheBreak(t *testing.T) {
+	watch, setup := toriScan(toriChart(199, 0), stratNow, 0, 0)
+	if setup != nil {
+		t.Fatalf("no break yet: %+v", setup)
+	}
+	var res *ToriLine
+	for i := range watch {
+		if watch[i].Side == "resistance" {
+			res = &watch[i]
+			break
+		}
+	}
+	if res == nil || res.Grade != "A+" || len(res.Taps) < 3 || res.Days < 21 {
+		t.Fatalf("the falling A+ line is watched: %+v", watch)
+	}
+
+	cs := toriChart(200, 2)
+	px := cs[len(cs)-1].Close
+	_, setup = toriScan(cs, stratNow, px, px)
+	if setup == nil || setup.Dir != "BUY" {
+		t.Fatalf("break up: %+v", setup)
+	}
+	if setup.Stop >= px || setup.Target <= px || (setup.Target-px) < toriMinRR*(px-setup.Stop)-1e-9 {
+		t.Fatalf("stop %v target %v entry %v", setup.Stop, setup.Target, px)
+	}
+	if setup.Line.Key == "" || len(setup.Line.Taps) < 3 || setup.Why == "" {
+		t.Fatalf("setup %+v", setup)
+	}
+
+	// A forming (unfinished) candle past the line doesn't count.
+	f := toriChart(199, 0)
+	last := f[len(f)-1]
+	f = append(f, capital.Candle{Time: last.Time.Add(toriStep), Open: last.Close, Close: 250, High: 251, Low: last.Close})
+	if _, s := toriScan(f, stratNow, 250, 250); s != nil {
+		t.Fatal("forming candle counted")
+	}
+
+	// Too little history: nothing.
+	if w, s := toriScan(toriChart(100, 2), stratNow, 1, 1); w != nil || s != nil {
+		t.Fatal("needs enough 4-hour history")
+	}
+}
+
+func TestNewTrendStrategies(t *testing.T) {
+	// A steady uptrend whose last bar dips to the EMA9 and closes above it.
+	up := series(80, func(i int) float64 { return 100 + float64(i)*0.5 })
+	h := bars(time.Hour, up, 0.1)
+	c := closes(h)
+	e := analysis.EMA(c, 9)
+	e9 := e[len(e)-1]
+	last := &h[len(h)-1]
+	last.Low = e9 - 0.05
+	if d, why := emaBounce(9, 21, 3)(h, nil, 0, stratNow); d != "BUY" || why == "" {
+		t.Fatalf("9 EMA bounce: %q %q", d, why)
+	}
+	// No dip, no bounce.
+	if d, _ := emaBounce(9, 21, 3)(bars(time.Hour, up, 0.1), nil, 0, stratNow); d != "" {
+		t.Fatalf("no dip: %q", d)
+	}
+	for _, s := range Strategies {
+		if s.Signal == nil || s.Name == "" {
+			t.Fatalf("strategy %+v", s)
+		}
+	}
+}

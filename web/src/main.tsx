@@ -15,18 +15,16 @@ import DevicesPage from "./pages/Devices";
 import LeaderboardPage from "./pages/Leaderboard";
 import RoundsPage from "./pages/Rounds";
 import SettingsPage from "./pages/Settings";
+import TrendlinesPage from "./pages/Trendlines";
 
 type Me = { signed_in: boolean; owner: boolean };
 
-const sections = [
-  { to: "/app", label: "Dashboard", end: true, group: "Trading" },
+// short: the bottom tab bar's label on phones (six tabs share the width).
+const sections: { to: string; label: string; short?: string; end: boolean; group: string }[] = [
+  { to: "/app", label: "Dashboard", short: "Home", end: true, group: "Trading" },
   { to: "/app/rounds", label: "Rounds", end: false, group: "Trading" },
-  {
-    to: "/app/leaderboard",
-    label: "Leaderboard",
-    end: false,
-    group: "Trading",
-  },
+  { to: "/app/leaderboard", label: "Leaderboard", short: "Leaders", end: false, group: "Trading" },
+  { to: "/app/trendlines", label: "Trend lines", short: "Lines", end: false, group: "Trading" },
   { to: "/app/devices", label: "Devices", end: false, group: "Account" },
   { to: "/app/settings", label: "Settings", end: false, group: "Account" },
 ];
@@ -122,7 +120,7 @@ function BottomNav() {
     <nav className="bottom-nav" aria-label="Sections">
       {sections.map((x) => (
         <NavLink key={x.to} to={x.to} end={x.end}>
-          <span>{x.label}</span>
+          <span>{x.short ?? x.label}</span>
         </NavLink>
       ))}
     </nav>
@@ -154,6 +152,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/app/rounds/:id" element={<RoundsPage />} />
             <Route path="/app/devices" element={<DevicesPage />} />
             <Route path="/app/settings" element={<SettingsPage />} />
+            <Route path="/app/trendlines" element={<TrendlinesPage />} />
             <Route path="*" element={<Navigate to="/app" replace />} />
           </Routes>
         </Shell>

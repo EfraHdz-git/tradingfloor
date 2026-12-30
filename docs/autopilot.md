@@ -194,6 +194,20 @@ leaderboard leader and only breaks committee ties.
   latency and the prompt version.
 - There is no daily round cap: rounds run all through the entry window, and the per-provider budgets bound the cost.
 
+## Strategy league additions (2026-12-30)
+
+Hourly, paper only, the league's common trade shape: **9 EMA bounce** (EMA9 above a rising EMA21 trend, the bar dips to the EMA9 and closes above), **50 EMA bounce** (EMA50 above EMA200 and rising), **break of structure** (a higher low, then the first close above the last swing high; mirror), **EMA 20/50 cross** and **Supertrend(10, 3) flip** (trend following).
+
+### Tori Trades trend lines (4h, paper)
+
+From the owner's checklist (Tori Trades, swing trading), made mechanical in `internal/auto/tori.go`:
+- A+ line: through 4-hour swing highs (resistance) or lows (support), 3+ taps (wicks within 0.25 ATR), 6+ candles between taps, more than 21 days from the first tap, under 45 degrees on a 3-month 16:10 chart (slope per bar times bars/range below 1.6), no 4-hour close beyond it and wicks at most 0.5 ATR through.
+- Entry: the first 4-hour close past an A+ line (traded within 4 hours of that close).
+- Stop: the safety line (the line on the other side, 2+ taps) where the 4th candle after the break would touch it; with none, beyond the 10-bar swing.
+- Target: the nearest 4-hour swing level giving at least 2R (2R if none).
+- One trade per line, at most 30 days. Markets: every screened market plus Tori's own `US30` and `PLATINUM` (read only for this strategy).
+- The lines watched are saved in the `tori_watch` setting at each scan; the **Trend lines** page (`/app/trendlines`, `GET /api/app/tori`, `GET /api/app/tori/{epic}`) draws the 4-hour chart with the lines, taps, breaks and each trade's entry, stop and target.
+
 ## Trading schedule (Settings page)
 
 - **Pause trading now** (`POST /api/app/trading/pause`): instant, no passkey. Open trades keep their stops; no new trades start.

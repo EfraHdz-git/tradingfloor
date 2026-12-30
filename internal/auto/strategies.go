@@ -40,6 +40,11 @@ var Strategies = []Strategy{
 	{"connors_rsi2", "Connors RSI(2)", connorsRSI2},
 	{"nr7_breakout", "NR7 breakout", nr7Breakout},
 	{"bollinger_squeeze", "Bollinger squeeze breakout", bollingerSqueeze},
+	{"ema9_bounce", "9 EMA bounce", emaBounce(9, 21, 3)},
+	{"ema50_bounce", "50 EMA bounce", emaBounce(50, 200, 10)},
+	{"bos", "Break of structure", breakOfStructure},
+	{"ema_cross", "EMA 20/50 cross (trend following)", emaCross},
+	{"supertrend", "Supertrend flip (trend following)", supertrendFlip},
 }
 
 // StrategyTeam is a strategy's team name on the leaderboard.
@@ -300,7 +305,7 @@ func (e *Engine) runStrategies(ctx context.Context, uid string, pol Policy, s Se
 			}
 		}
 	}
-	return n
+	return n + e.runTori(ctx, uid, s, views, now)
 }
 
 // openStrategyTrade records one strategy's paper trade.

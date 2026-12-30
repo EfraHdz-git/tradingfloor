@@ -12,6 +12,12 @@ const names: Record<string, string> = {
   "strat-connors_rsi2": "Connors RSI(2)",
   "strat-nr7_breakout": "NR7 breakout",
   "strat-bollinger_squeeze": "Bollinger squeeze breakout",
+  "strat-ema9_bounce": "9 EMA bounce",
+  "strat-ema50_bounce": "50 EMA bounce",
+  "strat-bos": "Break of structure",
+  "strat-ema_cross": "EMA 20/50 cross (trend)",
+  "strat-supertrend": "Supertrend flip (trend)",
+  "strat-tori_trendline": "Tori trend line (4h)",
   "baseline-rule": "Screener rule (live)",
 };
 
