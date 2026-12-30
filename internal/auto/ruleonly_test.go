@@ -132,3 +132,64 @@ func TestRuleTradesAMarketOncePerDay(t *testing.T) {
 		t.Fatalf("its paper trade still runs: %+v", props)
 	}
 }
+
+// The screener names the setup that chose the direction.
+func TestScreenNamesTheSetup(t *testing.T) {
+	base := marketView{Epic: "GOLD", ATR15: 2, ATRH: 10, SwingHi: 2660, SwingLo: 2640, LastRange: 1, LastDir: 1}
+	cases := map[string]struct {
+		bid        float64
+		dir, setup string
+	}{
+		"broke the high": {2662, "BUY", SetupBreakoutUp},
+		"broke the low":  {2638, "SELL", SetupBreakoutDown},
+		"near the high":  {2658, "SELL", SetupBounceHigh},
+		"near the low":   {2642, "BUY", SetupBounceLow},
+	}
+	for name, c := range cases {
+		v := base
+		v.Bid, v.Offer = c.bid, c.bid+0.2
+		h, ok := screen(&v)
+		if !ok || h.Direction != c.dir || h.Setup != c.setup {
+			t.Errorf("%s: %+v", name, h)
+		}
+	}
+	v := base
+	v.Bid, v.Offer, v.LastRange, v.LastDir = 2650, 2650.2, 4, -1
+	if h, ok := screen(&v); !ok || h.Setup != SetupExpansion || h.Direction != "SELL" {
+		t.Errorf("expansion: %+v", h)
+	}
+}
+
+// A paper-only setup (a bounce off the swing low) stays on paper; its record
+// names the setup.
+func TestPaperOnlySetupStaysOnPaper(t *testing.T) {
+	ctx := context.Background()
+	x, eb := newExec(t)
+	st := x.Store
+	code, _ := st.CreateInvite(ctx, "", "owner", "", time.Hour, 1)
+	user, _ := st.RedeemInvite(ctx, code, "", "Owner")
+	b := &seasonBroker{execBroker: *eb}
+	e := &Engine{Store: st, Brokers: oneBroker{b}, Pub: &pubs{}, AI: ai.NewGateway(), Exec: x}
+	l := DefaultLineup()
+	l.Structure = 3
+	_ = st.PutSetting(ctx, user.ID, "autopilot_lineup", l)
+	pol := testPolicy()
+	pol.MaxRiskPerTradePct, pol.MaxAggregateRiskPct, pol.MaxCorrelatedRiskPct, pol.MaxMarginPct = 0, 0, 0, 0
+	pol.InstrumentSizes = map[string]float64{"GOLD": 0.3}
+	pol.RulePaperOnlySetups = []string{SetupBounceLow, SetupExpansion}
+	season := Season{Number: 2, StartedAt: time.Now().Add(-time.Hour)}
+	r, err := e.RunRound(ctx, user.ID, b, pol, State{Mode: ModeLive}, l, season,
+		Hit{Epic: "GOLD", Reason: "testing the hourly swing low 2640", Trigger: "screener", Direction: "BUY", Setup: SetupBounceLow})
+	if err != nil || r.LiveStatus != "skipped" || b.opens != 0 {
+		t.Fatalf("paper-only setup: %v %s %q opens %d", err, r.LiveStatus, r.LiveNote, b.opens)
+	}
+	props, _ := st.Proposals(ctx, store.ProposalFilter{RoundID: r.ID, Kind: store.KindRule})
+	if len(props) != 1 || props[0].PaperStatus == "none" || props[0].Thesis != "Bounce off the hourly swing low: testing the hourly swing low 2640" {
+		t.Fatalf("rule record: %+v", props)
+	}
+	r2, err := e.RunRound(ctx, user.ID, b, pol, State{Mode: ModeLive}, l, season,
+		Hit{Epic: "GOLD", Reason: "broke the hourly swing high 2660", Trigger: "screener", Direction: "BUY", Setup: SetupBreakoutUp})
+	if err != nil || r2.LiveStatus != "open" {
+		t.Fatalf("a breakout trades live: %v %s %q", err, r2.LiveStatus, r2.LiveNote)
+	}
+}

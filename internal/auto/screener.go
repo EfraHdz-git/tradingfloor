@@ -22,6 +22,9 @@ type Hit struct {
 	// break up or a bounce off a low, SELL on a break down or a rejection at a
 	// high, else the direction of the expanding bar. Empty for scout/chat.
 	Direction string `json:"direction,omitempty"`
+	// Setup is which of the rule's signals chose the direction:
+	// breakout_up, breakout_down, bounce_high, bounce_low or expansion.
+	Setup string `json:"setup,omitempty"`
 	// CandidateID is a ChatGPT setup to add to the round as a contender.
 	CandidateID string `json:"candidate_id,omitempty"`
 }
@@ -94,11 +97,11 @@ func screen(v *marketView) (Hit, bool) {
 		return Hit{}, false
 	}
 	var reasons []string
-	score, dir := 0.0, ""
+	score, dir, setup := 0.0, "", ""
 	if r := v.LastRange / v.ATR15; r >= 1.8 {
 		reasons = append(reasons, fmt.Sprintf("15-minute range %.1fx its average", r))
 		score = math.Max(score, r/1.8)
-		dir = "BUY"
+		dir, setup = "BUY", SetupExpansion
 		if v.LastDir < 0 {
 			dir = "SELL"
 		}
@@ -117,10 +120,12 @@ func screen(v *marketView) (Hit, bool) {
 			reasons = append(reasons, fmt.Sprintf("broke the hourly %s %s", lv.name, num(lv.price)))
 			score = math.Max(score, 1.5)
 			dir = map[string]string{"swing high": "BUY", "swing low": "SELL"}[lv.name]
+			setup = map[string]string{"swing high": SetupBreakoutUp, "swing low": SetupBreakoutDown}[lv.name]
 		case !crossed && d <= 0.3:
 			reasons = append(reasons, fmt.Sprintf("testing the hourly %s %s", lv.name, num(lv.price)))
 			if 1+0.3-d > score {
 				dir = map[string]string{"swing high": "SELL", "swing low": "BUY"}[lv.name]
+				setup = map[string]string{"swing high": SetupBounceHigh, "swing low": SetupBounceLow}[lv.name]
 			}
 			score = math.Max(score, 1+0.3-d)
 		}
@@ -128,7 +133,33 @@ func screen(v *marketView) (Hit, bool) {
 	if len(reasons) == 0 {
 		return Hit{}, false
 	}
-	return Hit{Epic: v.Epic, Reason: strings.Join(reasons, "; "), Score: score, Trigger: "screener", Direction: dir}, true
+	return Hit{Epic: v.Epic, Reason: strings.Join(reasons, "; "), Score: score, Trigger: "screener", Direction: dir, Setup: setup}, true
+}
+
+// The screener rule's setups.
+const (
+	SetupBreakoutUp   = "breakout_up"   // broke the hourly swing high: buy
+	SetupBreakoutDown = "breakout_down" // broke the hourly swing low: sell
+	SetupBounceHigh   = "bounce_high"   // testing the hourly swing high: sell
+	SetupBounceLow    = "bounce_low"    // testing the hourly swing low: buy
+	SetupExpansion    = "expansion"     // a 15-minute bar 1.8x its average: its direction
+)
+
+// SetupName is a setup in words.
+func SetupName(s string) string {
+	switch s {
+	case SetupBreakoutUp:
+		return "Breakout above the hourly swing high"
+	case SetupBreakoutDown:
+		return "Breakout below the hourly swing low"
+	case SetupBounceHigh:
+		return "Bounce off the hourly swing high"
+	case SetupBounceLow:
+		return "Bounce off the hourly swing low"
+	case SetupExpansion:
+		return "Range expansion"
+	}
+	return "Screener setup"
 }
 
 // Screen looks at every market and returns the flagged ones, strongest first.

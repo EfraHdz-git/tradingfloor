@@ -126,6 +126,12 @@ leaderboard leader and only breaks committee ties.
   2026-12-29): on paper, re-entering the same move soon after a close lost
   money, most of all after a win (-0.55R per trade within an hour). The other
   direction is allowed, and the rule's paper trades go on, to measure it.
+  Each rule trade names its setup (breakout above or below the hourly swing,
+  bounce off the swing high or low, range expansion). Bounce off the swing low
+  and range expansion are paper-only (policy `rule_paper_only_setups`, the
+  owner's decision of 2026-12-29: on paper they won 32% and 35% of the time,
+  -7.9R and -6.5R, while the other three setups made money); they keep being
+  recorded.
 - **Judging the judge:** over settled rounds, the committee's picks are
   compared with a random pick (no trade included), with always following the
   champion, and with the best single team.
