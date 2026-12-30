@@ -1,13 +1,22 @@
 import { useState } from "react";
 import { Position, money, teamName } from "../api";
+import { useConfirm } from "./Modal";
 
 // One open trade: market, side, team, money, and where the price sits
 // between its stop (left), entry (middle) and target (right).
 export default function PositionCard({ p, currency, onChanged }: { p: Position; currency: string; onChanged?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const confirm = useConfirm();
   async function timeLimit(action: "restart" | "remove") {
-    if (action === "remove" && !window.confirm("Remove the time limit? The trade then closes only at its stop or target (or when you close it)."))
+    if (
+      action === "remove" &&
+      !(await confirm({
+        title: `Remove the time limit on ${p.name || p.epic}?`,
+        body: "The trade then closes only at its stop or target, or when you close it.",
+        confirm: "Remove time limit",
+      }))
+    )
       return;
     setBusy(true);
     setErr("");
@@ -33,8 +42,8 @@ export default function PositionCard({ p, currency, onChanged }: { p: Position; 
       </div>
       <div className="pos-why">
         {p.team === "manual" ? "Your own trade" : p.reason || "Reason not recorded"}
-        {p.closes_at && <span className="pos-timer"> · {closesIn(p.closes_at)}</span>}
-        {p.time_limit_removed && <span className="pos-timer"> · no time limit: stop or target only</span>}
+        {p.closes_at && <span className="pos-timer">{closesIn(p.closes_at)}</span>}
+        {p.time_limit_removed && <span className="pos-timer">No time limit: stop or target only</span>}
       </div>
       {p.team !== "manual" && (p.closes_at || p.time_limit_removed) && (
         <div className="pos-actions">
@@ -73,5 +82,5 @@ function closesIn(iso: string): string {
   if (s <= 0) return "closing at its time limit";
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
-  return `closes in ${h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s % 60}s` : `${s}s`} unless the stop or target comes first`;
+  return `Closes in ${h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s % 60}s` : `${s}s`} unless the stop or target comes first`;
 }

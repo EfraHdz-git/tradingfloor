@@ -1,7 +1,14 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, NavLink, Navigate, Route, Routes } from "react-router-dom";
+import {
+  BrowserRouter,
+  NavLink,
+  Navigate,
+  Route,
+  Routes,
+} from "react-router-dom";
 import "./theme.css";
+import { ConfirmProvider } from "./components/Modal";
 import { getJSON } from "./api";
 import DashboardPage from "./pages/Dashboard";
 import DevicesPage from "./pages/Devices";
@@ -14,7 +21,12 @@ type Me = { signed_in: boolean; owner: boolean };
 const sections = [
   { to: "/app", label: "Dashboard", end: true, group: "Trading" },
   { to: "/app/rounds", label: "Rounds", end: false, group: "Trading" },
-  { to: "/app/leaderboard", label: "Leaderboard", end: false, group: "Trading" },
+  {
+    to: "/app/leaderboard",
+    label: "Leaderboard",
+    end: false,
+    group: "Trading",
+  },
   { to: "/app/devices", label: "Devices", end: false, group: "Account" },
   { to: "/app/settings", label: "Settings", end: false, group: "Account" },
 ];
@@ -42,7 +54,11 @@ function Brand({ tagline = true }: { tagline?: boolean }) {
 }
 
 function SignIn() {
-  return <a href={`/signin?next=${encodeURIComponent(window.location.pathname)}`}>Sign in</a>;
+  return (
+    <a href={`/signin?next=${encodeURIComponent(window.location.pathname)}`}>
+      Sign in
+    </a>
+  );
 }
 
 // Desktop and landscape tablets: the sidebar with the sections and the session.
@@ -67,7 +83,9 @@ function Sidebar({ me }: { me: Me | null }) {
       <div className="side-foot">
         {me === null ? null : me.signed_in ? (
           <>
-            <div className="who">{me.owner ? "Signed in as owner" : "Signed in"}</div>
+            <div className="who">
+              {me.owner ? "Signed in as owner" : "Signed in"}
+            </div>
             <div className="faint">Passkey session</div>
           </>
         ) : (
@@ -84,7 +102,17 @@ function MobileBar({ me }: { me: Me | null }) {
   return (
     <header className="mobile-bar">
       <Brand tagline={false} />
-      <span className="mobile-who">{me === null ? null : me.signed_in ? (me.owner ? "Owner" : "Signed in") : <SignIn />}</span>
+      <span className="mobile-who">
+        {me === null ? null : me.signed_in ? (
+          me.owner ? (
+            "Owner"
+          ) : (
+            "Signed in"
+          )
+        ) : (
+          <SignIn />
+        )}
+      </span>
     </header>
   );
 }
@@ -116,18 +144,20 @@ function Shell({ children }: { children: React.ReactNode }) {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
-      <Shell>
-        <Routes>
-          <Route path="/" element={<Navigate to="/app" replace />} />
-          <Route path="/app" element={<DashboardPage />} />
-          <Route path="/app/leaderboard" element={<LeaderboardPage />} />
-          <Route path="/app/rounds" element={<RoundsPage />} />
-          <Route path="/app/rounds/:id" element={<RoundsPage />} />
-          <Route path="/app/devices" element={<DevicesPage />} />
-          <Route path="/app/settings" element={<SettingsPage />} />
-          <Route path="*" element={<Navigate to="/app" replace />} />
-        </Routes>
-      </Shell>
+      <ConfirmProvider>
+        <Shell>
+          <Routes>
+            <Route path="/" element={<Navigate to="/app" replace />} />
+            <Route path="/app" element={<DashboardPage />} />
+            <Route path="/app/leaderboard" element={<LeaderboardPage />} />
+            <Route path="/app/rounds" element={<RoundsPage />} />
+            <Route path="/app/rounds/:id" element={<RoundsPage />} />
+            <Route path="/app/devices" element={<DevicesPage />} />
+            <Route path="/app/settings" element={<SettingsPage />} />
+            <Route path="*" element={<Navigate to="/app" replace />} />
+          </Routes>
+        </Shell>
+      </ConfirmProvider>
     </BrowserRouter>
   </StrictMode>,
 );

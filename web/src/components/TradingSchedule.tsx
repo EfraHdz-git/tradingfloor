@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Dashboard } from "../api";
+import { useConfirm } from "./Modal";
 import { Section } from "./Section";
 
 // The browser's time zone, e.g. America/Mexico_City.
@@ -45,6 +46,7 @@ export function TradingScheduleCard({ d }: { d: Dashboard }) {
   const [mode, setMode] = useState(d.mode);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
 
   async function send(path: string, body: unknown) {
     setErr("");
@@ -74,7 +76,7 @@ export function TradingScheduleCard({ d }: { d: Dashboard }) {
 
   return (
     <Section title="Trading schedule" meta={`Your time zone: ${myZone}`}>
-      <div className="row">
+      <div className="row sched-row">
         <span className="grow">
           {modeText[mode] ?? mode}
           {mode === "PAUSED" && d.mode_reason && (
@@ -84,7 +86,7 @@ export function TradingScheduleCard({ d }: { d: Dashboard }) {
           )}
         </span>
         {mode === "PAUSED" ? (
-          <span className="actions" style={{ margin: 0 }}>
+          <span className="actions sched-btns" style={{ margin: 0 }}>
             <button className="btn" disabled={busy} onClick={() => send("/api/app/trading/resume", { mode: "LIVE" })}>
               Resume live, with passkey
             </button>
@@ -96,8 +98,16 @@ export function TradingScheduleCard({ d }: { d: Dashboard }) {
           <button
             className="btn"
             disabled={busy}
-            onClick={() => {
-              if (confirm("Pause trading now? Open trades stay open with their stops; no new trades start.")) send("/api/app/trading/pause", {});
+            onClick={async () => {
+              if (
+                await confirm({
+                  title: "Pause trading now?",
+                  body: "No new trades start. Open trades stay open with their stops and targets. Resuming needs your passkey.",
+                  confirm: "Pause trading",
+                  danger: true,
+                })
+              )
+                send("/api/app/trading/pause", {});
             }}
           >
             Pause trading now
@@ -119,12 +129,12 @@ export function TradingScheduleCard({ d }: { d: Dashboard }) {
         <input type="radio" checked={allHours} onChange={() => setAllHours(true)} />
         <span className="grow">All market hours (Sunday evening to Friday, broker hours)</span>
       </label>
-      <label className="row" style={{ cursor: "pointer" }}>
+      <label className="row sched-row" style={{ cursor: "pointer" }}>
         <input type="radio" checked={!allHours} onChange={() => setAllHours(false)} />
         <span className="grow">Only between</span>
-        <input className="limit-input" type="time" value={start} disabled={allHours} onChange={(e) => setStart(e.target.value)} />
+        <input className="limit-input time-input" type="time" value={start} disabled={allHours} onChange={(e) => setStart(e.target.value)} />
         <span>and</span>
-        <input className="limit-input" type="time" value={end} disabled={allHours} onChange={(e) => setEnd(e.target.value)} />
+        <input className="limit-input time-input" type="time" value={end} disabled={allHours} onChange={(e) => setEnd(e.target.value)} />
       </label>
       {!allHours && start && end && (
         <div className="sub">
