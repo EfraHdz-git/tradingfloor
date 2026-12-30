@@ -365,9 +365,11 @@ type DashPosition struct {
 	Stop      *float64 `json:"stop,omitempty"`
 	Target    *float64 `json:"target,omitempty"`
 	// Progress: -1 at the stop, 0 at the entry, 1 at the target.
-	Progress float64 `json:"progress"`
-	Team     string  `json:"team"` // the autopilot team, or "manual"
-	Opened   string  `json:"opened"`
+	Progress float64    `json:"progress"`
+	Team     string     `json:"team"`                // the autopilot team, or "manual"
+	Reason   string     `json:"reason,omitempty"`    // why the autopilot opened it
+	ClosesAt *time.Time `json:"closes_at,omitempty"` // when its time limit closes it
+	Opened   string     `json:"opened"`
 }
 
 func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
@@ -386,14 +388,15 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	teamOf := map[string]string{}
+	teamOf, reasonOf, closesOf := map[string]string{}, map[string]string{}, map[string]*time.Time{}
 	for _, v := range st.OpenLive {
-		teamOf[v.DealID] = v.Team
+		teamOf[v.DealID], reasonOf[v.DealID], closesOf[v.DealID] = v.Team, v.Reason, v.ClosesAt
 	}
 	var ps []DashPosition
 	for _, p := range acct.Positions {
 		dp := DashPosition{DealID: p.DealID, Epic: p.Epic, Name: p.Instrument, Direction: p.Direction, Size: p.Size,
-			Entry: p.Level, PnL: p.UPL, Stop: p.StopLevel, Target: p.ProfitLevel, Team: teamOf[p.DealID], Opened: p.OpenedUTC}
+			Entry: p.Level, PnL: p.UPL, Stop: p.StopLevel, Target: p.ProfitLevel, Team: teamOf[p.DealID], Reason: reasonOf[p.DealID], ClosesAt: closesOf[p.DealID],
+			Opened: p.OpenedUTC}
 		if dp.Team == "" {
 			dp.Team = "manual"
 		}

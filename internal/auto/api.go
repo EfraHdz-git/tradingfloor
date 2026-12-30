@@ -21,15 +21,19 @@ type ProviderSpend struct {
 
 // LiveView is an open autopilot position.
 type LiveView struct {
-	RoundID  string    `json:"round_id"`
-	Epic     string    `json:"epic"`
-	Team     string    `json:"team"`
-	DealID   string    `json:"deal_id"`
-	Size     float64   `json:"size"`
-	Entry    float64   `json:"entry"`
-	RiskAcct float64   `json:"risk_account_ccy"`
-	Note     string    `json:"note,omitempty"`
-	OpenedAt time.Time `json:"opened_at"`
+	RoundID  string  `json:"round_id"`
+	Epic     string  `json:"epic"`
+	Team     string  `json:"team"`
+	DealID   string  `json:"deal_id"`
+	Size     float64 `json:"size"`
+	Entry    float64 `json:"entry"`
+	RiskAcct float64 `json:"risk_account_ccy"`
+	Note     string  `json:"note,omitempty"`
+	Reason   string  `json:"reason,omitempty"` // why it was opened: the winning idea's thesis
+	// ClosesAt is when its time limit closes it (unless the stop or target
+	// comes first).
+	ClosesAt *time.Time `json:"closes_at,omitempty"`
+	OpenedAt time.Time  `json:"opened_at"`
 }
 
 // StatusOut is the autopilot at a glance.
@@ -82,8 +86,12 @@ func (e *Engine) Status(ctx context.Context, uid string) (*StatusOut, error) {
 	}
 	if open, err := e.Store.Rounds(ctx, uid, time.Time{}, "open", 100); err == nil {
 		for _, r := range open {
-			out.OpenLive = append(out.OpenLive, LiveView{RoundID: r.ID, Epic: r.Epic, Team: r.WinnerTeam, DealID: r.LiveDealID,
-				Size: r.LiveSize, Entry: r.LiveEntry, RiskAcct: r.LiveRisk, Note: r.LiveNote, OpenedAt: r.CreatedAt})
+			lv := LiveView{RoundID: r.ID, Epic: r.Epic, Team: r.WinnerTeam, DealID: r.LiveDealID,
+				Size: r.LiveSize, Entry: r.LiveEntry, RiskAcct: r.LiveRisk, Note: r.LiveNote, OpenedAt: r.CreatedAt}
+			if w := e.winner(ctx, r); w != nil {
+				lv.Reason, lv.ClosesAt = clipText(w.Thesis, 240), w.HoldUntil
+			}
+			out.OpenLive = append(out.OpenLive, lv)
 		}
 	}
 	_, _ = e.Store.Setting(ctx, uid, "autopilot_queue", &out.Queued)

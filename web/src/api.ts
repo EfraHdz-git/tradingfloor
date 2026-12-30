@@ -14,6 +14,8 @@ export type Position = {
   target?: number;
   progress: number; // -1 at the stop, 0 at entry, 1 at the target
   team: string;
+  reason?: string;
+  closes_at?: string;
   opened: string;
 };
 
