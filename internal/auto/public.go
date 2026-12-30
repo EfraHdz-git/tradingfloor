@@ -68,6 +68,11 @@ func (e *Engine) Public(ctx context.Context) (*PublicBoard, error) {
 		ChampionRule: lb.ChampionRule, Rounds: lb.Rounds, MaxRounds: s.Rounds(), Phase: s.Phase, Teams: lb.Teams, Committee: lb.Committee, UpdatedAt: e.now().UTC(),
 		Note: "Results are in R (multiples of the risk at the initial stop) after spread and funding; paper trades for every " +
 			"team, live trades for round winners. Rounds appear once settled and at least a day old. Small samples are noise."}
+	// Empty lists, never null, so readers can always iterate them.
+	out.Recent = []PublicRound{}
+	if out.Teams == nil {
+		out.Teams = []TeamStats{}
+	}
 	rs, err := e.RecentRounds(ctx, uid, 60)
 	if err != nil {
 		return nil, err

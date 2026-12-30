@@ -57,7 +57,7 @@ export function RecentRounds({ board, limit = 12 }: { board: ReturnType<typeof u
         {board === null ? <Loading /> : <Empty hint="It will be back on the next visit.">Couldn't load the rounds right now.</Empty>}
       </Section>
     );
-  const rows = board.recent_rounds.slice(0, limit);
+  const rows = (board.recent_rounds ?? []).slice(0, limit);
   return (
     <Section title="Recent rounds" meta={`${board.rounds} settled in total`} flush>
       {rows.length === 0 ? (
@@ -107,7 +107,7 @@ export function TeamResults({ board }: { board: ReturnType<typeof useScoreboard>
         {board === null ? <Loading /> : <Empty>Couldn't load the results right now.</Empty>}
       </Section>
     );
-  const teams = [...board.teams].sort((a, b) => b.total_r - a.total_r);
+  const teams = [...(board.teams ?? [])].sort((a, b) => b.total_r - a.total_r);
   return (
     <Section title="Team results" meta="Paper trades, in R" flush>
       <table className="table">
