@@ -67,7 +67,7 @@ func (e *Engine) ApproveRuleOnly(ctx context.Context, uid string, _ json.RawMess
 
 // ActionScore is the shadow manager's record for one kind of call.
 type ActionScore struct {
-	Action string  `json:"action"`  // closed_early, moved_stop, moved_target, left_alone
+	Action string  `json:"action"`  // closed_early, widened_stop, extended_time, moved_stop, moved_target, left_alone
 	Pairs  int     `json:"pairs"`   // settled pairs (copy and rule trade both closed)
 	Value  float64 `json:"value_r"` // copy R minus the untouched rule trade's R
 	Hits   int     `json:"hits"`    // pairs where the call helped
@@ -109,7 +109,8 @@ func (e *Engine) ShadowManager(ctx context.Context, uid string) (*ShadowScore, e
 	}
 	out := &ShadowScore{}
 	by := map[string]*ActionScore{}
-	for _, a := range []string{"closed_early", "moved_stop", "moved_target", "left_alone"} {
+	kinds := []string{"closed_early", "widened_stop", "extended_time", "moved_stop", "moved_target", "left_alone"}
+	for _, a := range kinds {
 		by[a] = &ActionScore{Action: a}
 	}
 	for _, c := range copies {
@@ -118,10 +119,19 @@ func (e *Engine) ShadowManager(ctx context.Context, uid string) (*ShadowScore, e
 		if r == nil || c.PaperStatus != "closed" || r.PaperStatus != "closed" || c.R == nil || r.R == nil {
 			continue
 		}
+		var flags struct {
+			Extended bool `json:"guardian_extended"`
+			Widened  bool `json:"guardian_widened"`
+		}
+		_ = json.Unmarshal(c.Detail, &flags)
 		action := "left_alone"
 		switch {
-		case c.ExitReason == "closed by manager":
+		case c.ExitReason == "closed by manager" || c.ExitReason == "closed by guardian":
 			action = "closed_early"
+		case flags.Widened:
+			action = "widened_stop"
+		case flags.Extended:
+			action = "extended_time"
 		case c.InitStop != 0 && math.Abs(c.Stop-c.InitStop) > 1e-9:
 			action = "moved_stop"
 		case c.InitTarget != 0 && math.Abs(c.Target-c.InitTarget) > 1e-9:
@@ -138,7 +148,7 @@ func (e *Engine) ShadowManager(ctx context.Context, uid string) (*ShadowScore, e
 			out.Hits++
 		}
 	}
-	for _, k := range []string{"closed_early", "moved_stop", "moved_target", "left_alone"} {
+	for _, k := range kinds {
 		a := by[k]
 		a.Value = round(a.Value, 3)
 		out.Actions = append(out.Actions, *a)

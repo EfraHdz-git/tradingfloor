@@ -923,6 +923,50 @@ func (e *Engine) baselines(ctx context.Context, b brokers.Client, r *store.Round
 		dir = "SELL"
 	}
 	out = append(out, mk(BaselineRandom, store.KindRandom, dir, "random direction"))
+	for _, x := range out {
+		if x.Kind == store.KindRule {
+			out = append(out, exitVariants(x, v)...)
+			break
+		}
+	}
+	return out
+}
+
+// exitVariants are paper copies of the rule's trade with other exits: a
+// 1.5 ATR and a 2 ATR stop (targets at 1.5x the stop distance), a stop just
+// beyond the nearest hourly swing (skipped when the swing is on the wrong
+// side or more than 3 ATR away), and the rule's levels held 8 hours.
+func exitVariants(rule *store.Proposal, v *marketView) []*store.Proposal {
+	if v == nil || v.ATRH <= 0 || rule.Action == "NONE" {
+		return nil
+	}
+	sign := 1.0
+	if rule.Action == "SELL" {
+		sign = -1
+	}
+	px := rule.Stop + sign*v.ATRH // the rule's entry price (its stop is 1 ATR away)
+	mk := func(name string, stop, target float64, hold int) *store.Proposal {
+		c := *rule
+		c.ID, c.Kind, c.Label, c.Winner, c.Detail = "", store.KindExitVariant, "", false, nil
+		c.Stop, c.Target, c.MaxHoldMin = stop, target, hold
+		c.Thesis = "exit variant " + name + " of: " + rule.Thesis
+		setDetail(&c, "variant", name)
+		return &c
+	}
+	out := []*store.Proposal{
+		mk("stop_1_5atr", px-sign*1.5*v.ATRH, px+sign*2.25*v.ATRH, rule.MaxHoldMin),
+		mk("stop_2atr", px-sign*2*v.ATRH, px+sign*3*v.ATRH, rule.MaxHoldMin),
+	}
+	swing := v.SwingLo
+	if sign < 0 {
+		swing = v.SwingHi
+	}
+	if swing > 0 && (px-swing)*sign > 0 && math.Abs(px-swing) <= 3*v.ATRH {
+		stop := swing - sign*0.1*v.ATRH
+		dist := math.Abs(px - stop)
+		out = append(out, mk("stop_beyond_swing", stop, px+sign*1.5*dist, rule.MaxHoldMin))
+	}
+	out = append(out, mk("hold_8h", rule.Stop, rule.Target, 480))
 	return out
 }
 

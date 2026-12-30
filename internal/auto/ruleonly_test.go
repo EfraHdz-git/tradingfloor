@@ -68,7 +68,7 @@ func TestRuleOnlyRoundTradesTheRuleAtTheOwnersSize(t *testing.T) {
 		t.Fatalf("the shadow manager's copy: %+v", copies)
 	}
 	sc, err := e.ShadowManager(ctx, user.ID)
-	if err != nil || sc.Pairs != 0 || len(sc.Actions) != 4 {
+	if err != nil || sc.Pairs != 0 || len(sc.Actions) != 6 {
 		t.Fatalf("shadow score %+v %v", sc, err)
 	}
 }

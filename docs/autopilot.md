@@ -114,11 +114,38 @@ leaderboard leader and only breaks committee ties.
   idea is every round's pick and trades live at the owner's size for the
   market (the risk-per-trade limit is 0: sizes are never reduced); the daily
   loss limit only stops new trades once today's realized loss reaches it (no
-  resizing, no passkey requests). A shadow manager (`shadow_manager` route)
-  manages a paper copy of every rule trade, never the live one; its calls are
-  scored against the untouched trade by kind (closed early, moved the stop,
-  moved the target, left alone) and it can be considered for live trades
-  only after 30+ settled pairs with positive value. ChatGPT's entry orders
+  resizing, no passkey requests). The trade guardian (`shadow_manager` route,
+  role `rule_manager`, dashboard card "Trade guardian (paper)") watches a
+  paper copy of every rule trade, never the live one. It is asked only when
+  its copy has used 75% of its time limit, or the price is within 25% of the
+  stop distance from the stop: one call per trigger per trade. It sees the
+  hourly and 4-hour trend and structure and answers HOLD, EXTEND_TIME (adds
+  the original hold again, once), WIDEN_STOP (to just beyond the nearest
+  swing, at most 0.5 hourly ATR further than the current stop, once; it
+  never tightens) or CLOSE (only when the setup is clearly broken). Its calls
+  are scored against the untouched trade by kind (closed early, widened the
+  stop, extended the time, moved the stop, moved the target, left alone) and
+  it can be considered for live trades only after 30+ settled pairs with
+  positive value.
+- **Rule exit variants (paper, no AI):** every screener-rule paper trade
+  opens copies (kind `exit_variant`, team `baseline-rule`, detail
+  `{"variant": ...}`) with the same entry and other exits: `stop_1_5atr`
+  (stop 1.5 hourly ATR, target 2.25 ATR), `stop_2atr` (stop 2 ATR, target
+  3 ATR), `stop_beyond_swing` (stop at the nearest hourly swing low for a
+  buy, high for a sell, plus 0.1 ATR, target 1.5× that distance; skipped
+  when the swing is on the wrong side or more than 3 ATR away) and `hold_8h`
+  (the rule's levels, 8-hour hold). They are never live, managed or judged,
+  and are compared on the Leaderboard's Paper tab ("Rule exit variants").
+- **Excursions:** every paper trade records its maximum favourable and
+  adverse excursion in R (detail `mfe_r` / `mae_r`, against the initial
+  stop), exported to BigQuery with the proposal's detail.
+- **Your interventions:** for each closed live screener-rule round, the
+  value of the owner's intervention is the live R minus the rule's own paper
+  trade R for the round. A round counts when the live exit differs from the
+  paper one (results more than 0.3R apart or close times more than 5 minutes
+  apart) or the owner used the time-limit buttons. The dashboard's Live tab
+  shows the rounds, the total value, helped and hurt counts and the most
+  recent ones. ChatGPT's entry orders
   and the owner's manual trades go on as before. The switch also removes the
   entry window: new trades at any broker trading hour.
   The rule opens at most one live trade per market and direction per day

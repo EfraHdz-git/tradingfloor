@@ -254,6 +254,25 @@ func (e *Engine) Manage(ctx context.Context, uid string, b brokers.Client, l Lin
 			v, _ = view(ctx, b, p.Epic)
 			views[p.Epic] = v
 		}
+		if l.RuleOnly() && isShadowCopy(p) {
+			// The trade guardian: asked only near the time limit or the stop.
+			key, why := guardTrigger(p, exitPx, now)
+			if key == "" {
+				_ = e.Store.SaveProposal(ctx, p) // keeps the peak
+				continue
+			}
+			p.Triggers = strings.Trim(p.Triggers+","+key, ",")
+			n++
+			c, note := e.guard(ctx, uid, t.Manager, v, p, exitPx, why, now)
+			cost += c
+			if note != "" {
+				notes = append(notes, note)
+			}
+			if err := e.Store.SaveProposal(ctx, p); err != nil {
+				errs = append(errs, err.Error())
+			}
+			continue
+		}
 		trigKey, trigWhy := e.eventTrigger(ctx, p, v, prog, now)
 		// Season 2: managers act on triggers only (milestones, market events,
 		// the Friday review, chat requests), not on the hourly check-in.

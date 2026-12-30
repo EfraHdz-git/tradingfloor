@@ -130,6 +130,8 @@ func (s *scripted) Generate(ctx context.Context, model, effort string, req ai.Re
 			"committees":[{"provider":"anthropic","model":"claude-sonnet-5-5","effort":"medium"}],
 			"dropped":[{"team":"anthropic","reason":"no trades"}],"tests_next_season":["confirmer swap"],
 			"sample_size_warning":"one round"}`), u, nil
+	case guardianSystem:
+		return json.RawMessage(`{"action":"EXTEND_TIME","new_stop":0,"reason":"hourly trend still supports it"}`), u, nil
 	case candidateSystem:
 		return json.RawMessage(`{"decision":"CONFIRM","retry_after_minutes":0,"entry_min":0,"entry_max":0,"stop":0,"target":0,
 			"confidence":0.6,"reason":"pullback held"}`), u, nil
