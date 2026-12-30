@@ -12,6 +12,10 @@ export default function PositionCard({ p, currency }: { p: Position; currency: s
         <span className="pos-team">{teamName(p.team)}</span>
         <span className={`pos-pnl ${p.pnl >= 0 ? "up" : "down"}`}>{money(p.pnl, currency, true)}</span>
       </div>
+      <div className="pos-why">
+        {p.team === "manual" ? "Your own trade" : p.reason || "Reason not recorded"}
+        {p.closes_at && <span className="pos-timer"> · {closesIn(p.closes_at)}</span>}
+      </div>
       <div className="track" title="stop · entry · target">
         <div className="line" />
         {p.progress < 0 && <div className="loss" style={{ width: `${-p.progress * 50}%` }} />}
@@ -28,4 +32,13 @@ export default function PositionCard({ p, currency }: { p: Position; currency: s
       </div>
     </div>
   );
+}
+
+// closesIn: the time left before the trade's time limit closes it.
+function closesIn(iso: string): string {
+  const s = Math.round((new Date(iso).getTime() - Date.now()) / 1000);
+  if (s <= 0) return "closing at its time limit";
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return `closes in ${h > 0 ? `${h}h ${m}m` : m > 0 ? `${m}m ${s % 60}s` : `${s}s`} unless the stop or target comes first`;
 }
