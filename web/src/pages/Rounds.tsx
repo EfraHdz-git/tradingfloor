@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { HttpError, LiveEvent, RoundSummary, ago, getJSON, teamName, useStream } from "../api";
+import { HttpError, LiveEvent, RoundSummary, ago, getJSON, liveOutcome, teamName, useStream } from "../api";
 import { Named } from "../components/Logo";
 import { RoundFlow, useRound } from "../components/RoundFlow";
 import { Empty, Loading, PageHead, Section } from "../components/Section";
@@ -17,6 +17,7 @@ export default function RoundsPage() {
 function RoundList() {
   const [rs, setRs] = useState<RoundSummary[] | null>(null);
   const [err, setErr] = useState<number | null>(null);
+  const [onlyLive, setOnlyLive] = useState(true);
   const load = () =>
     getJSON<{ rounds: RoundSummary[] | null }>("/api/app/rounds")
       .then((x) => setRs(x.rounds ?? []))
@@ -43,17 +44,28 @@ function RoundList() {
       </main>
     );
   const running = (rs ?? []).filter((r) => r.status === "running").length;
+  const shown = (rs ?? []).filter((r) => !onlyLive || r.status === "running" || ["open", "closed", "candidate"].includes(r.live_status ?? ""));
   return (
     <main className="page">
       <PageHead title="Rounds" sub={sub} meta={rs ? (running ? `${running} running now` : `${rs.length} latest`) : "Loading"} />
-      <Section title="Latest rounds" meta="Open one to see its flow" flush>
+      <div className="tabs">
+        <button className={onlyLive ? "on" : ""} onClick={() => setOnlyLive(true)}>
+          Live trades
+        </button>
+        <button className={!onlyLive ? "on" : ""} onClick={() => setOnlyLive(false)}>
+          All rounds
+        </button>
+      </div>
+      <Section title={onlyLive ? "Rounds that traded live" : "Latest rounds"} meta="Open one to see its flow" flush>
         {!rs ? (
           <div className="section-body">
             <Loading />
           </div>
-        ) : rs.length === 0 ? (
+        ) : shown.length === 0 ? (
           <div className="section-body">
-            <Empty>No rounds yet.</Empty>
+            <Empty hint={onlyLive ? "Switch to All rounds to see the ones that stayed on paper." : undefined}>
+              {onlyLive ? "No live trades among the latest rounds." : "No rounds yet."}
+            </Empty>
           </div>
         ) : (
           <table className="table rounds-list">
@@ -63,12 +75,12 @@ function RoundList() {
                 <th>Market</th>
                 <th>Found by</th>
                 <th>Winner</th>
-                <th>Live</th>
+                <th>Real money</th>
                 <th className="r">AI cost</th>
               </tr>
             </thead>
             <tbody>
-              {rs.map((r) => (
+              {shown.map((r) => (
                 <tr key={r.id} className={r.status === "running" ? "flow-winner" : ""}>
                   <td className="nowrap">
                     <Link to={`/app/rounds/${r.id}`}>{when(r.created_at)}</Link>
@@ -93,11 +105,15 @@ function RoundList() {
                     )}
                   </td>
                   <td className="muted">
-                    {r.live_status
-                      ? r.live_r != null
-                        ? `${r.live_r > 0 ? "+" : r.live_r < 0 ? "−" : ""}${Math.abs(r.live_r).toFixed(2)}R`
-                        : r.live_status
-                      : "—"}
+                    {(() => {
+                      const o = liveOutcome(r.live_status, r.live_note, r.live_r);
+                      return (
+                        <>
+                          {o.label}
+                          {o.why && <div className="sub">{o.why}</div>}
+                        </>
+                      );
+                    })()}
                   </td>
                   <td className="r num muted">${r.cost_usd.toFixed(3)}</td>
                 </tr>

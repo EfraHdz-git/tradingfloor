@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { HttpError, LiveEvent, RoundDetail, RoundStep, getJSON, teamName, useStream } from "../api";
+import { HttpError, LiveEvent, RoundDetail, RoundStep, getJSON, liveOutcome, teamName, useStream } from "../api";
 import { Logo, Named } from "./Logo";
 import { Empty, Loading, Section } from "./Section";
 
@@ -262,7 +262,10 @@ export function RoundFlow({ d, compact }: { d: RoundDetail; compact?: boolean })
               <b>{winner ? `${teamName(winner)}'s idea won` : "No trade this round"}</b>
               <div className="sub">
                 {d.round.live_status
-                  ? `Live order: ${d.round.live_status}${d.round.live_note ? ` · ${d.round.live_note}` : ""}`
+                  ? (() => {
+                      const o = liveOutcome(d.round.live_status, d.round.live_note, d.round.live_r);
+                      return `${o.label}${o.why ? `: ${o.why}` : ""}`;
+                    })()
                   : winner
                     ? "Paper only (no live order for this round)"
                     : "Every idea is still tracked on paper"}
