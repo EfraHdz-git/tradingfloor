@@ -293,7 +293,7 @@ function paperRows(b: Board | null, sc: Scorecard): Standing[] {
   return (sc.teams ?? [])
     .filter((t) => playing(t, sc))
     .map((t) => {
-      const r = b?.teams.find((x) => x.team === t.team);
+      const r = (b?.teams ?? []).find((x) => x.team === t.team);
       const parts = [
         `Won ${t.won ?? 0} of ${plural(t.settled ?? 0, "trade")}`,
         r ? fmtR(r.total_r) : "",
@@ -368,7 +368,7 @@ function PaperSeason({ board, season, sc }: { board: Board | null; season: Dashb
   const teams = (sc.teams ?? []).filter((t) => playing(t, sc));
   const top = [...teams].sort((a, b) => (b.total ?? 0) - (a.total ?? 0))[0];
   const champ = teams.find((t) => t.champion)?.team;
-  const ideas = board.teams.reduce((n, t) => n + (t.cost_usd ?? 0), 0);
+  const ideas = (board.teams ?? []).reduce((n, t) => n + (t.cost_usd ?? 0), 0);
   const c = board.committee;
   const cm = sc.committee_money ?? 0;
   return (
