@@ -39,6 +39,21 @@ func stepPaper(p *store.Proposal, cs []capital.Candle, half float64, q *capital.
 		from = *p.CheckedUntil
 	}
 	closeAt := func(px float64, reason string, at time.Time) { closePaper(p, px, reason, at) }
+	// Its best and worst point while open, in R against the initial stop
+	// (max favourable and adverse excursion), kept in its detail.
+	risk := math.Abs(p.Entry - initialStop(p))
+	var exc struct {
+		MFE float64 `json:"mfe_r"`
+		MAE float64 `json:"mae_r"`
+	}
+	_ = json.Unmarshal(p.Detail, &exc)
+	mfe, mae := exc.MFE, exc.MAE
+	defer func() {
+		if mfe != exc.MFE || mae != exc.MAE {
+			setDetail(p, "mfe_r", round(mfe, 3))
+			setDetail(p, "mae_r", round(mae, 3))
+		}
+	}()
 	for _, c := range cs {
 		end := c.Time.Add(time.Minute)
 		if c.Time.Before(from) || end.After(now) {
@@ -47,6 +62,14 @@ func stepPaper(p *store.Proposal, cs []capital.Candle, half float64, q *capital.
 		lo, hi := c.Low-half, c.High-half
 		if sign < 0 {
 			lo, hi = c.Low+half, c.High+half
+		}
+		if risk > 0 {
+			best, worst := (hi-p.Entry)/risk, (lo-p.Entry)/risk
+			if sign < 0 {
+				best, worst = (p.Entry-lo)/risk, (p.Entry-hi)/risk
+			}
+			// capped at the exits: a stop-out's worst is -1R (initial stop), a target's best is its R
+			mfe, mae = math.Max(mfe, math.Min(best, math.Abs(p.Target-p.Entry)/risk)), math.Min(mae, math.Max(worst, -math.Abs(p.Entry-p.Stop)/risk))
 		}
 		if (sign > 0 && lo <= p.Stop) || (sign < 0 && hi >= p.Stop) {
 			closeAt(p.Stop, "stopped", end)

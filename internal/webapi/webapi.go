@@ -31,6 +31,7 @@ type Engine interface {
 	RequestRiskLimits(ctx context.Context, uid string, in auto.RiskLimits) (string, error)
 	SetLiveTimeLimit(ctx context.Context, uid, dealID, action string) (*time.Time, error)
 	ShadowManager(ctx context.Context, uid string) (*auto.ShadowScore, error)
+	OwnerInterventions(ctx context.Context, uid string) (*auto.Interventions, error)
 	Rounds(ctx context.Context, uid string, limit int) ([]auto.RoundSummary, error)
 	RoundDetail(ctx context.Context, uid, id string) (*auto.RoundDetail, error)
 	Status(ctx context.Context, uid string) (*auto.StatusOut, error)
@@ -455,8 +456,9 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 		season = nil
 	}
 	shadow, _ := a.Engine.ShadowManager(r.Context(), u.ID)
+	interventions, _ := a.Engine.OwnerInterventions(r.Context(), u.ID)
 	writeJSON(w, map[string]any{
-		"account": acct, "positions": ps, "today": today, "season": season, "shadow_manager": shadow, "mode": st.Mode, "in_entry_window": st.InEntryWindow,
+		"account": acct, "positions": ps, "today": today, "season": season, "shadow_manager": shadow, "interventions": interventions, "mode": st.Mode, "in_entry_window": st.InEntryWindow,
 		"ai_spend": st.Spend, "rounds_today": st.RoundsToday, "policy": map[string]any{
 			"max_daily_loss_pct": st.Policy.MaxDailyLossPct, "max_margin_pct": st.Policy.MaxMarginPct,
 			"max_aggregate_risk_pct": st.Policy.MaxAggregateRiskPct, "max_correlated_risk_pct": st.Policy.MaxCorrelatedRiskPct,

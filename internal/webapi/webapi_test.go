@@ -54,6 +54,9 @@ func (f *fakeEngine) RequestRiskLimits(context.Context, string, auto.RiskLimits)
 func (f *fakeEngine) SetLiveTimeLimit(context.Context, string, string, string) (*time.Time, error) {
 	return nil, nil
 }
+func (f *fakeEngine) OwnerInterventions(context.Context, string) (*auto.Interventions, error) {
+	return &auto.Interventions{}, nil
+}
 func (f *fakeEngine) RoundsRunning(context.Context) (int, error) {
 	return 2, nil
 }

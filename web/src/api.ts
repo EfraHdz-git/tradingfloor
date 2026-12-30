@@ -60,6 +60,14 @@ export type ShadowScore = {
   actions: { action: string; pairs: number; value_r: number; hits: number }[];
 };
 
+export type Interventions = {
+  rounds: number;
+  value_r: number;
+  helped: number;
+  hurt: number;
+  recent: { round_id: string; epic: string; at: string; live_r: number; paper_r: number; value_r: number }[] | null;
+};
+
 export type RiskPolicy = {
   max_daily_loss_pct: number;
   max_margin_pct: number;
@@ -72,6 +80,7 @@ export type RiskPolicy = {
 export type Dashboard = {
   policy?: RiskPolicy;
   shadow_manager?: ShadowScore | null;
+  interventions?: Interventions | null;
   season?: SeasonSummary | null;
   account: Account;
   positions: Position[] | null;

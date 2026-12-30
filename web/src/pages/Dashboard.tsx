@@ -230,7 +230,8 @@ export default function DashboardPage() {
           rows={sc ? liveRows(sc) : null}
           empty={<Empty hint="A team shows here once one of its picks trades live.">No live trades yet.</Empty>}
         />
-        {(d.season?.structure ?? 0) >= 3 && d.shadow_manager && <ShadowManagerCard s={d.shadow_manager} />}
+        {d.interventions && d.interventions.rounds > 0 && <YourInterventions s={d.interventions} />}
+        {(d.season?.structure ?? 0) >= 3 && d.shadow_manager && <TradeGuardianCard s={d.shadow_manager} />}
       </div>
       )}
     </main>
@@ -500,18 +501,64 @@ function RuleOnlySwitch() {
 
 const actionName: Record<string, string> = {
   closed_early: "Closed early",
+  widened_stop: "Widened the stop",
+  extended_time: "Extended the time",
   moved_stop: "Moved the stop",
   moved_target: "Moved the target",
   left_alone: "Left it alone",
 };
 
-// ShadowManagerCard: the shadow manager's calls against leaving the rule's
-// trades alone, by kind of call.
-function ShadowManagerCard({ s }: { s: NonNullable<Dashboard["shadow_manager"]> }) {
+const signedR = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}R`;
+
+// YourInterventions: what the owner's changes to the rule's live exits were
+// worth, against the rule's own paper trade of the same round.
+function YourInterventions({ s }: { s: NonNullable<Dashboard["interventions"]> }) {
+  return (
+    <Section
+      title="Your interventions"
+      meta={`${s.rounds} ${s.rounds === 1 ? "round" : "rounds"} · ${s.helped} helped · ${s.hurt} hurt`}
+      flush
+    >
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Market</th>
+            <th className="r">Your result</th>
+            <th className="r">Rule's paper</th>
+            <th className="r">Value</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(s.recent ?? []).map((i) => (
+            <tr key={i.round_id}>
+              <td>{i.epic}</td>
+              <td className="r num muted">{signedR(i.live_r)}</td>
+              <td className="r num muted">{signedR(i.paper_r)}</td>
+              <td className={`r num ${i.value_r > 0 ? "up" : i.value_r < 0 ? "down" : ""}`}>{signedR(i.value_r)}</td>
+            </tr>
+          ))}
+          <tr className="total">
+            <td>All intervened rounds</td>
+            <td />
+            <td />
+            <td className={`r num ${s.value_r > 0 ? "up" : s.value_r < 0 ? "down" : ""}`}>{signedR(s.value_r)}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div className="section-body sub">
+        A round counts when the live trade closed differently from the rule's untouched paper trade.
+      </div>
+    </Section>
+  );
+}
+
+// TradeGuardianCard: the trade guardian's calls on the paper copies against
+// leaving the rule's trades alone, by kind of call.
+function TradeGuardianCard({ s }: { s: NonNullable<Dashboard["shadow_manager"]> }) {
   const r = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}R`;
   return (
     <Section
-      title="Shadow manager"
+      title="Trade guardian (paper)"
       meta={s.promotable ? "Proven: ready for your decision on live trades" : `Paper only · ${s.pairs} of 30 settled pairs needed`}
       flush
     >
@@ -542,7 +589,8 @@ function ShadowManagerCard({ s }: { s: NonNullable<Dashboard["shadow_manager"]> 
         </tbody>
       </table>
       <div className="section-body sub">
-        It manages a paper copy of every rule trade; the live trade keeps its own stop and target. {s.reviews} reviews so far.
+        It watches a paper copy of every rule trade and is asked only near the time limit or the stop; it can hold, extend the
+        time once, widen the stop once or close. The live trade keeps its own stop and target. {s.reviews} reviews so far.
       </div>
     </Section>
   );

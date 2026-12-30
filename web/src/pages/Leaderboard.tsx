@@ -5,6 +5,7 @@ import { Empty, Loading, PageHead, Section, Stat } from "../components/Section";
 import Sparkline from "../components/Sparkline";
 import { Standing, Standings } from "../components/Standings";
 import { StrategyLeague } from "../components/StrategyLeague";
+import { ExitVariants, type VariantRow } from "../components/ExitVariants";
 
 type Agent = {
   role: string;
@@ -39,7 +40,7 @@ type TeamMoney = {
   curve: number[];
   agents?: Agent[];
 };
-type Scorecard = { rule_only?: boolean; currency: string; teams: TeamMoney[] | null; rounds: number; since: string };
+type Scorecard = { rule_only?: boolean; exit_variants?: VariantRow[] | null; currency: string; teams: TeamMoney[] | null; rounds: number; since: string };
 type Me = { signed_in: boolean; owner: boolean };
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -325,6 +326,7 @@ function Paper({ sc }: { sc: Scorecard }) {
         </>
       )}
       <StrategyLeague teams={sc.teams as any} />
+      <ExitVariants rows={sc.exit_variants} />
       {bench.length > 0 && (
         <Section title="Without AI, for comparison" meta="The same rounds, decided by simple rules" flush>
           <table className="table">

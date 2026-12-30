@@ -192,6 +192,9 @@ type Scorecard struct {
 	// RuleOnly: only the simple rule (and ChatGPT) trade; the stopped AI
 	// teams are hidden from the standings.
 	RuleOnly bool `json:"rule_only,omitempty"`
+	// ExitVariants compare the rule's own exits with its exit variants, on
+	// the rounds that have variants.
+	ExitVariants []VariantRow `json:"exit_variants,omitempty"`
 }
 
 // Scorecard builds the money cards. With owner false, real money is left out
@@ -381,6 +384,7 @@ func (e *Engine) Scorecard(ctx context.Context, owner bool) (*Scorecard, error) 
 	}
 	l := loadLineup(ctx, e.Store, uid)
 	sc.RuleOnly = l.RuleOnly()
+	sc.ExitVariants = exitVariantRows(all)
 	for i := range sc.Teams {
 		if t, ok := lineup[sc.Teams[i].Team]; ok {
 			sc.Teams[i].Agents = agentsOf(t, roles)
@@ -486,6 +490,75 @@ func chatgptAgents(l Lineup, roles []RoleStats) []Agent {
 			}
 		}
 		out = append(out, a)
+	}
+	return out
+}
+
+// VariantRow is one exit's paper record.
+type VariantRow struct {
+	Variant string  `json:"variant"` // "rule" for the rule's own exits
+	Trades  int     `json:"trades"`
+	Won     int     `json:"won"`
+	TotalR  float64 `json:"total_r"`
+	Open    int     `json:"open"`
+}
+
+// exitVariantRows compares the rule's own exits with each exit variant over
+// the rounds that have variants (the same trades, other exits).
+func exitVariantRows(all []*store.Proposal) []VariantRow {
+	withVariants := map[string]bool{}
+	for _, p := range all {
+		if p.Kind == store.KindExitVariant {
+			withVariants[p.RoundID] = true
+		}
+	}
+	if len(withVariants) == 0 {
+		return nil
+	}
+	rows := map[string]*VariantRow{}
+	order := []string{"rule", "stop_1_5atr", "stop_2atr", "stop_beyond_swing", "hold_8h"}
+	for _, k := range order {
+		rows[k] = &VariantRow{Variant: k}
+	}
+	for _, p := range all {
+		if !withVariants[p.RoundID] {
+			continue
+		}
+		key := ""
+		switch p.Kind {
+		case store.KindRule:
+			key = "rule"
+		case store.KindExitVariant:
+			var d struct {
+				Variant string `json:"variant"`
+			}
+			_ = json.Unmarshal(p.Detail, &d)
+			key = d.Variant
+		default:
+			continue
+		}
+		row := rows[key]
+		if row == nil {
+			row = &VariantRow{Variant: key}
+			rows[key] = row
+			order = append(order, key)
+		}
+		switch {
+		case p.PaperStatus == "closed" && p.R != nil:
+			row.Trades++
+			row.TotalR += *p.R
+			if *p.R > 0 {
+				row.Won++
+			}
+		case p.PaperStatus == "open" || p.PaperStatus == "waiting":
+			row.Open++
+		}
+	}
+	var out []VariantRow
+	for _, k := range order {
+		r := rows[k]
+		r.TotalR = round(r.TotalR, 3)
+		out = append(out, *r)
 	}
 	return out
 }

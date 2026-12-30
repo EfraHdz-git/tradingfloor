@@ -100,6 +100,11 @@ const (
 	// target. Paper only, never judged or traded live; it measures whether
 	// waiting helped (decided 2026-12-27).
 	KindEnterNow = "enter_now"
+	// KindExitVariant is a copy of the screener rule's paper trade with
+	// different exits (a wider stop, a stop beyond the swing, a longer hold),
+	// to learn whether more room or time would have helped. Paper only,
+	// never managed or judged (decided 2026-12-30).
+	KindExitVariant = "exit_variant"
 	// The simple rule's study: its idea as an AI confirmer adjusted it, and
 	// a copy an AI manager manages (the rule's own trade stays untouched).
 	KindRuleConfirmed = "rule_confirmed"
