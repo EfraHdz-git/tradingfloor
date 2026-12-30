@@ -188,6 +188,7 @@ func (e *Engine) Track(ctx context.Context) error {
 	if len(closed) > 0 {
 		e.publish(ctx, uid, "autopilot_paper", "Paper trades closed", strings.Join(closed, "\n"), "")
 	}
+	e.backfillLivePnL(ctx, uid, b, now)
 	for _, r := range live {
 		e.trackLive(ctx, uid, b, r, now)
 	}
@@ -325,21 +326,23 @@ func (e *Engine) trackLive(ctx context.Context, uid string, b brokers.Client, r 
 		return
 	}
 	// Closed at the broker: find the realized P&L.
-	txs, err := b.Transactions(ctx, r.CreatedAt.Add(-time.Hour), now)
+	pnl, found, err := realizedPnL(ctx, b, r, now)
 	if err != nil {
 		return
 	}
-	var pnl float64
-	found := false
-	for _, t := range txs {
-		if t.DealID == r.LiveDealID && (strings.EqualFold(t.Type, "TRADE") || strings.EqualFold(t.Type, "SWAP")) {
-			pnl += t.Amount
-			found = true
+	if !found {
+		// The history can lag: wait up to 30 minutes from when the trade left
+		// the broker's positions (not from the round's last save).
+		if !strings.Contains(r.LiveNote, liveGoneMark) {
+			r.LiveNote += liveGoneMark
+			_ = e.Store.SaveRound(ctx, r) // its UpdatedAt marks when it closed
+			return
+		}
+		if now.Sub(r.UpdatedAt) < 30*time.Minute {
+			return
 		}
 	}
-	if !found && now.Sub(r.UpdatedAt) < 30*time.Minute {
-		return // the history can lag; try again next minute
-	}
+	r.LiveNote = strings.ReplaceAll(r.LiveNote, liveGoneMark, "")
 	r.LiveStatus = "closed"
 	r.LiveClosedAt = &now
 	if found {
@@ -497,4 +500,51 @@ func liveHoldUntil(w *store.Proposal) *time.Time {
 		return &t
 	}
 	return w.HoldUntil
+}
+
+// liveGoneMark notes that a live trade has left the broker's positions and
+// its realized result is awaited.
+const liveGoneMark = "; closed at the broker, waiting for its result"
+
+// realizedPnL is a closed live trade's realized result from the broker's
+// transaction history (trade and funding entries of its deal).
+func realizedPnL(ctx context.Context, b brokers.Client, r *store.Round, now time.Time) (float64, bool, error) {
+	txs, err := b.Transactions(ctx, r.CreatedAt.Add(-time.Hour), now)
+	if err != nil {
+		return 0, false, err
+	}
+	var pnl float64
+	found := false
+	for _, t := range txs {
+		if t.DealID == r.LiveDealID && (strings.EqualFold(t.Type, "TRADE") || strings.EqualFold(t.Type, "SWAP")) {
+			pnl += t.Amount
+			found = true
+		}
+	}
+	return pnl, found, nil
+}
+
+// backfillLivePnL looks again for the result of live trades closed in the
+// last three days whose realized P&L was not in the history at the time.
+func (e *Engine) backfillLivePnL(ctx context.Context, uid string, b brokers.Client, now time.Time) {
+	rs, err := e.Store.Rounds(ctx, uid, now.Add(-72*time.Hour), "closed", 200)
+	if err != nil {
+		return
+	}
+	for _, r := range rs {
+		if r.LivePnL != nil || r.LiveDealID == "" || !strings.Contains(r.LiveNote, "realized P&L not found") {
+			continue
+		}
+		pnl, found, err := realizedPnL(ctx, b, r, now)
+		if err != nil || !found {
+			continue
+		}
+		r.LivePnL = &pnl
+		if r.LiveRisk > 0 {
+			rr := round(pnl/r.LiveRisk, 3)
+			r.LiveR = &rr
+		}
+		r.LiveNote = strings.ReplaceAll(r.LiveNote, "; realized P&L not found in the history", "; realized P&L found later")
+		_ = e.Store.SaveRound(ctx, r)
+	}
 }

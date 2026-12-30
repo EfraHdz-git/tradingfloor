@@ -50,6 +50,7 @@ type RoundSummary struct {
 	Status     string    `json:"status"`
 	WinnerTeam string    `json:"winner_team,omitempty"`
 	LiveStatus string    `json:"live_status,omitempty"`
+	LiveNote   string    `json:"live_note,omitempty"`
 	LiveR      *float64  `json:"live_r,omitempty"`
 	CostUSD    float64   `json:"cost_usd"`
 	CreatedAt  time.Time `json:"created_at"`
@@ -67,7 +68,7 @@ func (e *Engine) Rounds(ctx context.Context, uid string, limit int) ([]RoundSumm
 			continue // the strategy league's paper trades are not rounds
 		}
 		out = append(out, RoundSummary{ID: r.ID, Epic: r.Epic, Trigger: r.Trigger, Status: r.Status, WinnerTeam: r.WinnerTeam,
-			LiveStatus: r.LiveStatus, LiveR: r.LiveR, CostUSD: round(r.CostUSD, 4), CreatedAt: r.CreatedAt})
+			LiveStatus: r.LiveStatus, LiveNote: r.LiveNote, LiveR: r.LiveR, CostUSD: round(r.CostUSD, 4), CreatedAt: r.CreatedAt})
 	}
 	return out, nil
 }

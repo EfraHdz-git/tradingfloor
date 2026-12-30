@@ -201,3 +201,32 @@ export type RoundInfo = {
 
 export type RoundDetail = { round: RoundInfo; decider?: string; teams: string[] | null; steps: RoundStep[] | null; proposals: RoundProposal[] | null };
 export type RoundSummary = RoundInfo;
+
+// liveOutcome says in words what a round did with real money.
+export function liveOutcome(status?: string, note?: string, r?: number | null): { label: string; why?: string } {
+  const n = (note ?? "").toLowerCase();
+  switch (status) {
+    case "skipped":
+      if (n.includes("paper-only setup")) return { label: "Paper only", why: "paper-only setup" };
+      if (n.includes("already traded")) return { label: "Paper only", why: "already traded this market and direction today" };
+      if (n.includes("entry range")) return { label: "Paper only", why: "the price moved away before the order" };
+      if (n.includes("no proposal chosen")) return { label: "No trade", why: "no idea was picked" };
+      return { label: "Paper only", why: note };
+    case "refused":
+      return { label: "Blocked by a limit", why: note };
+    case "failed":
+    case "unknown":
+      return { label: "Order failed", why: note };
+    case "awaiting_approval":
+      return { label: "Waited for your passkey", why: note };
+    case "candidate":
+      return { label: "Waiting for its price" };
+    case "open":
+      return { label: "Live, open" };
+    case "closed":
+      return { label: r != null ? `Live, ${r > 0 ? "+" : r < 0 ? "−" : ""}${Math.abs(r).toFixed(2)}R` : "Live, closed" };
+    case "interrupted":
+      return { label: "Interrupted" };
+  }
+  return { label: status ? status : "—" };
+}
