@@ -1,8 +1,27 @@
+import { useState } from "react";
 import { Position, money, teamName } from "../api";
 
 // One open trade: market, side, team, money, and where the price sits
 // between its stop (left), entry (middle) and target (right).
-export default function PositionCard({ p, currency }: { p: Position; currency: string }) {
+export default function PositionCard({ p, currency, onChanged }: { p: Position; currency: string; onChanged?: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  async function timeLimit(action: "restart" | "remove") {
+    if (action === "remove" && !window.confirm("Remove the time limit? The trade then closes only at its stop or target (or when you close it)."))
+      return;
+    setBusy(true);
+    setErr("");
+    const r = await fetch(`/api/app/positions/${encodeURIComponent(p.deal_id)}/time-limit`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    const data = await r.json().catch(() => ({}));
+    setBusy(false);
+    if (!r.ok) setErr(data.error || `HTTP ${r.status}`);
+    else onChanged?.();
+  }
   const at = 50 + p.progress * 50; // 0% = stop, 50% = entry, 100% = target
   return (
     <div className="pos">
@@ -15,7 +34,21 @@ export default function PositionCard({ p, currency }: { p: Position; currency: s
       <div className="pos-why">
         {p.team === "manual" ? "Your own trade" : p.reason || "Reason not recorded"}
         {p.closes_at && <span className="pos-timer"> · {closesIn(p.closes_at)}</span>}
+        {p.time_limit_removed && <span className="pos-timer"> · no time limit: stop or target only</span>}
       </div>
+      {p.team !== "manual" && (p.closes_at || p.time_limit_removed) && (
+        <div className="pos-actions">
+          <button className="link-btn" disabled={busy} onClick={() => timeLimit("restart")}>
+            {p.time_limit_removed ? "Restore the time limit (from now)" : "Restart timer"}
+          </button>
+          {!p.time_limit_removed && (
+            <button className="link-btn" disabled={busy} onClick={() => timeLimit("remove")}>
+              Remove time limit
+            </button>
+          )}
+          {err && <span className="err"> {err}</span>}
+        </div>
+      )}
       <div className="track" title="stop · entry · target">
         <div className="line" />
         {p.progress < 0 && <div className="loss" style={{ width: `${-p.progress * 50}%` }} />}
