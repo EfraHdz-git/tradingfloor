@@ -5,6 +5,7 @@ import {
   CrosshairMode,
   LineSeries,
   LineStyle,
+  TickMarkType,
   createChart,
   createSeriesMarkers,
   type IChartApi,
@@ -343,6 +344,23 @@ const COLORS = {
 };
 const sec = (t: string) => Math.floor(new Date(t).getTime() / 1000) as UTCTimestamp;
 
+// The chart's times in the browser's own time zone (the library shows UTC).
+const localDate = (t: Time) => new Date((t as number) * 1000);
+const tickLabel = (t: Time, type: TickMarkType) => {
+  const d = localDate(t);
+  switch (type) {
+    case TickMarkType.Year:
+      return d.toLocaleDateString(undefined, { year: "numeric" });
+    case TickMarkType.Month:
+      return d.toLocaleDateString(undefined, { month: "short" });
+    case TickMarkType.DayOfMonth:
+      return d.toLocaleDateString(undefined, { day: "numeric" });
+    default:
+      return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  }
+};
+const crossLabel = (t: Time) => localDate(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
 // TrendChart is a TradingView Lightweight Charts chart: zoom with the wheel or
 // a pinch, drag to move, crosshair for prices. It opens zoomed to the span of
 // the lines, with the lines (straight in bar steps, as drawn), the taps, the
@@ -364,7 +382,8 @@ function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: COLORS.text, fontFamily: "inherit" },
       grid: { vertLines: { color: COLORS.grid }, horzLines: { color: COLORS.grid } },
       rightPriceScale: { borderColor: COLORS.grid },
-      timeScale: { borderColor: COLORS.grid, timeVisible: true, secondsVisible: false, rightOffset: 8 },
+      timeScale: { borderColor: COLORS.grid, timeVisible: true, secondsVisible: false, rightOffset: 8, tickMarkFormatter: tickLabel },
+      localization: { timeFormatter: crossLabel },
       crosshair: { mode: CrosshairMode.Normal },
     });
     chart.current = ch;
