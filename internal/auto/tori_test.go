@@ -12,7 +12,9 @@ import (
 // toriChart builds 4-hour candles under a falling line L(i) = 200 - 0.1i whose
 // highs touch it every 40 bars (taps at 40, 80, 120, 160...); the last bar
 // closes at L + lastAbove when lastAbove is set.
-func toriChart(n int, lastAbove float64) []capital.Candle { return toriChartStep(toriStep, n, lastAbove) }
+func toriChart(n int, lastAbove float64) []capital.Candle {
+	return toriChartStep(toriStep, n, lastAbove)
+}
 
 func toriChartStep(step time.Duration, n int, lastAbove float64) []capital.Candle {
 	start := stratNow.Truncate(step).Add(-time.Duration(n) * step)
