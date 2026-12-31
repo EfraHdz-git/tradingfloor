@@ -33,6 +33,7 @@ type Engine interface {
 	RequestResume(ctx context.Context, uid, mode string) (string, error)
 	RequestSchedule(ctx context.Context, uid string, s auto.Schedule) (string, error)
 	ToriBoardFor(ctx context.Context, uid string) (*auto.ToriBoard, error)
+	RequestSizes(ctx context.Context, uid string, sizes map[string]float64) (string, error)
 	ToriChartFor(ctx context.Context, uid, epic, tf string, since time.Time, live bool) (*auto.ToriChart, error)
 	SetLiveTimeLimit(ctx context.Context, uid, dealID, action string) (*time.Time, error)
 	ShadowManager(ctx context.Context, uid string) (*auto.ShadowScore, error)
@@ -133,6 +134,7 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/app/tori/{epic}", a.toriChart)
 	mux.HandleFunc("POST /api/app/trading/resume", post(a.resumeTrading))
 	mux.HandleFunc("POST /api/app/trading/schedule", post(a.tradingSchedule))
+	mux.HandleFunc("POST /api/app/sizes", post(a.sizes))
 	mux.HandleFunc("POST /api/app/positions/{deal}/time-limit", post(a.timeLimit))
 }
 
@@ -337,6 +339,23 @@ func (a *API) tradingSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.approval(w, func() (string, error) { return a.Engine.RequestSchedule(r.Context(), u.ID, in) })
+}
+
+// sizes asks for the passkey to change the default size per market.
+func (a *API) sizes(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil || !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	var in struct {
+		Sizes map[string]float64 `json:"sizes"`
+	}
+	if json.NewDecoder(r.Body).Decode(&in) != nil {
+		http.Error(w, "JSON expected", http.StatusBadRequest)
+		return
+	}
+	a.approval(w, func() (string, error) { return a.Engine.RequestSizes(r.Context(), u.ID, in.Sizes) })
 }
 
 // approval writes an approval link, or the reason it couldn't be made.
@@ -571,6 +590,7 @@ func (a *API) dashboard(w http.ResponseWriter, r *http.Request) {
 			"max_daily_loss_pct": st.Policy.MaxDailyLossPct, "max_margin_pct": st.Policy.MaxMarginPct,
 			"max_aggregate_risk_pct": st.Policy.MaxAggregateRiskPct, "max_correlated_risk_pct": st.Policy.MaxCorrelatedRiskPct,
 			"max_pilot_drawdown_pct": st.Policy.MaxPilotDrawdownPct, "max_risk_per_trade_pct": st.Policy.MaxRiskPerTradePct,
+			"instrument_sizes": st.Policy.InstrumentSizes, "markets": st.Policy.Markets,
 			"timezone": st.Policy.Timezone, "entry_window_start": st.Policy.EntryWindowStart, "entry_window_end": st.Policy.EntryWindowEnd},
 		"mode_reason": st.Reason,
 	}, false)

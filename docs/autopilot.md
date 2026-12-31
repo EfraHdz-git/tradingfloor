@@ -210,6 +210,7 @@ From the owner's checklist (Tori Trades, swing trading), made mechanical in `int
 - The **Trend lines** page (`/app/trendlines`; `GET /api/app/tori`, `GET /api/app/tori/{epic}?tf=&live=1&since=`) draws the chart zoomed out to the lines' span (candles merged to fit), the lines, taps, recent breaks, levels and the last price. It is live: every 20 seconds it reads the newest candles (the server refreshes them at most every 10 seconds), and the lines every minute.
 
 ## Trading schedule (Settings page)
+- **Default sizes** (`POST /api/app/sizes`, `{"sizes": {"GOLD": 1}}`): the size per market (above 0), checked against Capital.com's minimum, maximum and size step, then saved with the passkey (`autopilot_sizes`). The rule trades them exactly; ChatGPT's orders default to them.
 
 - **Pause trading now** (`POST /api/app/trading/pause`): instant, no passkey. Open trades keep their stops; no new trades start.
 - **Resume** (`POST /api/app/trading/resume`, mode LIVE or PAPER): passkey (`autopilot_resume`).
