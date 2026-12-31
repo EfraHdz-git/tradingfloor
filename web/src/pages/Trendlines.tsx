@@ -164,7 +164,7 @@ function ChartSection({ epic, tf, tfLabel, trade, onTrade }: { epic: string; tf:
       Show the lines watched now
     </button>
   ) : (
-    <LiveDot at={state.liveAt} />
+    <LiveDot at={state.liveAt} streaming={state.streaming} />
   );
   return (
     <Section title={`${epic} · ${tfLabel} chart`} meta={meta}>

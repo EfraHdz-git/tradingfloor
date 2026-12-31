@@ -103,6 +103,8 @@ type Engine struct {
 
 	mu sync.Mutex
 
+	prices priceStream // the live quote stream for the charts
+
 	toriMu    sync.Mutex
 	toriCache map[string]toriCandles // 4-hour candles by market
 }

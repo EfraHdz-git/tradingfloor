@@ -28,7 +28,7 @@ export default function TradeChart({ p }: { p: Position }) {
       meta={
         <span className="tc-meta">
           <span className="muted">Click a trade above to switch</span>
-          <LiveDot at={state.liveAt} />
+          <LiveDot at={state.liveAt} streaming={state.streaming} />
         </span>
       }
     >

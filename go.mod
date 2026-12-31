@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	cloud.google.com/go/cloudsqlconn v1.27.3
 	github.com/anthropics/anthropic-sdk-go/v2 v2.25.0
+	github.com/coder/websocket v1.8.17
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/google/jsonschema-go v0.4.3
 	github.com/jackc/pgx/v5 v5.13.1-0.20261201022349-91e614867db0

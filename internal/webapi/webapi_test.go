@@ -66,6 +66,9 @@ func (f *fakeEngine) ToriChartFor(context.Context, string, string, string, time.
 func (f *fakeEngine) RequestSizes(context.Context, string, map[string]float64) (string, error) {
 	return "", nil
 }
+func (f *fakeEngine) WatchPrices(string, string) (<-chan auto.Tick, func(), error) {
+	return nil, nil, errors.New("no stream")
+}
 func (f *fakeEngine) Pause(context.Context, string, string) error                   { return nil }
 func (f *fakeEngine) RequestResume(context.Context, string, string) (string, error) { return "", nil }
 func (f *fakeEngine) RequestSchedule(context.Context, string, auto.Schedule) (string, error) {
