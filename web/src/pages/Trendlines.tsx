@@ -317,6 +317,11 @@ function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
   return (
     <div className="tl-chart">
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${c.epic} ${c.tf} chart with trend lines`}>
+        <defs>
+          <clipPath id="tl-plot">
+            <rect x={0} y={0} width={W - PAD_R} height={H - PAD_B} />
+          </clipPath>
+        </defs>
         {ticks.map((v) => (
           <g key={v}>
             <line x1={0} x2={W - PAD_R} y1={y(v)} y2={y(v)} className="tl-grid" />
@@ -347,7 +352,7 @@ function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
           const v = (i: number) => l.p1 + (i - i1) * l.slope_per_bar;
           const cls = l.kind === "safety" ? "tl-safe" : l.side === "resistance" ? "tl-res" : "tl-sup";
           return (
-            <g key={l.key + l.kind}>
+            <g key={l.key + l.kind} clipPath="url(#tl-plot)">
               <line x1={x(Math.max(i1, from))} y1={y(v(Math.max(i1, from)))} x2={x(end)} y2={y(v(end))} className={cls} />
               {l.taps.map((t) => {
                 const i = at(t);
