@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useEffect, useState } from "react";
+import { StrictMode, Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import "./theme.css";
@@ -9,7 +9,8 @@ import DevicesPage from "./pages/Devices";
 import LeaderboardPage from "./pages/Leaderboard";
 import RoundsPage from "./pages/Rounds";
 import SettingsPage from "./pages/Settings";
-import TrendlinesPage from "./pages/Trendlines";
+// The trend lines page carries the charting library: loaded when opened.
+const TrendlinesPage = lazy(() => import("./pages/Trendlines"));
 
 type Me = { signed_in: boolean; owner: boolean };
 
@@ -180,7 +181,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/app/rounds/:id" element={<RoundsPage />} />
             <Route path="/app/devices" element={<DevicesPage />} />
             <Route path="/app/settings" element={<SettingsPage />} />
-            <Route path="/app/trendlines" element={<TrendlinesPage />} />
+            <Route path="/app/trendlines" element={<Suspense fallback={null}><TrendlinesPage /></Suspense>} />
             <Route path="*" element={<Navigate to="/app" replace />} />
           </Routes>
         </Shell>
