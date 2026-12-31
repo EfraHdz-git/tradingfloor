@@ -1,6 +1,7 @@
 package auto
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -176,5 +177,31 @@ func TestToriRecentBreakAndMerge(t *testing.T) {
 	m := mergeCandles(old, []capital.Candle{{Time: stratNow.Add(-time.Hour), Close: 3}, {Time: stratNow, Close: 4}})
 	if len(m) != 3 || m[1].Close != 3 || m[2].Close != 4 {
 		t.Fatalf("merge: %+v", m)
+	}
+}
+
+// 4-hour bars are built from hourly ones from each session's open (after the
+// daily break), as TradingView draws Capital.com's charts.
+func TestSessionBars(t *testing.T) {
+	day := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	var raw []capital.Candle
+	// Session one: until 22:00 UTC (break 22:00-23:00), then from 23:00.
+	for h := 0; h < 22; h++ {
+		raw = append(raw, capital.Candle{Time: day.Add(time.Duration(h) * time.Hour), Open: 1, High: float64(h), Low: 1, Close: float64(h)})
+	}
+	for h := 23; h < 31; h++ {
+		raw = append(raw, capital.Candle{Time: day.Add(time.Duration(h) * time.Hour), Open: 1, High: float64(h), Low: 1, Close: float64(h)})
+	}
+	bs := sessionBars(raw, 4*time.Hour, time.Hour)
+	var starts []int
+	for _, b := range bs {
+		starts = append(starts, int(b.Time.Sub(day).Hours()))
+	}
+	want := []int{0, 4, 8, 12, 16, 20, 23, 27}
+	if fmt.Sprint(starts) != fmt.Sprint(want) {
+		t.Fatalf("starts %v, want %v", starts, want)
+	}
+	if bs[5].Close != 21 || bs[6].High != 26 {
+		t.Fatalf("bars %+v", bs)
 	}
 }
