@@ -98,6 +98,34 @@ func (r *Registry) For(ctx context.Context, userID string) (Client, error) {
 	return r.wrap(userID, c), nil
 }
 
+// Streamer is what the live price stream needs from a connected account:
+// the session tokens and the WebSocket address.
+type Streamer interface {
+	StreamSession(ctx context.Context) (cst, sec string, err error)
+	RenewStreamSession(ctx context.Context) error
+	StreamURL() string
+}
+
+// Streamer returns the user's broker client for streaming (the plain client,
+// sharing the REST session).
+func (r *Registry) Streamer(ctx context.Context, userID string) (Streamer, error) {
+	if _, err := r.For(ctx, userID); err != nil {
+		return nil, err
+	}
+	acc, err := r.store.DefaultBrokerAccount(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	c := r.clients[acc.ID]
+	r.mu.Unlock()
+	s, ok := c.(Streamer)
+	if !ok {
+		return nil, errors.New("live prices aren't available for this account")
+	}
+	return s, nil
+}
+
 func (r *Registry) wrap(userID string, c Client) Client {
 	if r.Wrap == nil {
 		return c

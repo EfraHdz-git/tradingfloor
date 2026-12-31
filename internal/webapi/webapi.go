@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -34,6 +35,7 @@ type Engine interface {
 	RequestSchedule(ctx context.Context, uid string, s auto.Schedule) (string, error)
 	ToriBoardFor(ctx context.Context, uid string) (*auto.ToriBoard, error)
 	RequestSizes(ctx context.Context, uid string, sizes map[string]float64) (string, error)
+	WatchPrices(uid, epic string) (<-chan auto.Tick, func(), error)
 	ToriChartFor(ctx context.Context, uid, epic, tf string, since time.Time, live bool) (*auto.ToriChart, error)
 	SetLiveTimeLimit(ctx context.Context, uid, dealID, action string) (*time.Time, error)
 	ShadowManager(ctx context.Context, uid string) (*auto.ShadowScore, error)
@@ -132,6 +134,7 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/app/trading/pause", post(a.pauseTrading))
 	mux.HandleFunc("GET /api/app/tori", a.tori)
 	mux.HandleFunc("GET /api/app/tori/{epic}", a.toriChart)
+	mux.HandleFunc("GET /api/app/tori/{epic}/ticks", a.toriTicks)
 	mux.HandleFunc("POST /api/app/trading/resume", post(a.resumeTrading))
 	mux.HandleFunc("POST /api/app/trading/schedule", post(a.tradingSchedule))
 	mux.HandleFunc("POST /api/app/sizes", post(a.sizes))
@@ -292,6 +295,61 @@ func (a *API) toriChart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, c, false)
+}
+
+// toriTicks streams a market's live quotes to the chart (server-sent events),
+// at most four a second, from Capital.com's price stream.
+func (a *API) toriTicks(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil || !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	epic := r.PathValue("epic")
+	if epic == "" || len(epic) > 32 {
+		http.Error(w, "market expected", http.StatusBadRequest)
+		return
+	}
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	ch, cancel, err := a.Engine.WatchPrices(u.ID, epic)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	defer cancel()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	fmt.Fprint(w, "retry: 5000\n\n")
+	fl.Flush()
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	send := time.NewTicker(250 * time.Millisecond)
+	defer send.Stop()
+	var last *auto.Tick
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case t := <-ch:
+			last = &t
+		case <-send.C:
+			if last == nil {
+				continue
+			}
+			b, _ := json.Marshal(last)
+			last = nil
+			fmt.Fprintf(w, "data: %s\n\n", b)
+			fl.Flush()
+		case <-ping.C:
+			fmt.Fprint(w, ": ping\n\n")
+			fl.Flush()
+		}
+	}
 }
 
 // pauseTrading pauses the autopilot at once (owner only, no passkey: it only

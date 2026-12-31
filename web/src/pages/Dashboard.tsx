@@ -218,8 +218,7 @@ export default function DashboardPage() {
             </div>
           </div>
         </Section>
-        <div className="grid main">
-          <Section title="Open trades" meta={`${positions.length} open`}>
+        <Section title="Open trades" meta={`${positions.length} open`}>
             {positions.length === 0 ? (
               <Empty hint="New trades appear here as soon as they open.">No open trades.</Empty>
             ) : (
@@ -234,9 +233,7 @@ export default function DashboardPage() {
                 />
               ))
             )}
-          </Section>
-          <MonthSpend d={d} part="live" />
-        </div>
+        </Section>
         {chosen && (
           <Suspense fallback={<Section title="Chart"><Loading /></Section>}>
             <TradeChart p={chosen} />
@@ -244,6 +241,7 @@ export default function DashboardPage() {
         )}
         <LiveRound />
         <LiveSeason d={d} sc={sc} board={ok} />
+        <MonthSpend d={d} part="live" />
         <Standings
           title="Live standings"
           meta="Real money from each team's live trades"

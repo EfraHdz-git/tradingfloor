@@ -430,3 +430,4 @@ tr.clickable:hover td { background: var(--surface-2); }
 .tc-meta { display: inline-flex; align-items: center; gap: 14px; }
 .seg.seg-sm { margin-bottom: 10px; }
 .seg.seg-sm button { padding: 5px 12px; font-size: 13px; }
+.tl-live-dot.slow { background: var(--faint); animation: none; box-shadow: none; }

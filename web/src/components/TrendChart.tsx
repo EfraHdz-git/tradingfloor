@@ -87,6 +87,7 @@ export function useLiveChart(epic: string, tf: string) {
   const [c, setC] = useState<Chart | null>(null);
   const [err, setErr] = useState("");
   const [liveAt, setLiveAt] = useState<Date | null>(null);
+  const [streaming, setStreaming] = useState(false);
   const cur = useRef<Chart | null>(null);
   cur.current = c;
   useEffect(() => {
@@ -116,20 +117,70 @@ export function useLiveChart(epic: string, tf: string) {
         })
         .catch(() => {});
     }, LIVE_MS);
+    // Live quotes, pushed by the server from Capital.com's stream: they move
+    // the forming candle at once (at most 4 times a second). Without them the
+    // 20-second refresh above still runs.
+    let es: EventSource | null = null;
+    let pending: { mid: number; t: number } | null = null;
+    let lastTick = 0;
+    const flush = window.setInterval(() => {
+      // "Live" while quotes keep coming (a quiet market or a reconnect: the
+      // 20-second refresh label).
+      setStreaming(Date.now() - lastTick < 30_000);
+      if (!pending || stop) return;
+      const q = pending;
+      pending = null;
+      setC((now) => (now ? applyTick(now, q.mid, q.t, STEP[tf]) : now));
+      setLiveAt(new Date());
+    }, 250);
+    try {
+      es = new EventSource(`/api/app/tori/${encodeURIComponent(epic)}/ticks`);
+      es.onmessage = (m) => {
+        try {
+          const d = JSON.parse(m.data) as { bid: number; ofr: number; t: string };
+          if (d.bid > 0 && d.ofr > 0) {
+            pending = { mid: (d.bid + d.ofr) / 2, t: new Date(d.t).getTime() };
+            lastTick = Date.now();
+          }
+        } catch {
+          /* ignore a bad message */
+        }
+      };
+    } catch {
+      es = null;
+    }
     return () => {
       stop = true;
       window.clearInterval(id);
+      window.clearInterval(flush);
+      es?.close();
     };
   }, [epic, tf]);
-  return { c, err, liveAt };
+  return { c, err, liveAt, streaming };
+}
+
+// applyTick moves the forming candle to a live price, or starts the next one.
+function applyTick(c: Chart, mid: number, t: number, step: number | undefined): Chart {
+  const bars = c.bars;
+  if (!bars.length || !step) return c;
+  const last = bars[bars.length - 1];
+  const start = new Date(last.t).getTime();
+  if (t < start) return c;
+  if (t < start + step) {
+    const nb = { ...last, h: Math.max(last.h, mid), l: Math.min(last.l, mid), c: mid };
+    return { ...c, bars: bars.slice(0, -1).concat(nb) };
+  }
+  const next = start + Math.floor((t - start) / step) * step;
+  return { ...c, bars: bars.concat({ t: new Date(next).toISOString(), o: mid, h: mid, l: mid, c: mid }) };
 }
 
 // LiveDot: the "Live · time" marker for a chart's header.
-export function LiveDot({ at }: { at: Date | null }) {
+export function LiveDot({ at, streaming }: { at: Date | null; streaming?: boolean }) {
   return (
-    <span className="tl-live">
-      <i className="tl-live-dot" />
-      Live{at ? ` · ${at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : ""}
+    <span className="tl-live" title={streaming ? "Live prices from Capital.com's stream" : "Refreshed every 20 seconds"}>
+      <i className={`tl-live-dot${streaming ? "" : " slow"}`} />
+      {streaming ? "Live" : "Every 20 s"}
+      {at ? ` · ${at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : ""}
     </span>
   );
 }
@@ -253,6 +304,7 @@ function TrendChart({ c, trade, overlay, viewKey }: { c: Chart; trade: Trade | n
   const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const overlays = useRef<{ series: ISeriesApi<"Line">[]; prices: IPriceLine[]; markers: ISeriesMarkersPluginApi<Time> | null }>({ series: [], prices: [], markers: null });
   const framed = useRef(false);
+  const shown = useRef<{ n: number; first: string; lastT: string } | null>(null);
   const viewKeyRef = useRef(viewKey);
   viewKeyRef.current = viewKey;
 
@@ -295,6 +347,7 @@ function TrendChart({ c, trade, overlay, viewKey }: { c: Chart; trade: Trade | n
       candles.current = null;
       overlays.current = { series: [], prices: [], markers: null };
       framed.current = false;
+      shown.current = null;
     };
   }, []);
 
@@ -303,9 +356,17 @@ function TrendChart({ c, trade, overlay, viewKey }: { c: Chart; trade: Trade | n
     const ch = chart.current;
     const cs = candles.current;
     if (!ch || !cs) return;
-    const keep = framed.current ? ch.timeScale().getVisibleLogicalRange() : null;
-    cs.setData(c.bars.map((b) => ({ time: sec(b.t), open: b.o, high: b.h, low: b.l, close: b.c })));
-    if (keep) ch.timeScale().setVisibleLogicalRange(keep);
+    const bars = c.bars;
+    const prev = shown.current;
+    // A live tick changes only the last bar (or adds one): update just that.
+    if (prev && bars.length >= prev.n && bars.length <= prev.n + 1 && bars.length > 1 && bars[0].t === prev.first && bars[prev.n - 1]?.t === prev.lastT) {
+      for (const b of bars.slice(prev.n - 1)) cs.update({ time: sec(b.t), open: b.o, high: b.h, low: b.l, close: b.c });
+    } else {
+      const keep = framed.current ? ch.timeScale().getVisibleLogicalRange() : null;
+      cs.setData(bars.map((b) => ({ time: sec(b.t), open: b.o, high: b.h, low: b.l, close: b.c })));
+      if (keep) ch.timeScale().setVisibleLogicalRange(keep);
+    }
+    shown.current = bars.length ? { n: bars.length, first: bars[0].t, lastT: bars[bars.length - 1].t } : null;
   }, [c.bars]);
 
   // The lines, taps, breaks and levels (or the trade).
