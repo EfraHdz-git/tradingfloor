@@ -242,10 +242,30 @@ func toriScanTF(tf ToriTF, cs []capital.Candle, now time.Time, buyPx, sellPx flo
 			}
 			return out[x].i1 < out[y].i1
 		})
+		// The same line drawn through slightly different swings counts once:
+		// skip a line sharing two taps with a better one already kept.
 		seen := map[int]bool{}
 		var best []ToriLine
 		for _, l := range out {
 			if seen[l.i1] {
+				continue
+			}
+			dup := false
+			for _, k := range best {
+				shared := 0
+				for _, a := range l.Taps {
+					for _, b := range k.Taps {
+						if a.Equal(b) {
+							shared++
+						}
+					}
+				}
+				if shared >= 2 {
+					dup = true
+					break
+				}
+			}
+			if dup {
 				continue
 			}
 			seen[l.i1] = true

@@ -143,3 +143,23 @@ func TestToriIgnoresRisingResistance(t *testing.T) {
 		}
 	}
 }
+
+// One line through the same swings is watched once.
+func TestToriWatchesEachLineOnce(t *testing.T) {
+	watch, _ := toriScan(toriChart(199, 0), stratNow, 0, 0)
+	for i := range watch {
+		for j := i + 1; j < len(watch); j++ {
+			shared := 0
+			for _, a := range watch[i].Taps {
+				for _, b := range watch[j].Taps {
+					if a.Equal(b) {
+						shared++
+					}
+				}
+			}
+			if shared >= 2 {
+				t.Fatalf("duplicate lines: %+v and %+v", watch[i], watch[j])
+			}
+		}
+	}
+}
