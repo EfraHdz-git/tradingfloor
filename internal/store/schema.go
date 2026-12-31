@@ -590,4 +590,19 @@ CREATE INDEX human_trades_user ON human_trades(user_id, opened_at);
 	`
 ALTER TABLE candidates ADD COLUMN entry_trigger TEXT NOT NULL DEFAULT '';
 `,
+	// The owner's request of 2026-12-31: remove two oil trades spoiled by the
+	// owner's own actions, so they don't count in the rule's results: the
+	// rule's live sell of 2026-12-30 (its stop moved by hand) and a trade the
+	// owner opened on Capital.com. The sync skips both deals (removedDeals).
+	`
+DELETE FROM proposals WHERE round_id = 'rnd_lohtgzzy7t5oz23i';
+DELETE FROM candidates WHERE round_id = 'rnd_lohtgzzy7t5oz23i' OR deal_id = '00000000-843a-01af-0426-8d810000d60e';
+DELETE FROM risk_checks WHERE round_id = 'rnd_lohtgzzy7t5oz23i';
+DELETE FROM evaluations WHERE round_id = 'rnd_lohtgzzy7t5oz23i';
+DELETE FROM executions WHERE deal_id IN ('00000000-843a-01af-0426-8d810000d60e', '00000000-8440-eb92-0426-8d810000d60e');
+DELETE FROM trades WHERE deal_id IN ('00000000-843a-01af-0426-8d810000d60e', '00000000-8440-eb92-0426-8d810000d60e');
+DELETE FROM alerts WHERE deal_id IN ('00000000-843a-01af-0426-8d810000d60e', '00000000-8440-eb92-0426-8d810000d60e');
+DELETE FROM human_trades WHERE id = 'ht_cn2eepkkiccbf7z6' OR deal_id IN ('00000000-843a-01af-0426-8d810000d60e', '00000000-8440-eb92-0426-8d810000d60e');
+DELETE FROM rounds WHERE id = 'rnd_lohtgzzy7t5oz23i';
+`,
 }
