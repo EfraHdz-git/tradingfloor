@@ -1,4 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  CandlestickSeries,
+  ColorType,
+  CrosshairMode,
+  LineSeries,
+  LineStyle,
+  createChart,
+  createSeriesMarkers,
+  type IChartApi,
+  type IPriceLine,
+  type ISeriesApi,
+  type ISeriesMarkersPluginApi,
+  type SeriesMarker,
+  type Time,
+  type UTCTimestamp,
+} from "lightweight-charts";
 import { HttpError, getJSON } from "../api";
 import { Empty, Loading, PageHead, Section } from "../components/Section";
 
@@ -259,7 +275,8 @@ function ChartSection({ epic, tf, tfLabel, trade, onTrade }: { epic: string; tf:
   );
   return (
     <Section title={`${epic} · ${tfLabel} chart`} meta={meta}>
-      {err ? <Empty>{err}</Empty> : !c ? <Loading /> : c.bars.length === 0 ? <Empty>No candles.</Empty> : <TrendChart c={c} trade={shown} />}
+      {err ? <Empty>{err}</Empty> : !c ? <Loading /> : c.bars.length === 0 ? <Empty>No candles.</Empty> : <TrendChart key={`${epic}|${tf}`} c={c} trade={shown} />}
+      {c && c.bars.length > 0 && <div className="tl-hint">Scroll or pinch to zoom, drag to move, double-click the price axis to reset it.</div>}
       {shown && (
         <div className="tl-why">
           <strong>
@@ -281,7 +298,7 @@ function ChartSection({ epic, tf, tfLabel, trade, onTrade }: { epic: string; tf:
       <div className="tl-legend">
         <span><i className="sw res" />Line above the price (close above: buy)</span>
         <span><i className="sw sup" />Line below the price (close below: sell)</span>
-        <span><i className="sw broken" />Broken lately</span>
+        <span><i className="sw broken" />Broken lately (arrow: the break)</span>
         <span><i className="sw lvl" />Support / resistance</span>
         <span><i className="dot" />Tap</span>
         {shown ? (
@@ -299,8 +316,7 @@ function ChartSection({ epic, tf, tfLabel, trade, onTrade }: { epic: string; tf:
   );
 }
 
-// Phones get their own chart shape: narrower and taller, fewer (wider)
-// candles and bigger labels, so it fits without sideways scrolling.
+// Phones get a shorter chart.
 function useNarrow() {
   const q = "(max-width: 640px)";
   const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
@@ -313,198 +329,163 @@ function useNarrow() {
   return narrow;
 }
 
-// TrendChart draws the candles zoomed out to the whole span of the lines (as
-// Tori shows them), merging candles when there are more than fit, with the
-// lines anchored by bar index (weekends don't bend them), the taps, the
-// recent breaks, the support/resistance levels and the last price, or a
-// trade's entry, stop and target.
+const COLORS = {
+  up: "#63ba90",
+  down: "#e07b6f",
+  res: "#e0607a",
+  sup: "#2bb39a",
+  broken: "#9aa3b2",
+  safe: "#b48ee6",
+  level: "#e8c547",
+  text: "#a3acba",
+  grid: "#323946",
+  entry: "#e7eaef",
+};
+const sec = (t: string) => Math.floor(new Date(t).getTime() / 1000) as UTCTimestamp;
+
+// TrendChart is a TradingView Lightweight Charts chart: zoom with the wheel or
+// a pinch, drag to move, crosshair for prices. It opens zoomed to the span of
+// the lines, with the lines (straight in bar steps, as drawn), the taps, the
+// recent breaks, the support/resistance levels, or a trade's entry, stop and
+// target. Live updates keep the view where the user left it.
 function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
   const narrow = useNarrow();
-  const W = narrow ? 600 : 1000;
-  const H = narrow ? 560 : 460;
-  const PAD_R = narrow ? 104 : 80;
-  const PAD_B = narrow ? 34 : 24;
-  const FONT = narrow ? 20 : 12;
-  const MAX_CANDLES = narrow ? 120 : 300;
-  const bars = c.bars;
-  const n = bars.length;
-  const idx = useMemo(() => new Map(bars.map((b, i) => [new Date(b.t).getTime(), i])), [bars]);
-  const at = (t: string) => idx.get(new Date(t).getTime());
-  const nearestIdx = (t: string) => {
-    const ms = new Date(t).getTime();
-    let k = n - 1;
-    while (k > 0 && new Date(bars[k].t).getTime() > ms) k--;
-    return k;
-  };
+  const box = useRef<HTMLDivElement>(null);
+  const chart = useRef<IChartApi | null>(null);
+  const candles = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const overlays = useRef<{ series: ISeriesApi<"Line">[]; prices: IPriceLine[]; markers: ISeriesMarkersPluginApi<Time> | null }>({ series: [], prices: [], markers: null });
+  const framed = useRef(false);
 
-  const setup = trade?.setup;
-  const holding: Line[] = trade ? ([setup?.line].filter(Boolean) as Line[]) : c.lines;
-  const safety: Line[] = trade && setup?.safety ? [setup.safety] : [];
-  const broken: Line[] = trade ? [] : c.broken;
-  const breakI = setup ? at(setup.break_at) ?? nearestIdx(setup.break_at) : undefined;
-  const closeI = trade?.closed_at ? nearestIdx(trade.closed_at) : n - 1;
+  // The chart itself, once.
+  useEffect(() => {
+    if (!box.current) return;
+    const ch = createChart(box.current, {
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: COLORS.text, fontFamily: "inherit" },
+      grid: { vertLines: { color: COLORS.grid }, horzLines: { color: COLORS.grid } },
+      rightPriceScale: { borderColor: COLORS.grid },
+      timeScale: { borderColor: COLORS.grid, timeVisible: true, secondsVisible: false, rightOffset: 8 },
+      crosshair: { mode: CrosshairMode.Normal },
+    });
+    chart.current = ch;
+    candles.current = ch.addSeries(CandlestickSeries, {
+      upColor: COLORS.up,
+      downColor: COLORS.down,
+      borderVisible: false,
+      wickUpColor: COLORS.up,
+      wickDownColor: COLORS.down,
+    });
+    return () => {
+      ch.remove();
+      chart.current = null;
+      candles.current = null;
+      overlays.current = { series: [], prices: [], markers: null };
+      framed.current = false;
+    };
+  }, []);
 
-  // The window: the whole span of the lines (or the last 300 bars).
-  let from = Math.max(0, n - 300);
-  let to = n - 1;
-  for (const l of [...holding, ...broken, ...safety]) {
-    const i1 = at(l.t1);
-    if (i1 != null) from = Math.min(from, Math.max(0, i1 - 20));
-  }
-  if (trade && breakI != null) {
-    from = Math.min(from, Math.max(0, breakI - 60));
-    to = Math.min(n - 1, Math.max(closeI + 12, breakI + 30));
-  }
-  const span = to - from + 1;
-  const group = Math.max(1, Math.ceil(span / MAX_CANDLES));
-  const candles: { i: number; o: number; h: number; l: number; c: number; t: string }[] = [];
-  for (let g = from; g <= to; g += group) {
-    const e = Math.min(to, g + group - 1);
-    let h = -Infinity;
-    let lo = Infinity;
-    for (let k = g; k <= e; k++) {
-      h = Math.max(h, bars[k].h);
-      lo = Math.min(lo, bars[k].l);
+  // The candles (kept in view when live updates arrive).
+  useEffect(() => {
+    const ch = chart.current;
+    const cs = candles.current;
+    if (!ch || !cs) return;
+    const keep = framed.current ? ch.timeScale().getVisibleLogicalRange() : null;
+    cs.setData(c.bars.map((b) => ({ time: sec(b.t), open: b.o, high: b.h, low: b.l, close: b.c })));
+    if (keep) ch.timeScale().setVisibleLogicalRange(keep);
+  }, [c.bars]);
+
+  // The lines, taps, breaks and levels (or the trade).
+  useEffect(() => {
+    const ch = chart.current;
+    const cs = candles.current;
+    if (!ch || !cs || c.bars.length === 0) return;
+    const o = overlays.current;
+    o.series.forEach((s) => ch.removeSeries(s));
+    o.prices.forEach((pl) => cs.removePriceLine(pl));
+    o.markers?.setMarkers([]);
+    o.series = [];
+    o.prices = [];
+
+    const bars = c.bars;
+    const n = bars.length;
+    const idx = new Map(bars.map((b, i) => [new Date(b.t).getTime(), i]));
+    const at = (t: string) => idx.get(new Date(t).getTime());
+    const nearestIdx = (t: string) => {
+      const ms = new Date(t).getTime();
+      let k = n - 1;
+      while (k > 0 && new Date(bars[k].t).getTime() > ms) k--;
+      return k;
+    };
+    const setup = trade?.setup;
+    const breakI = setup ? at(setup.break_at) ?? nearestIdx(setup.break_at) : undefined;
+    const closeI = trade?.closed_at ? nearestIdx(trade.closed_at) : n - 1;
+    const draw: { l: Line; color: string; style: LineStyle; width: 1 | 2 | 3 }[] = trade
+      ? [
+          ...(setup?.line ? [{ l: setup.line, color: setup.line.side === "resistance" ? COLORS.res : COLORS.sup, style: LineStyle.Solid, width: 3 as const }] : []),
+          ...(setup?.safety ? [{ l: setup.safety, color: COLORS.safe, style: LineStyle.Dashed, width: 2 as const }] : []),
+        ]
+      : [
+          ...c.broken.map((l) => ({ l, color: COLORS.broken, style: LineStyle.Dashed, width: 2 as const })),
+          ...c.lines.map((l) => ({ l, color: l.side === "resistance" ? COLORS.res : COLORS.sup, style: LineStyle.Solid, width: 3 as const })),
+        ];
+    let from = Math.max(0, n - 300);
+    const candleMarks: SeriesMarker<Time>[] = [];
+    for (const d of draw) {
+      const i1 = at(d.l.t1);
+      if (i1 == null) continue;
+      from = Math.min(from, Math.max(0, i1 - 20));
+      const v = (i: number) => d.l.p1 + (i - i1) * d.l.slope_per_bar;
+      const end = d.l.broken_at ? Math.min(n - 1, nearestIdx(d.l.broken_at) + 6) : trade && breakI != null ? Math.min(n - 1, breakI + 6) : n - 1;
+      const s = ch.addSeries(LineSeries, {
+        color: d.color,
+        lineWidth: d.width,
+        lineStyle: d.style,
+        lastValueVisible: false,
+        priceLineVisible: false,
+        crosshairMarkerVisible: false,
+        pointMarkersVisible: false,
+      });
+      // Points at both ends and at every tap (all on the line, so it stays
+      // straight), so the tap markers sit on it.
+      const tapIdx = d.l.taps.map((t) => at(t)).filter((i): i is number => i != null && i >= i1 && i <= end);
+      const pts = Array.from(new Set([i1, ...tapIdx, end])).sort((a, b) => a - b);
+      s.setData(pts.map((i) => ({ time: sec(bars[i].t), value: v(i) })));
+      const taps: SeriesMarker<Time>[] = tapIdx.map((i) => ({ time: sec(bars[i].t), position: "atPriceMiddle" as const, price: v(i), shape: "circle" as const, color: d.color, size: 0.6 }));
+      createSeriesMarkers(s, taps);
+      o.series.push(s);
+      if (d.l.broken_at) {
+        const b = nearestIdx(d.l.broken_at);
+        const upBreak = d.l.side === "resistance";
+        candleMarks.push({ time: sec(bars[b].t), position: upBreak ? "belowBar" : "aboveBar", shape: upBreak ? "arrowUp" : "arrowDown", color: COLORS.entry, text: "break" });
+      }
     }
-    candles.push({ i: (g + e) / 2, o: bars[g].o, h, l: lo, c: bars[e].c, t: bars[g].t });
-  }
-
-  const lineV = (l: Line, i: number) => {
-    const i1 = at(l.t1);
-    return i1 == null ? NaN : l.p1 + (i - i1) * l.slope_per_bar;
-  };
-  const lineEnd = (l: Line) => (l.broken_at ? Math.min(to, nearestIdx(l.broken_at) + Math.max(6, group * 3)) : trade && breakI != null ? Math.min(to, breakI + 6) : to);
-  let lo = Math.min(...candles.map((x) => x.l));
-  let hi = Math.max(...candles.map((x) => x.h));
-  for (const l of [...holding, ...safety]) {
-    const i1 = at(l.t1);
-    if (i1 == null) continue;
-    for (const v of [lineV(l, Math.max(i1, from)), lineV(l, lineEnd(l))]) {
-      lo = Math.min(lo, v);
-      hi = Math.max(hi, v);
+    for (const lv of trade ? [] : c.levels) {
+      o.prices.push(cs.createPriceLine({ price: lv.price, color: COLORS.level, lineWidth: 1, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: "" }));
     }
-  }
-  if (trade) {
-    lo = Math.min(lo, trade.stop, trade.target, trade.entry);
-    hi = Math.max(hi, trade.stop, trade.target, trade.entry);
-  }
-  const levels = (c.levels ?? []).filter((lv) => trade || (lv.price >= lo - (hi - lo) * 0.15 && lv.price <= hi + (hi - lo) * 0.15));
-  for (const lv of levels) {
-    lo = Math.min(lo, lv.price);
-    hi = Math.max(hi, lv.price);
-  }
-  const pad = (hi - lo) * 0.05 || 1;
-  lo -= pad;
-  hi += pad;
-  const cw = (W - PAD_R) / span;
-  const x = (i: number) => (i - from + 0.5) * cw;
-  const y = (v: number) => ((hi - v) / (hi - lo)) * (H - PAD_B);
-  const ticks = Array.from({ length: 5 }, (_, k) => lo + ((hi - lo) * (k + 0.5)) / 5);
-  const nd = narrow ? 3 : 5;
-  const dateTicks = Array.from({ length: nd }, (_, k) => from + Math.round(((span - 1) * (k + 0.5)) / nd));
-  const days = (new Date(bars[to].t).getTime() - new Date(bars[from].t).getTime()) / 86_400_000;
-  const dateText = (t: string) => {
-    const d = new Date(t);
-    if (c.tf === "15m" && days < 4) return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-    if (days > 200) return d.toLocaleDateString(undefined, { month: "short", year: "2-digit" });
-    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  };
-  const bodyW = Math.max(1, cw * group * 0.64);
-  const last = bars[n - 1];
+    if (trade && breakI != null) {
+      from = Math.min(from, Math.max(0, breakI - 60));
+      o.prices.push(cs.createPriceLine({ price: trade.entry, color: COLORS.entry, lineWidth: 1, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: "Entry" }));
+      o.prices.push(cs.createPriceLine({ price: trade.stop, color: COLORS.down, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Stop" }));
+      o.prices.push(cs.createPriceLine({ price: trade.target, color: COLORS.up, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "Target" }));
+      const buy = trade.action === "BUY";
+      candleMarks.push({ time: sec(bars[breakI].t), position: buy ? "belowBar" : "aboveBar", shape: buy ? "arrowUp" : "arrowDown", color: COLORS.entry, text: buy ? "Buy" : "Sell" });
+      if (trade.status === "closed")
+        candleMarks.push({ time: sec(bars[closeI].t), position: "aboveBar", shape: "circle", color: (trade.r ?? 0) >= 0 ? COLORS.up : COLORS.down, text: rText(trade.r) });
+    }
+    candleMarks.sort((a, b) => (a.time as number) - (b.time as number));
+    if (o.markers) o.markers.setMarkers(candleMarks);
+    else o.markers = createSeriesMarkers(cs, candleMarks);
+    if (!framed.current) {
+      const to = trade && breakI != null ? Math.min(n - 1, Math.max(closeI + 12, breakI + 30)) : n - 1;
+      ch.timeScale().setVisibleLogicalRange({ from, to: to + 8 });
+      framed.current = true;
+    }
+  }, [c.lines, c.broken, c.levels, c.bars.length, trade]);
 
-  const drawLine = (l: Line, cls: string, end: number) => {
-    const i1 = at(l.t1);
-    if (i1 == null) return null;
-    const s0 = Math.max(i1, from);
-    return (
-      <g key={l.key + cls} clipPath="url(#tl-plot)">
-        <line x1={x(s0)} y1={y(lineV(l, s0))} x2={x(end)} y2={y(lineV(l, end))} className={cls} />
-        {l.taps.map((t) => {
-          const i = at(t);
-          return i == null || i < from ? null : <circle key={t} cx={x(i)} cy={y(lineV(l, i))} r={narrow ? 6 : 4} className={`tl-tap ${cls}`} />;
-        })}
-        {l.broken_at &&
-          (() => {
-            const b = nearestIdx(l.broken_at);
-            const cx = x(b);
-            const cy = y(lineV(l, b));
-            const r = narrow ? 9 : 6;
-            return (
-              <g className="tl-break-mark">
-                <line x1={cx - r} y1={cy - r} x2={cx + r} y2={cy + r} />
-                <line x1={cx - r} y1={cy + r} x2={cx + r} y2={cy - r} />
-              </g>
-            );
-          })()}
-      </g>
-    );
-  };
+  // A new trade or market: frame it again.
+  useEffect(() => {
+    framed.current = false;
+  }, [trade?.id, c.epic, c.tf]);
 
-  return (
-    <div className="tl-chart">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${c.epic} ${c.tf} chart with trend lines`}>
-        <defs>
-          <clipPath id="tl-plot">
-            <rect x={0} y={0} width={W - PAD_R} height={H - PAD_B} />
-          </clipPath>
-        </defs>
-        {ticks.map((v) => (
-          <g key={v}>
-            <line x1={0} x2={W - PAD_R} y1={y(v)} y2={y(v)} className="tl-grid" />
-            <text x={W - PAD_R + 6} y={y(v) + FONT / 3} className="tl-axis" fontSize={FONT}>
-              {p(v)}
-            </text>
-          </g>
-        ))}
-        {dateTicks.map((i) => (
-          <text key={i} x={x(i)} y={H - 8} className="tl-axis" textAnchor="middle" fontSize={FONT}>
-            {dateText(bars[i].t)}
-          </text>
-        ))}
-        {levels.map((lv) => (
-          <g key={lv.price}>
-            <line x1={0} x2={W - PAD_R} y1={y(lv.price)} y2={y(lv.price)} className="tl-lvl" />
-            <rect x={W - PAD_R + 2} y={y(lv.price) - FONT * 0.75} width={PAD_R - 4} height={FONT * 1.5} rx={3} className="tl-lvl-box" />
-            <text x={W - PAD_R + 6} y={y(lv.price) + FONT / 3} className="tl-lvl-text" fontSize={FONT}>
-              {p(lv.price)}
-            </text>
-          </g>
-        ))}
-        {candles.map((k) => {
-          const up = k.c >= k.o;
-          return (
-            <g key={k.t} className={up ? "tl-up" : "tl-down"}>
-              <line x1={x(k.i)} x2={x(k.i)} y1={y(k.h)} y2={y(k.l)} />
-              <rect x={x(k.i) - bodyW / 2} width={bodyW} y={y(Math.max(k.o, k.c))} height={Math.max(1, Math.abs(y(k.o) - y(k.c)))} />
-            </g>
-          );
-        })}
-        {broken.map((l) => drawLine(l, "tl-broken", lineEnd(l)))}
-        {holding.map((l) => drawLine(l, l.side === "resistance" ? "tl-res" : "tl-sup", lineEnd(l)))}
-        {safety.map((l) => drawLine(l, "tl-safe", lineEnd(l)))}
-        {!trade && (
-          <g>
-            <line x1={0} x2={W - PAD_R} y1={y(last.c)} y2={y(last.c)} className="tl-last" />
-            <rect x={W - PAD_R + 2} y={y(last.c) - FONT * 0.75} width={PAD_R - 4} height={FONT * 1.5} rx={3} className="tl-last-box" />
-            <text x={W - PAD_R + 6} y={y(last.c) + FONT / 3} className="tl-last-text" fontSize={FONT}>
-              {p(last.c)}
-            </text>
-          </g>
-        )}
-        {trade && breakI != null && (
-          <g>
-            <line x1={x(breakI)} x2={x(breakI)} y1={0} y2={H - PAD_B} className="tl-break" />
-            {[
-              { v: trade.target, cls: "tl-tgt" },
-              { v: trade.stop, cls: "tl-stop" },
-              { v: trade.entry, cls: "tl-entry" },
-            ].map((s) => (
-              <line key={s.cls} x1={x(breakI)} x2={x(closeI)} y1={y(s.v)} y2={y(s.v)} className={s.cls} />
-            ))}
-            {trade.exit != null && <circle cx={x(closeI)} cy={y(trade.exit)} r={narrow ? 7 : 5} className={(trade.r ?? 0) >= 0 ? "tl-exit up" : "tl-exit down"} />}
-          </g>
-        )}
-      </svg>
-    </div>
-  );
+  return <div ref={box} className="tl-lw" style={{ height: narrow ? 420 : 480 }} />;
 }
