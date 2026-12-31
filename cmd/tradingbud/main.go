@@ -284,6 +284,7 @@ func run() error {
 	// Resuming trading and the trading hours, from the Settings page, with the passkey.
 	tr.Handle(auto.ResumeAction, autopilot.ApproveResume)
 	tr.Handle(auto.ScheduleAction, autopilot.ApproveSchedule)
+	tr.Handle(auto.SizesAction, autopilot.ApproveSizes)
 	mcpSrv.SetAutopilot(autopilot)
 	// Analytics: evaluation data to BigQuery after every autopilot pass (on Cloud Run only).
 	var exporter *analytics.Exporter

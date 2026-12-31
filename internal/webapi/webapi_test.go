@@ -63,6 +63,9 @@ func (f *fakeEngine) ToriBoardFor(context.Context, string) (*auto.ToriBoard, err
 func (f *fakeEngine) ToriChartFor(context.Context, string, string, string, time.Time, bool) (*auto.ToriChart, error) {
 	return &auto.ToriChart{}, nil
 }
+func (f *fakeEngine) RequestSizes(context.Context, string, map[string]float64) (string, error) {
+	return "", nil
+}
 func (f *fakeEngine) Pause(context.Context, string, string) error                   { return nil }
 func (f *fakeEngine) RequestResume(context.Context, string, string) (string, error) { return "", nil }
 func (f *fakeEngine) RequestSchedule(context.Context, string, auto.Schedule) (string, error) {

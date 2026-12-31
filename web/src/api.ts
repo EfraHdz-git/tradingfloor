@@ -75,6 +75,8 @@ export type RiskPolicy = {
   max_correlated_risk_pct?: number;
   max_pilot_drawdown_pct?: number;
   timezone?: string;
+  instrument_sizes?: Record<string, number>;
+  markets?: string[];
   entry_window_start?: string;
   entry_window_end?: string;
   max_risk_per_trade_pct?: number;

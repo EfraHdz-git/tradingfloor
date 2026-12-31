@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dashboard, HttpError, getJSON } from "../api";
 import { RiskLimitsCard } from "../components/RiskLimits";
+import { SizesCard } from "../components/Sizes";
 import { TradingScheduleCard } from "../components/TradingSchedule";
 import { Empty, Loading, PageHead, Section } from "../components/Section";
 
@@ -19,6 +20,7 @@ export default function SettingsPage() {
       {d?.policy ? (
         <div className="stack settings">
           <TradingScheduleCard d={d} />
+          <SizesCard p={d.policy} />
           <RiskLimitsCard p={d.policy} />
         </div>
       ) : (
