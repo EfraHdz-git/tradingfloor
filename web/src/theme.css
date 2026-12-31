@@ -423,8 +423,6 @@ tr.clickable:hover td { background: var(--surface-2); }
 .tl-clock strong { color: var(--text); }
 
 /* Dashboard: an open trade with its chart */
-.grid.trade-view { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: start; }
-@media (max-width: 1100px) { .grid.trade-view { grid-template-columns: 1fr; } }
 .pos.selectable { cursor: pointer; border-radius: 6px; margin: 0 -8px; padding-left: 8px; padding-right: 8px; }
 .pos.selectable:hover { background: rgba(255, 255, 255, 0.03); }
 .pos.selected { background: rgba(143, 177, 221, 0.10); box-shadow: inset 3px 0 0 var(--accent); }

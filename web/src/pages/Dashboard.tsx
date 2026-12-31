@@ -22,9 +22,9 @@ export default function DashboardPage() {
   const [d, setD] = useState<Dashboard | null>(null);
   const [acct, setAcct] = useState<Account | null>(null);
   const [positions, setPositions] = useState<Position[]>([]);
-  // The open trade whose chart is shown next to the list.
+  // The open trade whose chart is shown under the list (the first by default).
   const [sel, setSel] = useState("");
-  const chosen = positions.find((p) => p.deal_id === sel) ?? null;
+  const chosen = positions.find((p) => p.deal_id === sel) ?? positions[0] ?? null;
   const [status, setStatus] = useState<Status>("loading");
   const [, tick] = useState(0);
   const board = useScoreboard();
@@ -218,7 +218,7 @@ export default function DashboardPage() {
             </div>
           </div>
         </Section>
-        <div className={chosen ? "grid trade-view" : "grid main"}>
+        <div className="grid main">
           <Section title="Open trades" meta={`${positions.length} open`}>
             {positions.length === 0 ? (
               <Empty hint="New trades appear here as soon as they open.">No open trades.</Empty>
@@ -230,20 +230,18 @@ export default function DashboardPage() {
                   currency={ccy}
                   onChanged={load}
                   selected={chosen?.deal_id === p.deal_id}
-                  onSelect={() => setSel(chosen?.deal_id === p.deal_id ? "" : p.deal_id)}
+                  onSelect={() => setSel(p.deal_id)}
                 />
               ))
             )}
           </Section>
-          {chosen ? (
-            <Suspense fallback={<Section title="Chart"><Loading /></Section>}>
-              <TradeChart p={chosen} onClose={() => setSel("")} />
-            </Suspense>
-          ) : (
-            <MonthSpend d={d} part="live" />
-          )}
+          <MonthSpend d={d} part="live" />
         </div>
-        {chosen && <MonthSpend d={d} part="live" />}
+        {chosen && (
+          <Suspense fallback={<Section title="Chart"><Loading /></Section>}>
+            <TradeChart p={chosen} />
+          </Suspense>
+        )}
         <LiveRound />
         <LiveSeason d={d} sc={sc} board={ok} />
         <Standings

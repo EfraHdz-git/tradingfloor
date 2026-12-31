@@ -10,7 +10,7 @@ const TFS = [
 
 // TradeChart: an open trade's market on the live trend line chart (Tori's
 // 4-hour or 15-minute lines), with the trade's entry, stop and target.
-export default function TradeChart({ p, onClose }: { p: Position; onClose: () => void }) {
+export default function TradeChart({ p }: { p: Position }) {
   const [tf, setTf] = useState(() => localStorage.getItem("tl-dash-tf") || "4h");
   const pick = (id: string) => {
     setTf(id);
@@ -27,10 +27,8 @@ export default function TradeChart({ p, onClose }: { p: Position; onClose: () =>
       title={`${p.name || p.epic} · ${p.direction === "SELL" ? "Sell" : "Buy"}`}
       meta={
         <span className="tc-meta">
+          <span className="muted">Click a trade above to switch</span>
           <LiveDot at={state.liveAt} />
-          <button className="link-btn" onClick={onClose}>
-            Close
-          </button>
         </span>
       }
     >

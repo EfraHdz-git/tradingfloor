@@ -45,7 +45,7 @@ export default function PositionCard({ p, currency, onChanged, selected, onSelec
         <span className="pos-team">{teamName(p.team)}</span>
         <span className={`pos-pnl ${p.pnl >= 0 ? "up" : "down"}`}>{money(p.pnl, currency, true)}</span>
       </div>
-      {onSelect && <div className="pos-chart">{selected ? "Showing the chart" : "Click for the chart"}</div>}
+      {onSelect && <div className="pos-chart">{selected ? "On the chart below" : "Show on the chart"}</div>}
       <div className="pos-why">
         {p.team === "manual" ? "Your own trade" : p.reason || "Reason not recorded"}
         {p.closes_at && <span className="pos-timer">{closesIn(p.closes_at)}</span>}
