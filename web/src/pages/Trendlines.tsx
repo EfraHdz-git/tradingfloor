@@ -35,6 +35,7 @@ type Setup = {
 type Market = { last_close: number; last_bar: string; lines: Line[] | null; break?: Setup; error?: string };
 type Trade = {
   id: string;
+  tf: string;
   epic: string;
   action: string;
   entry: number;
@@ -49,9 +50,11 @@ type Trade = {
   why: string;
   setup?: Setup;
 };
-type Board = { watch: { updated: string; markets: Record<string, Market> }; trades: Trade[]; rules: string[] };
+type Watch = { updated: string; markets: Record<string, Market> };
+type TF = { id: string; label: string; strategy: string; title: string };
+type Board = { watches: Record<string, Watch>; timeframes: TF[]; trades: Trade[]; rules: string[] };
 type Bar = { t: string; o: number; h: number; l: number; c: number };
-type Chart = { epic: string; bars: Bar[]; lines: Line[]; trades: Trade[] };
+type Chart = { epic: string; tf: string; bars: Bar[]; lines: Line[]; trades: Trade[] };
 
 const p = (v: number) => (Math.abs(v) >= 1000 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(4));
 const when = (s: string) => new Date(s).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -66,17 +69,21 @@ export default function TrendlinesPage() {
   const [err, setErr] = useState<number | null>(null);
   const [epic, setEpic] = useState<string>("");
   const [trade, setTrade] = useState<Trade | null>(null);
+  const [tf, setTf] = useState("4h");
   useEffect(() => {
     getJSON<Board>("/api/app/tori")
       .then((d) => {
         setB(d);
-        const ms = Object.keys(d.watch.markets ?? {}).sort();
-        setEpic(d.trades[0]?.epic ?? ms.find((k) => (d.watch.markets[k].lines ?? []).length > 0) ?? ms[0] ?? "");
+        const w = d.watches?.["4h"]?.markets ?? {};
+        const ms = Object.keys(w).sort();
+        setEpic(ms.find((k) => (w[k].lines ?? []).length > 0) ?? ms[0] ?? "");
       })
       .catch((e) => setErr(e instanceof HttpError ? e.status : 0));
   }, []);
 
-  const markets = useMemo(() => Object.entries(b?.watch.markets ?? {}).sort(([a], [c]) => a.localeCompare(c)), [b]);
+  const watch: Watch | undefined = b?.watches?.[tf];
+  const markets = useMemo(() => Object.entries(watch?.markets ?? {}).sort(([a], [c]) => a.localeCompare(c)), [watch]);
+  const tfLabel = (id: string) => b?.timeframes.find((x) => x.id === id)?.label ?? id;
 
   if (!b)
     return (
@@ -92,9 +99,16 @@ export default function TrendlinesPage() {
     <main className="page">
       <PageHead
         title="Trend lines"
-        sub="Tori Trades' 4-hour trend line strategy, on paper: the A+ lines watched on each market, and the trade each break opens."
-        meta={b.watch.updated ? `Checked ${when(b.watch.updated)}` : "Not checked yet"}
+        sub="Tori Trades' trend line strategy, on paper: the A+ lines watched on each market, and the trade each break opens. Her 4-hour rules, and the same rules scaled to 15 minutes for more data."
+        meta={watch?.updated ? `Checked ${when(watch.updated)}` : "Not checked yet"}
       />
+      <div className="tabs" role="tablist">
+        {b.timeframes.map((x) => (
+          <button key={x.id} role="tab" aria-selected={tf === x.id} className={tf === x.id ? "on" : ""} onClick={() => (setTf(x.id), setTrade(null))}>
+            {x.label}
+          </button>
+        ))}
+      </div>
       <div className="stack">
         <Section title="Markets" meta="Pick one to see its chart">
           {markets.length === 0 ? (
@@ -120,10 +134,10 @@ export default function TrendlinesPage() {
               })}
             </div>
           )}
-          {epic && b.watch.markets[epic]?.error && <div className="err">{b.watch.markets[epic].error}</div>}
+          {epic && watch?.markets[epic]?.error && <div className="err">{watch.markets[epic].error}</div>}
         </Section>
 
-        {epic && <ChartSection epic={epic} trade={trade} onTrade={setTrade} />}
+        {epic && <ChartSection epic={epic} tf={tf} tfLabel={tfLabel(tf)} trade={trade} onTrade={setTrade} />}
 
         <Section title="Trades" meta="Paper · one per trend line" flush>
           {b.trades.length === 0 ? (
@@ -137,6 +151,7 @@ export default function TrendlinesPage() {
                   <tr>
                     <th>Opened</th>
                     <th>Market</th>
+                    <th>Chart</th>
                     <th>Side</th>
                     <th className="r">Entry</th>
                     <th className="r">Stop</th>
@@ -146,9 +161,10 @@ export default function TrendlinesPage() {
                 </thead>
                 <tbody>
                   {b.trades.map((t) => (
-                    <tr key={t.id} className="clickable" onClick={() => (setEpic(t.epic), setTrade(t))}>
+                    <tr key={t.id} className="clickable" onClick={() => (setTf(t.tf), setEpic(t.epic), setTrade(t))}>
                       <td className="nowrap muted">{when(t.opened_at)}</td>
                       <td>{t.epic}</td>
+                      <td className="muted">{t.tf}</td>
                       <td>{t.action === "BUY" ? "Buy" : "Sell"}</td>
                       <td className="r num">{p(t.entry)}</td>
                       <td className="r num muted">{p(t.stop)}</td>
@@ -176,20 +192,20 @@ export default function TrendlinesPage() {
   );
 }
 
-function ChartSection({ epic, trade, onTrade }: { epic: string; trade: Trade | null; onTrade: (t: Trade | null) => void }) {
+function ChartSection({ epic, tf, tfLabel, trade, onTrade }: { epic: string; tf: string; tfLabel: string; trade: Trade | null; onTrade: (t: Trade | null) => void }) {
   const [c, setC] = useState<Chart | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => {
     setC(null);
     setErr("");
-    getJSON<Chart>(`/api/app/tori/${encodeURIComponent(epic)}`)
+    getJSON<Chart>(`/api/app/tori/${encodeURIComponent(epic)}?tf=${encodeURIComponent(tf)}`)
       .then(setC)
       .catch((e) => setErr(e instanceof HttpError ? `HTTP ${e.status}` : "Couldn't load the chart"));
-  }, [epic]);
-  const shown = trade && trade.epic === epic ? trade : null;
+  }, [epic, tf]);
+  const shown = trade && trade.epic === epic && trade.tf === tf ? trade : null;
   return (
-    <Section title={`${epic} · 4-hour chart`} meta={shown ? <button className="link-btn" onClick={() => onTrade(null)}>Show the lines watched now</button> : "Lines watched now"}>
-      {err ? <Empty>{err}</Empty> : !c ? <Loading /> : c.bars.length === 0 ? <Empty>No 4-hour candles.</Empty> : <TrendChart c={c} trade={shown} />}
+    <Section title={`${epic} · ${tfLabel} chart`} meta={shown ? <button className="link-btn" onClick={() => onTrade(null)}>Show the lines watched now</button> : "Lines watched now"}>
+      {err ? <Empty>{err}</Empty> : !c ? <Loading /> : c.bars.length === 0 ? <Empty>No candles.</Empty> : <TrendChart c={c} trade={shown} />}
       {shown && (
         <div className="tl-why">
           <strong>
@@ -277,7 +293,7 @@ function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
 
   return (
     <div className="tl-chart">
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${c.epic} 4-hour chart with trend lines`}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`${c.epic} ${c.tf} chart with trend lines`}>
         {ticks.map((v) => (
           <g key={v}>
             <line x1={0} x2={W - PAD_R} y1={y(v)} y2={y(v)} className="tl-grid" />
