@@ -4,7 +4,7 @@ import { useConfirm } from "./Modal";
 
 // One open trade: market, side, team, money, and where the price sits
 // between its stop (left), entry (middle) and target (right).
-export default function PositionCard({ p, currency, onChanged }: { p: Position; currency: string; onChanged?: () => void }) {
+export default function PositionCard({ p, currency, onChanged, selected, onSelect }: { p: Position; currency: string; onChanged?: () => void; selected?: boolean; onSelect?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const confirm = useConfirm();
@@ -33,13 +33,19 @@ export default function PositionCard({ p, currency, onChanged }: { p: Position; 
   }
   const at = 50 + p.progress * 50; // 0% = stop, 50% = entry, 100% = target
   return (
-    <div className="pos">
+    <div
+      className={`pos${onSelect ? " selectable" : ""}${selected ? " selected" : ""}`}
+      onClick={(e) => {
+        if (onSelect && !(e.target as HTMLElement).closest("button")) onSelect();
+      }}
+    >
       <div className="pos-line">
         <span className="pos-name">{p.name || p.epic}</span>
         <span className="pos-side">{p.direction === "SELL" ? "Sell" : "Buy"}</span>
         <span className="pos-team">{teamName(p.team)}</span>
         <span className={`pos-pnl ${p.pnl >= 0 ? "up" : "down"}`}>{money(p.pnl, currency, true)}</span>
       </div>
+      {onSelect && <div className="pos-chart">{selected ? "Showing the chart" : "Click for the chart"}</div>}
       <div className="pos-why">
         {p.team === "manual" ? "Your own trade" : p.reason || "Reason not recorded"}
         {p.closes_at && <span className="pos-timer">{closesIn(p.closes_at)}</span>}

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Account, Dashboard, HttpError, LiveEvent, Position, ago, getJSON, money, teamName, useStream } from "../api";
 import PositionCard from "../components/PositionCard";
+// The trade chart carries the charting library: loaded when a trade is opened.
+const TradeChart = lazy(() => import("../components/TradeChart"));
 import { Board, CommitteePanel, CommitteeResults, RecentRounds, useScoreboard } from "../components/Rounds";
 import { Standing, Standings } from "../components/Standings";
 import { Named } from "../components/Logo";
@@ -20,6 +22,9 @@ export default function DashboardPage() {
   const [d, setD] = useState<Dashboard | null>(null);
   const [acct, setAcct] = useState<Account | null>(null);
   const [positions, setPositions] = useState<Position[]>([]);
+  // The open trade whose chart is shown next to the list.
+  const [sel, setSel] = useState("");
+  const chosen = positions.find((p) => p.deal_id === sel) ?? null;
   const [status, setStatus] = useState<Status>("loading");
   const [, tick] = useState(0);
   const board = useScoreboard();
@@ -213,16 +218,32 @@ export default function DashboardPage() {
             </div>
           </div>
         </Section>
-        <div className="grid main">
+        <div className={chosen ? "grid trade-view" : "grid main"}>
           <Section title="Open trades" meta={`${positions.length} open`}>
             {positions.length === 0 ? (
               <Empty hint="New trades appear here as soon as they open.">No open trades.</Empty>
             ) : (
-              positions.map((p) => <PositionCard key={p.deal_id} p={p} currency={ccy} onChanged={load} />)
+              positions.map((p) => (
+                <PositionCard
+                  key={p.deal_id}
+                  p={p}
+                  currency={ccy}
+                  onChanged={load}
+                  selected={chosen?.deal_id === p.deal_id}
+                  onSelect={() => setSel(chosen?.deal_id === p.deal_id ? "" : p.deal_id)}
+                />
+              ))
             )}
           </Section>
-          <MonthSpend d={d} part="live" />
+          {chosen ? (
+            <Suspense fallback={<Section title="Chart"><Loading /></Section>}>
+              <TradeChart p={chosen} onClose={() => setSel("")} />
+            </Suspense>
+          ) : (
+            <MonthSpend d={d} part="live" />
+          )}
         </div>
+        {chosen && <MonthSpend d={d} part="live" />}
         <LiveRound />
         <LiveSeason d={d} sc={sc} board={ok} />
         <Standings
