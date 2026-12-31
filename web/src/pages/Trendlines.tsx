@@ -245,14 +245,31 @@ function ChartSection({ epic, tf, tfLabel, trade, onTrade }: { epic: string; tf:
   );
 }
 
-const W = 1000;
-const H = 440;
-const PAD_R = 70;
-const PAD_B = 24;
+// Phones get their own chart shape: narrower and taller, fewer (wider)
+// candles and bigger labels, so it fits without sideways scrolling.
+function useNarrow() {
+  const q = "(max-width: 640px)";
+  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const on = () => setNarrow(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return narrow;
+}
 
 // TrendChart draws 4-hour candles with the lines (anchored by bar index, so
 // weekends don't bend them), the taps, and a trade's entry, stop and target.
 function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
+  const narrow = useNarrow();
+  const W = narrow ? 600 : 1000;
+  const H = narrow ? 560 : 440;
+  const PAD_R = narrow ? 92 : 70;
+  const PAD_B = narrow ? 34 : 24;
+  const FONT = narrow ? 20 : 12;
+  const SPAN = narrow ? 90 : 180; // candles shown by default
+  const MAX = narrow ? 130 : 400; // at most, when lines start earlier
   const bars = c.bars;
   const idx = useMemo(() => new Map(bars.map((b, i) => [new Date(b.t).getTime(), i])), [bars]);
   const at = (t: string) => idx.get(new Date(t).getTime());
@@ -269,7 +286,7 @@ function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
   const closeI = trade?.closed_at ? nearestIdx(trade.closed_at) : bars.length - 1;
 
   // The window: from the earliest line start (or 180 bars back) to the end.
-  let from = Math.max(0, bars.length - 180);
+  let from = Math.max(0, bars.length - SPAN);
   let to = bars.length - 1;
   for (const l of lines) {
     const i1 = at(l.t1);
@@ -278,6 +295,8 @@ function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
   if (trade && breakI != null) {
     to = Math.min(bars.length - 1, Math.max(closeI + 12, breakI + 30));
   }
+  from = Math.max(from, to - MAX + 1);
+  if (trade && breakI != null) from = Math.min(from, Math.max(0, breakI - (narrow ? 40 : 60)));
   const view = bars.slice(from, to + 1);
   let lo = Math.min(...view.map((b) => b.l));
   let hi = Math.max(...view.map((b) => b.h));
@@ -293,7 +312,7 @@ function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
   const x = (i: number) => (i - from + 0.5) * cw;
   const y = (v: number) => ((hi - v) / (hi - lo)) * (H - PAD_B);
   const ticks = Array.from({ length: 5 }, (_, k) => lo + ((hi - lo) * (k + 0.5)) / 5);
-  const dateTicks = Array.from({ length: 5 }, (_, k) => from + Math.round(((n - 1) * (k + 0.5)) / 5));
+  const dateTicks = Array.from({ length: narrow ? 3 : 5 }, (_, k) => from + Math.round(((n - 1) * (k + 0.5)) / (narrow ? 3 : 5)));
 
   return (
     <div className="tl-chart">
@@ -301,13 +320,13 @@ function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
         {ticks.map((v) => (
           <g key={v}>
             <line x1={0} x2={W - PAD_R} y1={y(v)} y2={y(v)} className="tl-grid" />
-            <text x={W - PAD_R + 6} y={y(v) + 4} className="tl-axis">
+            <text x={W - PAD_R + 6} y={y(v) + FONT / 3} className="tl-axis" fontSize={FONT}>
               {p(v)}
             </text>
           </g>
         ))}
         {dateTicks.map((i) => (
-          <text key={i} x={x(i)} y={H - 6} className="tl-axis" textAnchor="middle">
+          <text key={i} x={x(i)} y={H - 8} className="tl-axis" textAnchor="middle" fontSize={FONT}>
             {new Date(bars[i].t).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
           </text>
         ))}
@@ -332,7 +351,7 @@ function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
               <line x1={x(Math.max(i1, from))} y1={y(v(Math.max(i1, from)))} x2={x(end)} y2={y(v(end))} className={cls} />
               {l.taps.map((t) => {
                 const i = at(t);
-                return i == null || i < from ? null : <circle key={t} cx={x(i)} cy={y(v(i))} r={4} className={`tl-tap ${cls}`} />;
+                return i == null || i < from ? null : <circle key={t} cx={x(i)} cy={y(v(i))} r={narrow ? 6 : 4} className={`tl-tap ${cls}`} />;
               })}
             </g>
           );
@@ -347,7 +366,7 @@ function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
             ].map((s) => (
               <line key={s.cls} x1={x(breakI)} x2={x(closeI)} y1={y(s.v)} y2={y(s.v)} className={s.cls} />
             ))}
-            {trade.exit != null && <circle cx={x(closeI)} cy={y(trade.exit)} r={5} className={(trade.r ?? 0) >= 0 ? "tl-exit up" : "tl-exit down"} />}
+            {trade.exit != null && <circle cx={x(closeI)} cy={y(trade.exit)} r={narrow ? 7 : 5} className={(trade.r ?? 0) >= 0 ? "tl-exit up" : "tl-exit down"} />}
           </g>
         )}
       </svg>
