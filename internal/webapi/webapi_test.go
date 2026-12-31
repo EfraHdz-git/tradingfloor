@@ -60,7 +60,7 @@ func (f *fakeEngine) OwnerInterventions(context.Context, string) (*auto.Interven
 func (f *fakeEngine) ToriBoardFor(context.Context, string) (*auto.ToriBoard, error) {
 	return &auto.ToriBoard{}, nil
 }
-func (f *fakeEngine) ToriChartFor(context.Context, string, string, string) (*auto.ToriChart, error) {
+func (f *fakeEngine) ToriChartFor(context.Context, string, string, string, time.Time, bool) (*auto.ToriChart, error) {
 	return &auto.ToriChart{}, nil
 }
 func (f *fakeEngine) Pause(context.Context, string, string) error                   { return nil }

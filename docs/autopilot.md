@@ -200,14 +200,14 @@ Hourly, paper only, the league's common trade shape: **9 EMA bounce** (EMA9 abov
 
 ### Tori Trades trend lines (4h, paper)
 
-From the owner's checklist (Tori Trades, swing trading), made mechanical in `internal/auto/tori.go`:
-- A+ line: through 4-hour swing highs (resistance) or lows (support), 3+ taps (wicks within 0.25 ATR), 6+ candles between taps, more than 21 days from the first tap, under 45 degrees on a 3-month 16:10 chart (slope per bar times bars/range below 1.6), no 4-hour close beyond it and wicks at most 0.5 ATR through.
-- Entry: the first 4-hour close past an A+ line (traded within 4 hours of that close).
-- Stop: the safety line (the line on the other side, 2+ taps) where the 4th candle after the break would touch it; with none, beyond the 10-bar swing.
-- Target: the nearest 4-hour swing level giving at least 2R (2R if none).
-- A 15-minute version runs alongside (team `strat-tori_trendline_15m`, watch `tori_watch_15m`): the same candle counts, her time rules divided by 16 (3 weeks -> 1.3 days, the 3-month chart -> 5.6 days, the 30-day hold -> 45 hours). The page switches between the two.
-- One trade per line, at most 30 days. Markets: every screened market plus Tori's own `US30` and `PLATINUM` (read only for this strategy).
-- The lines watched are saved in the `tori_watch` setting at each scan; the **Trend lines** page (`/app/trendlines`, `GET /api/app/tori`, `GET /api/app/tori/{epic}`) draws the 4-hour chart with the lines, taps, breaks and each trade's entry, stop and target.
+From the owner's checklist (Tori Trades, swing trading), made mechanical in `internal/auto/tori.go`, and reworked after the owner shared Tori's own charts (lines over months to years, any slope, either side of the price):
+- History: about two years of 4-hour candles per market, read once in pages (`CandlesRange`), then only the latest 60 bars are merged when a bar closes. The line search (`toriFind`) reruns only when a new bar has closed (a few milliseconds per market).
+- Lines through the major swings (the extreme of 12 bars each side): A+ means 3+ taps (minor swings within 0.3 ATR, 6+ candles apart and an eighth of the line's length apart), longer than 21 days, under 45 degrees on a 3-month 16:10 chart, no 4-hour close beyond it (wicks may poke 0.5 ATR). The same line through slightly different swings counts once.
+- Watched: the two nearest holding lines above and below the price, if they're on the 3-month chart's view (its range plus as much again each way). Lines broken in the last 30 days are kept for the chart.
+- Levels (Tori's yellow lines): major swings clustered within 1.5 ATR, touched twice or more; the nearest three above and below, at least 2 ATR apart.
+- Entry: the first 4-hour close past a line (above a line over the price buys, below a line under it sells). Stop: the nearest holding line on the other side where the 4th candle after the break would touch it (0.3 to 8 ATR away), else beyond the 10-bar swing. Target: the first level giving at least 2R (2R if none). One trade per line, at most 30 days.
+- Markets: every screened market plus `US30` and `PLATINUM`. A 15-minute version runs alongside (team `strat-tori_trendline_15m`): the same candle counts, time rules divided by 16 (history 45 days).
+- The **Trend lines** page (`/app/trendlines`; `GET /api/app/tori`, `GET /api/app/tori/{epic}?tf=&live=1&since=`) draws the chart zoomed out to the lines' span (candles merged to fit), the lines, taps, recent breaks, levels and the last price. It is live: every 20 seconds it reads the newest candles (the server refreshes them at most every 10 seconds), and the lines every minute.
 
 ## Trading schedule (Settings page)
 

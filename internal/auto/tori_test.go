@@ -129,21 +129,6 @@ func TestToriFifteenMinutes(t *testing.T) {
 	}
 }
 
-// A rising line above the price isn't Tori's setup: not watched, not traded.
-func TestToriIgnoresRisingResistance(t *testing.T) {
-	cs := toriChartSlope(toriStep, 200, 2, 0.1)
-	px := cs[len(cs)-1].Close
-	watch, s := toriScan(cs, stratNow, px, px)
-	if s != nil && s.Dir == "BUY" {
-		t.Fatalf("rising resistance traded: %+v", s)
-	}
-	for _, l := range watch {
-		if l.Side == "resistance" && l.Slope > 0 {
-			t.Fatalf("rising resistance watched: %+v", l)
-		}
-	}
-}
-
 // One line through the same swings is watched once.
 func TestToriWatchesEachLineOnce(t *testing.T) {
 	watch, _ := toriScan(toriChart(199, 0), stratNow, 0, 0)
@@ -161,5 +146,35 @@ func TestToriWatchesEachLineOnce(t *testing.T) {
 				t.Fatalf("duplicate lines: %+v and %+v", watch[i], watch[j])
 			}
 		}
+	}
+}
+
+// A line broken a bar ago is kept as a recent break (and isn't traded
+// again); new candles replace the forming one.
+func TestToriRecentBreakAndMerge(t *testing.T) {
+	cs := toriChart(200, 2)
+	last := cs[len(cs)-1]
+	cs = append(cs, capital.Candle{Time: last.Time.Add(toriStep), Open: last.Close, Close: last.Close + 0.5, High: last.Close + 1, Low: last.Close - 0.2})
+	now := cs[len(cs)-1].Time.Add(toriStep)
+	tf := ToriTFs[0]
+	f := toriFind(tf, completed(cs, tf.Step, now))
+	v := toriEvaluate(tf, f, cs[len(cs)-1].Close, cs[len(cs)-1].Close)
+	if v.Setup != nil && v.Setup.Line.Side == "resistance" {
+		t.Fatal("the break was a bar ago: no new trade")
+	}
+	found := false
+	for _, l := range v.Broken {
+		if l.Side == "resistance" && l.BrokenAt != nil && l.BrokenAt.Equal(last.Time) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("recent break not kept: %+v", v.Broken)
+	}
+
+	old := []capital.Candle{{Time: stratNow.Add(-2 * time.Hour), Close: 1}, {Time: stratNow.Add(-time.Hour), Close: 2}}
+	m := mergeCandles(old, []capital.Candle{{Time: stratNow.Add(-time.Hour), Close: 3}, {Time: stratNow, Close: 4}})
+	if len(m) != 3 || m[1].Close != 3 || m[2].Close != 4 {
+		t.Fatalf("merge: %+v", m)
 	}
 }
