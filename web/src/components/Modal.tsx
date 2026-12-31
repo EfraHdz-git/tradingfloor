@@ -2,11 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 
 // Modal: the app's dialog (never the browser's alert or confirm). It closes
 // on Escape or a click outside, and keeps the focus inside while open.
-export function Modal({ title, children, actions, onClose }: { title: string; children?: React.ReactNode; actions: React.ReactNode; onClose: () => void }) {
+export function Modal({ title, children, actions, onClose }: { title: string; children?: React.ReactNode; actions?: React.ReactNode; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    box.current?.querySelector<HTMLElement>("[data-autofocus], button")?.focus();
+    box.current?.querySelector<HTMLElement>("[data-autofocus], button, a[href]")?.focus();
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", key);
     document.body.style.overflow = "hidden";
@@ -21,7 +21,7 @@ export function Modal({ title, children, actions, onClose }: { title: string; ch
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={box}>
         <h2 id="modal-title">{title}</h2>
         {children && <div className="modal-body">{children}</div>}
-        <div className="modal-actions">{actions}</div>
+        {actions && <div className="modal-actions">{actions}</div>}
       </div>
     </div>
   );

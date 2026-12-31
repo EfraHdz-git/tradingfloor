@@ -1,14 +1,8 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  BrowserRouter,
-  NavLink,
-  Navigate,
-  Route,
-  Routes,
-} from "react-router-dom";
+import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import "./theme.css";
-import { ConfirmProvider } from "./components/Modal";
+import { ConfirmProvider, Modal } from "./components/Modal";
 import { getJSON } from "./api";
 import DashboardPage from "./pages/Dashboard";
 import DevicesPage from "./pages/Devices";
@@ -19,12 +13,13 @@ import TrendlinesPage from "./pages/Trendlines";
 
 type Me = { signed_in: boolean; owner: boolean };
 
-// short: the bottom tab bar's label on phones (six tabs share the width).
-const sections: { to: string; label: string; short?: string; end: boolean; group: string }[] = [
-  { to: "/app", label: "Dashboard", short: "Home", end: true, group: "Trading" },
-  { to: "/app/rounds", label: "Rounds", end: false, group: "Trading" },
+// short: the bottom tab bar's label on phones; tab: one of its three tabs
+// (the rest open from More).
+const sections: { to: string; label: string; short?: string; tab?: boolean; end: boolean; group: string }[] = [
+  { to: "/app", label: "Dashboard", short: "Home", tab: true, end: true, group: "Trading" },
+  { to: "/app/rounds", label: "Rounds", tab: true, end: false, group: "Trading" },
   { to: "/app/leaderboard", label: "Leaderboard", short: "Leaders", end: false, group: "Trading" },
-  { to: "/app/trendlines", label: "Trend lines", short: "Lines", end: false, group: "Trading" },
+  { to: "/app/trendlines", label: "Trend lines", short: "Lines", tab: true, end: false, group: "Trading" },
   { to: "/app/devices", label: "Devices", end: false, group: "Account" },
   { to: "/app/settings", label: "Settings", end: false, group: "Account" },
 ];
@@ -115,15 +110,48 @@ function MobileBar({ me }: { me: Me | null }) {
   );
 }
 
-function BottomNav() {
+// Phones: three tabs and More, which opens a drawer with the other sections.
+function BottomNav({ me }: { me: Me | null }) {
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const loc = useLocation();
+  const rest = sections.filter((x) => !x.tab);
+  const inRest = rest.some((x) => loc.pathname === x.to || loc.pathname.startsWith(x.to + "/"));
+  useEffect(() => setOpen(false), [loc.pathname]);
   return (
-    <nav className="bottom-nav" aria-label="Sections">
-      {sections.map((x) => (
-        <NavLink key={x.to} to={x.to} end={x.end}>
-          <span>{x.short ?? x.label}</span>
-        </NavLink>
-      ))}
-    </nav>
+    <>
+      <nav className="bottom-nav" aria-label="Sections">
+        {sections
+          .filter((x) => x.tab)
+          .map((x) => (
+            <NavLink key={x.to} to={x.to} end={x.end}>
+              <span>{x.short ?? x.label}</span>
+            </NavLink>
+          ))}
+        <button className={`more-tab${inRest || open ? " active" : ""}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+          <span>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="5" cy="12" r="2" fill="currentColor" />
+              <circle cx="12" cy="12" r="2" fill="currentColor" />
+              <circle cx="19" cy="12" r="2" fill="currentColor" />
+            </svg>
+            More
+          </span>
+        </button>
+      </nav>
+      {open && (
+        <Modal title="More" onClose={close}>
+          <nav className="drawer-nav" aria-label="More sections">
+            {rest.map((x) => (
+              <NavLink key={x.to} to={x.to} end={x.end} onClick={close}>
+                {x.label}
+              </NavLink>
+            ))}
+          </nav>
+          <div className="drawer-foot">{me === null ? null : me.signed_in ? (me.owner ? "Signed in as owner · passkey session" : "Signed in") : <SignIn />}</div>
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -134,7 +162,7 @@ function Shell({ children }: { children: React.ReactNode }) {
       <Sidebar me={me} />
       <MobileBar me={me} />
       <div className="content">{children}</div>
-      <BottomNav />
+      <BottomNav me={me} />
     </div>
   );
 }
