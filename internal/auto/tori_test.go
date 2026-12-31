@@ -12,8 +12,10 @@ import (
 // toriChart builds 4-hour candles under a falling line L(i) = 200 - 0.1i whose
 // highs touch it every 40 bars (taps at 40, 80, 120, 160...); the last bar
 // closes at L + lastAbove when lastAbove is set.
-func toriChart(n int, lastAbove float64) []capital.Candle {
-	start := stratNow.Truncate(toriStep).Add(-time.Duration(n) * toriStep)
+func toriChart(n int, lastAbove float64) []capital.Candle { return toriChartStep(toriStep, n, lastAbove) }
+
+func toriChartStep(step time.Duration, n int, lastAbove float64) []capital.Candle {
+	start := stratNow.Truncate(step).Add(-time.Duration(n) * step)
 	out := make([]capital.Candle, n)
 	prev := 0.0
 	for i := 0; i < n; i++ {
@@ -25,7 +27,7 @@ func toriChart(n int, lastAbove float64) []capital.Candle {
 		if i == 0 {
 			prev = c
 		}
-		out[i] = capital.Candle{Time: start.Add(time.Duration(i) * toriStep), Open: prev, Close: c,
+		out[i] = capital.Candle{Time: start.Add(time.Duration(i) * step), Open: prev, Close: c,
 			High: math.Max(prev, c) + 0.1, Low: math.Min(prev, c) - 0.1}
 		if i%40 == 0 && i != n-1 {
 			out[i].High = l // a tap
@@ -98,5 +100,25 @@ func TestNewTrendStrategies(t *testing.T) {
 		if s.Signal == nil || s.Name == "" {
 			t.Fatalf("strategy %+v", s)
 		}
+	}
+}
+
+// The 15-minute version: the same shape on 15-minute bars (40 hours from the
+// first tap clears its 1.3-day rule); the 4-hour rules refuse those bars.
+func TestToriFifteenMinutes(t *testing.T) {
+	tf := toriTF("15m")
+	if tf.Step != 15*time.Minute || tf.Strategy == ToriTFs[0].Strategy {
+		t.Fatalf("tf %+v", tf)
+	}
+	cs := toriChartStep(tf.Step, 200, 2)
+	px := cs[len(cs)-1].Close
+	if _, s := toriScanTF(tf, cs, stratNow, px, px); s == nil || s.Dir != "BUY" {
+		t.Fatalf("15m break: %+v", s)
+	}
+	if _, s := toriScanTF(ToriTFs[0], cs, stratNow, px, px); s != nil {
+		t.Fatal("40 hours of history is too short for the 4-hour rules")
+	}
+	if got, ok := toriTFOfTeam(StrategyTeam(tf.Strategy)); !ok || got.ID != "15m" {
+		t.Fatal("team to timeframe")
 	}
 }

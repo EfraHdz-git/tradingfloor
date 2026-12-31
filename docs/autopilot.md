@@ -205,6 +205,7 @@ From the owner's checklist (Tori Trades, swing trading), made mechanical in `int
 - Entry: the first 4-hour close past an A+ line (traded within 4 hours of that close).
 - Stop: the safety line (the line on the other side, 2+ taps) where the 4th candle after the break would touch it; with none, beyond the 10-bar swing.
 - Target: the nearest 4-hour swing level giving at least 2R (2R if none).
+- A 15-minute version runs alongside (team `strat-tori_trendline_15m`, watch `tori_watch_15m`): the same candle counts, her time rules divided by 16 (3 weeks -> 1.3 days, the 3-month chart -> 5.6 days, the 30-day hold -> 45 hours). The page switches between the two.
 - One trade per line, at most 30 days. Markets: every screened market plus Tori's own `US30` and `PLATINUM` (read only for this strategy).
 - The lines watched are saved in the `tori_watch` setting at each scan; the **Trend lines** page (`/app/trendlines`, `GET /api/app/tori`, `GET /api/app/tori/{epic}`) draws the 4-hour chart with the lines, taps, breaks and each trade's entry, stop and target.
 

@@ -18,6 +18,7 @@ const names: Record<string, string> = {
   "strat-ema_cross": "EMA 20/50 cross (trend)",
   "strat-supertrend": "Supertrend flip (trend)",
   "strat-tori_trendline": "Tori trend line (4h)",
+  "strat-tori_trendline_15m": "Tori trend line (15m)",
   "baseline-rule": "Screener rule (live)",
 };
 
