@@ -148,7 +148,7 @@ leaderboard leader and only breaks committee ties.
   recent ones. ChatGPT's entry orders
   and the owner's manual trades go on as before. The switch also removes the
   entry window: new trades at any broker trading hour.
-  The rule opens at most one live trade per market and direction per day
+  The rule opens at most one live trade per market and direction per market trading day (it resets at the daily close, 22:00 UTC, since 2026-12-30; the paper strategies follow the same day)
   (policy `one_rule_trade_per_market_per_day`, on by default since
   2026-12-29): on paper, re-entering the same move soon after a close lost
   money, most of all after a win (-0.55R per trade within an hour). The other

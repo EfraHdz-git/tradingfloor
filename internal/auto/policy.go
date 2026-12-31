@@ -164,6 +164,18 @@ func TradingHours(t time.Time) bool {
 	return t.Hour() != 22
 }
 
+// MarketDayStart is when the market's trading day holding t began: the daily
+// close at 22:00 UTC (the broker's daily break; see TradingHours). Once-a-day
+// rules reset there, not at midnight (the owner's decision of 2026-12-30).
+func MarketDayStart(t time.Time) time.Time {
+	t = t.UTC()
+	d := time.Date(t.Year(), t.Month(), t.Day(), 22, 0, 0, 0, time.UTC)
+	if t.Before(d) {
+		d = d.AddDate(0, 0, -1)
+	}
+	return d
+}
+
 // InEntryWindow reports whether t is inside the policy's local entry window
 // (and inside broker trading hours). An empty window means always.
 func (p Policy) InEntryWindow(t time.Time) bool {
