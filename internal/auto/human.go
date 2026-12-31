@@ -36,6 +36,13 @@ type HumanReport struct {
 const humanLookback = 3 * 24 * time.Hour
 
 // ReconcileHuman records the owner's trades from the broker's history.
+// removedDeals are deals the owner had removed from the records (2026-12-31,
+// see the store migration): the sync never imports them again.
+var removedDeals = map[string]bool{
+	"00000000-843a-01af-0426-8d810000d60e": true, // the rule's oil sell of 2026-12-30, its stop moved by hand
+	"00000000-8440-eb92-0426-8d810000d60e": true, // the owner's own oil sell of 2026-12-30
+}
+
 func (e *Engine) ReconcileHuman(ctx context.Context) (*HumanReport, error) {
 	uid, b, err := e.owner(ctx)
 	if err != nil {
@@ -171,7 +178,7 @@ func (e *Engine) reconcileHuman(ctx context.Context, uid string, b brokers.Clien
 		}
 	}
 	for id, l := range lives {
-		if l.open == nil || auto[id] {
+		if l.open == nil || auto[id] || removedDeals[id] {
 			continue
 		}
 		rep.Seen++
