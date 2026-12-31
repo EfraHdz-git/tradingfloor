@@ -201,6 +201,7 @@ Hourly, paper only, the league's common trade shape: **9 EMA bounce** (EMA9 abov
 ### Tori Trades trend lines (4h, paper)
 
 From the owner's checklist (Tori Trades, swing trading), made mechanical in `internal/auto/tori.go`, and reworked after the owner shared Tori's own charts (lines over months to years, any slope, either side of the price):
+- 4-hour candles are built from Capital.com's hourly candles the way TradingView draws Capital.com's charts: from each session's open after a trading gap (the daily break, about 23:00 UTC, or the weekend), the session's last bar possibly short (`sessionBars`). Capital's own `HOUR_4` candles start at midnight UTC and don't match.
 - History: about two years of 4-hour candles per market, read once in pages (`CandlesRange`), then only the latest 60 bars are merged when a bar closes. The line search (`toriFind`) reruns only when a new bar has closed (a few milliseconds per market).
 - Lines through the major swings (the extreme of 12 bars each side): A+ means 3+ taps (minor swings within 0.3 ATR, 6+ candles apart and an eighth of the line's length apart), longer than 21 days, under 45 degrees on a 3-month 16:10 chart, no 4-hour close beyond it (wicks may poke 0.5 ATR). The same line through slightly different swings counts once.
 - Watched: the two nearest holding lines above and below the price, if they're on the 3-month chart's view (its range plus as much again each way). Lines broken in the last 30 days are kept for the chart.

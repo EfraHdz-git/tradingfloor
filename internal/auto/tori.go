@@ -57,12 +57,17 @@ const (
 // 30-day hold -> 45 hours, two years of history -> 45 days) and keeps the
 // candle counts.
 type ToriTF struct {
-	ID          string        `json:"id"` // "4h", "15m"
-	Label       string        `json:"label"`
-	Strategy    string        `json:"strategy"`
-	Title       string        `json:"title"`
-	Step        time.Duration `json:"-"`
-	Resolution  string        `json:"-"`
+	ID         string        `json:"id"` // "4h", "15m"
+	Label      string        `json:"label"`
+	Strategy   string        `json:"strategy"`
+	Title      string        `json:"title"`
+	Step       time.Duration `json:"-"`
+	Resolution string        `json:"-"`
+	// Source, when set, is the resolution read instead, built into session
+	// bars of Step (the 4-hour candles as TradingView draws Capital.com's:
+	// from each session's open, not from midnight UTC as Capital's API does).
+	Source      string        `json:"-"`
+	SourceStep  time.Duration `json:"-"`
 	History     time.Duration `json:"-"` // read once, then kept up to date
 	MinSpan     time.Duration `json:"-"`
 	Window      time.Duration `json:"-"` // the "3-month chart"
@@ -75,7 +80,7 @@ type ToriTF struct {
 // ToriTFs are the timeframes, Tori's first.
 var ToriTFs = []ToriTF{
 	{ID: "4h", Label: "4-hour", Strategy: toriStrategy, Title: "Tori Trades trend line (4h)", Step: 4 * time.Hour,
-		Resolution: "HOUR_4", History: 730 * 24 * time.Hour, MinSpan: 21 * 24 * time.Hour, Window: 90 * 24 * time.Hour,
+		Resolution: "HOUR_4", Source: "HOUR", SourceStep: time.Hour, History: 730 * 24 * time.Hour, MinSpan: 21 * 24 * time.Hour, Window: 90 * 24 * time.Hour,
 		RecentBreak: 30 * 24 * time.Hour, MajorK: 12, HoldMin: 30 * 24 * 60, Key: "tori_watch"},
 	{ID: "15m", Label: "15-minute", Strategy: toriStrategy + "_15m", Title: "Tori Trades trend line (15m)", Step: 15 * time.Minute,
 		Resolution: "MINUTE_15", History: 730 * 24 * time.Hour / 16, MinSpan: 21 * 24 * time.Hour / 16, Window: 90 * 24 * time.Hour / 16,
@@ -507,6 +512,7 @@ func toriScanTF(tf ToriTF, cs []capital.Candle, now time.Time, buyPx, sellPx flo
 }
 
 type toriCandles struct {
+	raw     []capital.Candle // as read (hourly for the 4-hour timeframe)
 	cs      []capital.Candle
 	fetched time.Time
 	found   *toriFound
@@ -517,34 +523,42 @@ type toriCandles struct {
 // at most every 10 seconds).
 func (e *Engine) toriCandlesFor(ctx context.Context, b brokers.Client, tf ToriTF, epic string, now time.Time, live bool) ([]capital.Candle, error) {
 	key := tf.ID + "|" + epic
+	res, step := tf.Resolution, tf.Step
+	if tf.Source != "" {
+		res, step = tf.Source, tf.SourceStep
+	}
 	e.toriMu.Lock()
 	c, ok := e.toriCache[key]
 	e.toriMu.Unlock()
-	if ok && len(c.cs) > 0 {
-		last := c.cs[len(c.cs)-1].Time
-		fresh := now.Before(last.Add(tf.Step)) && now.Sub(c.fetched) < tf.Step
+	if ok && len(c.raw) > 0 {
+		last := c.raw[len(c.raw)-1].Time
+		fresh := now.Before(last.Add(step)) && now.Sub(c.fetched) < step
 		if live {
 			fresh = now.Sub(c.fetched) < 10*time.Second
 		}
 		if fresh {
 			return c.cs, nil
 		}
-		recent, err := b.Candles(ctx, epic, tf.Resolution, 60)
+		recent, err := b.Candles(ctx, epic, res, 60)
 		if err != nil {
 			return c.cs, nil // keep what we have
 		}
-		c.cs = mergeCandles(c.cs, recent)
+		c.raw = mergeCandles(c.raw, recent)
 	} else {
-		cs, err := b.CandlesRange(ctx, epic, tf.Resolution, now.Add(-tf.History), now)
-		if err != nil || len(cs) < 130 {
-			if cs2, err2 := b.Candles(ctx, epic, tf.Resolution, 1000); err2 == nil && len(cs2) > len(cs) {
-				cs, err = cs2, nil
+		raw, err := b.CandlesRange(ctx, epic, res, now.Add(-tf.History), now)
+		if err != nil || len(raw) < 130 {
+			if r2, err2 := b.Candles(ctx, epic, res, 1000); err2 == nil && len(r2) > len(raw) {
+				raw, err = r2, nil
 			}
 		}
 		if err != nil {
 			return nil, err
 		}
-		c = toriCandles{cs: cs}
+		c = toriCandles{raw: raw}
+	}
+	c.cs = c.raw
+	if tf.Source != "" {
+		c.cs = sessionBars(c.raw, tf.Step, step)
 	}
 	c.fetched = now
 	e.toriMu.Lock()
@@ -557,6 +571,29 @@ func (e *Engine) toriCandlesFor(ctx context.Context, b brokers.Client, tf ToriTF
 	e.toriCache[key] = c
 	e.toriMu.Unlock()
 	return c.cs, nil
+}
+
+// sessionBars builds bars of step from smaller bars of src, the way
+// TradingView does: a session starts after a gap in trading (the daily break
+// or the weekend), its bars run from the session's open, and the session's
+// last bar may be short. (Capital.com's own 4-hour candles start at midnight
+// UTC instead, so they don't match the charts the owner reads.)
+func sessionBars(raw []capital.Candle, step, src time.Duration) []capital.Candle {
+	var out []capital.Candle
+	var open time.Time
+	for i, c := range raw {
+		if i == 0 || c.Time.Sub(raw[i-1].Time) > src {
+			open = c.Time
+		}
+		start := open.Add(c.Time.Sub(open) / step * step)
+		if n := len(out); n > 0 && out[n-1].Time.Equal(start) {
+			o := &out[n-1]
+			o.High, o.Low, o.Close, o.Volume = math.Max(o.High, c.High), math.Min(o.Low, c.Low), c.Close, o.Volume+c.Volume
+			continue
+		}
+		out = append(out, capital.Candle{Time: start, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Volume: c.Volume})
+	}
+	return out
 }
 
 // toriFoundFor is the lines and levels for a market, rebuilt only when a new
