@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { HttpError, getJSON } from "../api";
 import { Empty, Loading, PageHead, Section } from "../components/Section";
 
@@ -19,7 +19,9 @@ type Line = {
   now: number;
   gap_atr: number;
   key: string;
+  broken_at?: string;
 };
+type Level = { price: number; touches: number };
 type Setup = {
   direction: string;
   line: Line;
@@ -32,7 +34,7 @@ type Setup = {
   target_how: string;
   why: string;
 };
-type Market = { last_close: number; last_bar: string; lines: Line[] | null; break?: Setup; error?: string };
+type Market = { last_close: number; last_bar: string; atr?: number; lines: Line[] | null; broken?: Line[] | null; levels?: Level[] | null; break?: Setup; error?: string };
 type Trade = {
   id: string;
   tf: string;
@@ -54,7 +56,7 @@ type Watch = { updated: string; markets: Record<string, Market> };
 type TF = { id: string; label: string; strategy: string; title: string };
 type Board = { watches: Record<string, Watch>; timeframes: TF[]; trades: Trade[]; rules: string[] };
 type Bar = { t: string; o: number; h: number; l: number; c: number };
-type Chart = { epic: string; tf: string; bars: Bar[]; lines: Line[]; trades: Trade[] };
+type Chart = { epic: string; tf: string; bars: Bar[]; partial?: boolean; lines: Line[]; broken: Line[]; levels: Level[]; trades: Trade[]; updated?: string; fetched?: string };
 
 const p = (v: number) => (Math.abs(v) >= 1000 ? v.toFixed(1) : Math.abs(v) >= 10 ? v.toFixed(2) : v.toFixed(4));
 const when = (s: string) => new Date(s).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -79,6 +81,11 @@ export default function TrendlinesPage() {
         setEpic(ms.find((k) => (w[k].lines ?? []).length > 0) ?? ms[0] ?? "");
       })
       .catch((e) => setErr(e instanceof HttpError ? e.status : 0));
+    // The lines are checked at every scan (15 minutes): pick them up.
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") getJSON<Board>("/api/app/tori").then(setB).catch(() => {});
+    }, 60_000);
+    return () => window.clearInterval(id);
   }, []);
 
   const watch: Watch | undefined = b?.watches?.[tf];
@@ -130,8 +137,8 @@ export default function TrendlinesPage() {
                         : m.break
                           ? `Broke a line: ${m.break.direction === "BUY" ? "buy" : "sell"}`
                           : n
-                            ? `${(m.lines ?? []).length} line${(m.lines ?? []).length > 1 ? "s" : ""} · ${n.gap_atr.toFixed(1)} ATR away`
-                            : "No A+ line near the price"}
+                            ? `${(m.lines ?? []).filter((l) => l.side === "resistance").length} above · ${(m.lines ?? []).filter((l) => l.side === "support").length} below · nearest ${n.gap_atr.toFixed(1)} ATR`
+                            : "No A+ line now"}
                     </span>
                   </button>
                 );
@@ -196,19 +203,62 @@ export default function TrendlinesPage() {
   );
 }
 
+const LIVE_MS = 20_000;
+
+// ChartSection loads a market's chart and keeps it live: every 20 seconds
+// (while the page is visible) it reads the newest candles, including the one
+// still forming, and the lines as last checked.
 function ChartSection({ epic, tf, tfLabel, trade, onTrade }: { epic: string; tf: string; tfLabel: string; trade: Trade | null; onTrade: (t: Trade | null) => void }) {
   const [c, setC] = useState<Chart | null>(null);
   const [err, setErr] = useState("");
+  const [liveAt, setLiveAt] = useState<Date | null>(null);
+  const cur = useRef<Chart | null>(null);
+  cur.current = c;
   useEffect(() => {
+    let stop = false;
     setC(null);
     setErr("");
-    getJSON<Chart>(`/api/app/tori/${encodeURIComponent(epic)}?tf=${encodeURIComponent(tf)}`)
-      .then(setC)
-      .catch((e) => setErr(e instanceof HttpError ? `HTTP ${e.status}` : "Couldn't load the chart"));
+    setLiveAt(null);
+    const base = `/api/app/tori/${encodeURIComponent(epic)}?tf=${encodeURIComponent(tf)}`;
+    getJSON<Chart>(base)
+      .then((d) => !stop && (setC(d), setLiveAt(new Date())))
+      .catch((e) => !stop && setErr(e instanceof HttpError ? `HTTP ${e.status}` : "Couldn't load the chart"));
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      const have = cur.current;
+      if (!have || have.bars.length === 0) return;
+      const since = have.bars[Math.max(0, have.bars.length - 2)].t;
+      getJSON<Chart>(`${base}&live=1&since=${encodeURIComponent(since)}`)
+        .then((d) => {
+          if (stop) return;
+          setC((now) => {
+            if (!now) return now;
+            const first = d.bars.length ? new Date(d.bars[0].t).getTime() : Infinity;
+            const kept = now.bars.filter((b) => new Date(b.t).getTime() < first);
+            return { ...d, bars: kept.concat(d.bars), partial: false };
+          });
+          setLiveAt(new Date());
+        })
+        .catch(() => {});
+    }, LIVE_MS);
+    return () => {
+      stop = true;
+      window.clearInterval(id);
+    };
   }, [epic, tf]);
   const shown = trade && trade.epic === epic && trade.tf === tf ? trade : null;
+  const meta = shown ? (
+    <button className="link-btn" onClick={() => onTrade(null)}>
+      Show the lines watched now
+    </button>
+  ) : (
+    <span className="tl-live">
+      <i className="tl-live-dot" />
+      Live{liveAt ? ` · ${liveAt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : ""}
+    </span>
+  );
   return (
-    <Section title={`${epic} · ${tfLabel} chart`} meta={shown ? <button className="link-btn" onClick={() => onTrade(null)}>Show the lines watched now</button> : "Lines watched now"}>
+    <Section title={`${epic} · ${tfLabel} chart`} meta={meta}>
       {err ? <Empty>{err}</Empty> : !c ? <Loading /> : c.bars.length === 0 ? <Empty>No candles.</Empty> : <TrendChart c={c} trade={shown} />}
       {shown && (
         <div className="tl-why">
@@ -229,16 +279,20 @@ function ChartSection({ epic, tf, tfLabel, trade, onTrade }: { epic: string; tf:
         </div>
       )}
       <div className="tl-legend">
-        <span><i className="sw res" />Resistance line (break up: buy)</span>
-        <span><i className="sw sup" />Support line (break down: sell)</span>
-        <span><i className="sw safe" />Safety line</span>
+        <span><i className="sw res" />Line above the price (close above: buy)</span>
+        <span><i className="sw sup" />Line below the price (close below: sell)</span>
+        <span><i className="sw broken" />Broken lately</span>
+        <span><i className="sw lvl" />Support / resistance</span>
         <span><i className="dot" />Tap</span>
-        {shown && (
+        {shown ? (
           <>
+            <span><i className="sw safe" />Safety line</span>
             <span><i className="sw entry" />Entry</span>
             <span><i className="sw stop" />Stop</span>
             <span><i className="sw tgt" />Target</span>
           </>
+        ) : (
+          <span><i className="sw last" />Last price</span>
         )}
       </div>
     </Section>
@@ -259,60 +313,132 @@ function useNarrow() {
   return narrow;
 }
 
-// TrendChart draws 4-hour candles with the lines (anchored by bar index, so
-// weekends don't bend them), the taps, and a trade's entry, stop and target.
+// TrendChart draws the candles zoomed out to the whole span of the lines (as
+// Tori shows them), merging candles when there are more than fit, with the
+// lines anchored by bar index (weekends don't bend them), the taps, the
+// recent breaks, the support/resistance levels and the last price, or a
+// trade's entry, stop and target.
 function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
   const narrow = useNarrow();
   const W = narrow ? 600 : 1000;
-  const H = narrow ? 560 : 440;
-  const PAD_R = narrow ? 92 : 70;
+  const H = narrow ? 560 : 460;
+  const PAD_R = narrow ? 104 : 80;
   const PAD_B = narrow ? 34 : 24;
   const FONT = narrow ? 20 : 12;
-  const SPAN = narrow ? 90 : 180; // candles shown by default
-  const MAX = narrow ? 130 : 400; // at most, when lines start earlier
+  const MAX_CANDLES = narrow ? 120 : 300;
   const bars = c.bars;
+  const n = bars.length;
   const idx = useMemo(() => new Map(bars.map((b, i) => [new Date(b.t).getTime(), i])), [bars]);
   const at = (t: string) => idx.get(new Date(t).getTime());
   const nearestIdx = (t: string) => {
     const ms = new Date(t).getTime();
-    let k = bars.length - 1;
+    let k = n - 1;
     while (k > 0 && new Date(bars[k].t).getTime() > ms) k--;
     return k;
   };
 
   const setup = trade?.setup;
-  const lines: Line[] = trade ? ([setup?.line, setup?.safety].filter(Boolean) as Line[]) : c.lines;
+  const holding: Line[] = trade ? ([setup?.line].filter(Boolean) as Line[]) : c.lines;
+  const safety: Line[] = trade && setup?.safety ? [setup.safety] : [];
+  const broken: Line[] = trade ? [] : c.broken;
   const breakI = setup ? at(setup.break_at) ?? nearestIdx(setup.break_at) : undefined;
-  const closeI = trade?.closed_at ? nearestIdx(trade.closed_at) : bars.length - 1;
+  const closeI = trade?.closed_at ? nearestIdx(trade.closed_at) : n - 1;
 
-  // The window: from the earliest line start (or 180 bars back) to the end.
-  let from = Math.max(0, bars.length - SPAN);
-  let to = bars.length - 1;
-  for (const l of lines) {
+  // The window: the whole span of the lines (or the last 300 bars).
+  let from = Math.max(0, n - 300);
+  let to = n - 1;
+  for (const l of [...holding, ...broken, ...safety]) {
     const i1 = at(l.t1);
-    if (i1 != null) from = Math.min(from, Math.max(0, i1 - 10));
+    if (i1 != null) from = Math.min(from, Math.max(0, i1 - 20));
   }
   if (trade && breakI != null) {
-    to = Math.min(bars.length - 1, Math.max(closeI + 12, breakI + 30));
+    from = Math.min(from, Math.max(0, breakI - 60));
+    to = Math.min(n - 1, Math.max(closeI + 12, breakI + 30));
   }
-  from = Math.max(from, to - MAX + 1);
-  if (trade && breakI != null) from = Math.min(from, Math.max(0, breakI - (narrow ? 40 : 60)));
-  const view = bars.slice(from, to + 1);
-  let lo = Math.min(...view.map((b) => b.l));
-  let hi = Math.max(...view.map((b) => b.h));
+  const span = to - from + 1;
+  const group = Math.max(1, Math.ceil(span / MAX_CANDLES));
+  const candles: { i: number; o: number; h: number; l: number; c: number; t: string }[] = [];
+  for (let g = from; g <= to; g += group) {
+    const e = Math.min(to, g + group - 1);
+    let h = -Infinity;
+    let lo = Infinity;
+    for (let k = g; k <= e; k++) {
+      h = Math.max(h, bars[k].h);
+      lo = Math.min(lo, bars[k].l);
+    }
+    candles.push({ i: (g + e) / 2, o: bars[g].o, h, l: lo, c: bars[e].c, t: bars[g].t });
+  }
+
+  const lineV = (l: Line, i: number) => {
+    const i1 = at(l.t1);
+    return i1 == null ? NaN : l.p1 + (i - i1) * l.slope_per_bar;
+  };
+  const lineEnd = (l: Line) => (l.broken_at ? Math.min(to, nearestIdx(l.broken_at) + Math.max(6, group * 3)) : trade && breakI != null ? Math.min(to, breakI + 6) : to);
+  let lo = Math.min(...candles.map((x) => x.l));
+  let hi = Math.max(...candles.map((x) => x.h));
+  for (const l of [...holding, ...safety]) {
+    const i1 = at(l.t1);
+    if (i1 == null) continue;
+    for (const v of [lineV(l, Math.max(i1, from)), lineV(l, lineEnd(l))]) {
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+  }
   if (trade) {
     lo = Math.min(lo, trade.stop, trade.target, trade.entry);
     hi = Math.max(hi, trade.stop, trade.target, trade.entry);
   }
+  const levels = (c.levels ?? []).filter((lv) => trade || (lv.price >= lo - (hi - lo) * 0.15 && lv.price <= hi + (hi - lo) * 0.15));
+  for (const lv of levels) {
+    lo = Math.min(lo, lv.price);
+    hi = Math.max(hi, lv.price);
+  }
   const pad = (hi - lo) * 0.05 || 1;
   lo -= pad;
   hi += pad;
-  const n = to - from + 1;
-  const cw = (W - PAD_R) / n;
+  const cw = (W - PAD_R) / span;
   const x = (i: number) => (i - from + 0.5) * cw;
   const y = (v: number) => ((hi - v) / (hi - lo)) * (H - PAD_B);
   const ticks = Array.from({ length: 5 }, (_, k) => lo + ((hi - lo) * (k + 0.5)) / 5);
-  const dateTicks = Array.from({ length: narrow ? 3 : 5 }, (_, k) => from + Math.round(((n - 1) * (k + 0.5)) / (narrow ? 3 : 5)));
+  const nd = narrow ? 3 : 5;
+  const dateTicks = Array.from({ length: nd }, (_, k) => from + Math.round(((span - 1) * (k + 0.5)) / nd));
+  const days = (new Date(bars[to].t).getTime() - new Date(bars[from].t).getTime()) / 86_400_000;
+  const dateText = (t: string) => {
+    const d = new Date(t);
+    if (c.tf === "15m" && days < 4) return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    if (days > 200) return d.toLocaleDateString(undefined, { month: "short", year: "2-digit" });
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  };
+  const bodyW = Math.max(1, cw * group * 0.64);
+  const last = bars[n - 1];
+
+  const drawLine = (l: Line, cls: string, end: number) => {
+    const i1 = at(l.t1);
+    if (i1 == null) return null;
+    const s0 = Math.max(i1, from);
+    return (
+      <g key={l.key + cls} clipPath="url(#tl-plot)">
+        <line x1={x(s0)} y1={y(lineV(l, s0))} x2={x(end)} y2={y(lineV(l, end))} className={cls} />
+        {l.taps.map((t) => {
+          const i = at(t);
+          return i == null || i < from ? null : <circle key={t} cx={x(i)} cy={y(lineV(l, i))} r={narrow ? 6 : 4} className={`tl-tap ${cls}`} />;
+        })}
+        {l.broken_at &&
+          (() => {
+            const b = nearestIdx(l.broken_at);
+            const cx = x(b);
+            const cy = y(lineV(l, b));
+            const r = narrow ? 9 : 6;
+            return (
+              <g className="tl-break-mark">
+                <line x1={cx - r} y1={cy - r} x2={cx + r} y2={cy + r} />
+                <line x1={cx - r} y1={cy + r} x2={cx + r} y2={cy - r} />
+              </g>
+            );
+          })()}
+      </g>
+    );
+  };
 
   return (
     <div className="tl-chart">
@@ -332,37 +458,39 @@ function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
         ))}
         {dateTicks.map((i) => (
           <text key={i} x={x(i)} y={H - 8} className="tl-axis" textAnchor="middle" fontSize={FONT}>
-            {c.tf === "15m"
-              ? new Date(bars[i].t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
-              : new Date(bars[i].t).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+            {dateText(bars[i].t)}
           </text>
         ))}
-        {view.map((b, k) => {
-          const i = from + k;
-          const up = b.c >= b.o;
+        {levels.map((lv) => (
+          <g key={lv.price}>
+            <line x1={0} x2={W - PAD_R} y1={y(lv.price)} y2={y(lv.price)} className="tl-lvl" />
+            <rect x={W - PAD_R + 2} y={y(lv.price) - FONT * 0.75} width={PAD_R - 4} height={FONT * 1.5} rx={3} className="tl-lvl-box" />
+            <text x={W - PAD_R + 6} y={y(lv.price) + FONT / 3} className="tl-lvl-text" fontSize={FONT}>
+              {p(lv.price)}
+            </text>
+          </g>
+        ))}
+        {candles.map((k) => {
+          const up = k.c >= k.o;
           return (
-            <g key={b.t} className={up ? "tl-up" : "tl-down"}>
-              <line x1={x(i)} x2={x(i)} y1={y(b.h)} y2={y(b.l)} />
-              <rect x={x(i) - cw * 0.32} width={Math.max(1, cw * 0.64)} y={y(Math.max(b.o, b.c))} height={Math.max(1, Math.abs(y(b.o) - y(b.c)))} />
+            <g key={k.t} className={up ? "tl-up" : "tl-down"}>
+              <line x1={x(k.i)} x2={x(k.i)} y1={y(k.h)} y2={y(k.l)} />
+              <rect x={x(k.i) - bodyW / 2} width={bodyW} y={y(Math.max(k.o, k.c))} height={Math.max(1, Math.abs(y(k.o) - y(k.c)))} />
             </g>
           );
         })}
-        {lines.map((l) => {
-          const i1 = at(l.t1);
-          if (i1 == null) return null;
-          const end = trade && breakI != null ? Math.min(to, breakI + 6) : to;
-          const v = (i: number) => l.p1 + (i - i1) * l.slope_per_bar;
-          const cls = l.kind === "safety" ? "tl-safe" : l.side === "resistance" ? "tl-res" : "tl-sup";
-          return (
-            <g key={l.key + l.kind} clipPath="url(#tl-plot)">
-              <line x1={x(Math.max(i1, from))} y1={y(v(Math.max(i1, from)))} x2={x(end)} y2={y(v(end))} className={cls} />
-              {l.taps.map((t) => {
-                const i = at(t);
-                return i == null || i < from ? null : <circle key={t} cx={x(i)} cy={y(v(i))} r={narrow ? 6 : 4} className={`tl-tap ${cls}`} />;
-              })}
-            </g>
-          );
-        })}
+        {broken.map((l) => drawLine(l, "tl-broken", lineEnd(l)))}
+        {holding.map((l) => drawLine(l, l.side === "resistance" ? "tl-res" : "tl-sup", lineEnd(l)))}
+        {safety.map((l) => drawLine(l, "tl-safe", lineEnd(l)))}
+        {!trade && (
+          <g>
+            <line x1={0} x2={W - PAD_R} y1={y(last.c)} y2={y(last.c)} className="tl-last" />
+            <rect x={W - PAD_R + 2} y={y(last.c) - FONT * 0.75} width={PAD_R - 4} height={FONT * 1.5} rx={3} className="tl-last-box" />
+            <text x={W - PAD_R + 6} y={y(last.c) + FONT / 3} className="tl-last-text" fontSize={FONT}>
+              {p(last.c)}
+            </text>
+          </g>
+        )}
         {trade && breakI != null && (
           <g>
             <line x1={x(breakI)} x2={x(breakI)} y1={0} y2={H - PAD_B} className="tl-break" />

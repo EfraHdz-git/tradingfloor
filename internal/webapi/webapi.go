@@ -33,7 +33,7 @@ type Engine interface {
 	RequestResume(ctx context.Context, uid, mode string) (string, error)
 	RequestSchedule(ctx context.Context, uid string, s auto.Schedule) (string, error)
 	ToriBoardFor(ctx context.Context, uid string) (*auto.ToriBoard, error)
-	ToriChartFor(ctx context.Context, uid, epic, tf string) (*auto.ToriChart, error)
+	ToriChartFor(ctx context.Context, uid, epic, tf string, since time.Time, live bool) (*auto.ToriChart, error)
 	SetLiveTimeLimit(ctx context.Context, uid, dealID, action string) (*time.Time, error)
 	ShadowManager(ctx context.Context, uid string) (*auto.ShadowScore, error)
 	OwnerInterventions(ctx context.Context, uid string) (*auto.Interventions, error)
@@ -280,7 +280,11 @@ func (a *API) toriChart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "market expected", http.StatusBadRequest)
 		return
 	}
-	c, err := a.Engine.ToriChartFor(r.Context(), u.ID, epic, r.URL.Query().Get("tf"))
+	var since time.Time
+	if v := r.URL.Query().Get("since"); v != "" {
+		since, _ = time.Parse(time.RFC3339, v)
+	}
+	c, err := a.Engine.ToriChartFor(r.Context(), u.ID, epic, r.URL.Query().Get("tf"), since, r.URL.Query().Get("live") == "1")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return

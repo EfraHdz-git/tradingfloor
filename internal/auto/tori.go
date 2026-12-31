@@ -16,15 +16,20 @@ import (
 
 // Tori Trades' trend line strategy (swing trading, 4-hour chart), from the
 // checklist the owner shared on 2026-12-30, made mechanical. Paper only.
+// Reworked the same day after the owner shared Tori's own charts: her lines
+// run for months to years across the major swings, at any slope, on either
+// side of the price, and she watches them however far the price is.
 //
-//   - A+ trend line: 3 or more taps (wicks within a quarter ATR of the line),
-//     6+ candles between taps, more than 3 weeks from the first tap, under 45
-//     degrees on a 3-month chart, and no 4-hour close beyond it until the break.
+//   - Lines through the major 4-hour swing highs (above the price) or lows
+//     (below it), from about two years of history.
+//   - A+ line: 3 or more taps (wicks within 0.3 ATR), 6+ candles apart and
+//     spread along the line, more than 3 weeks long, under 45 degrees on a
+//     3-month chart, and no 4-hour close beyond it (wicks may poke 0.5 ATR).
 //   - Entry: the first 4-hour close past the line.
-//   - Stop: on the "safety line" (the supporting line on the other side) where
+//   - Stop: on the "safety line" (the nearest line on the other side) where
 //     the 4th candle after the break would touch it.
-//   - Target: the first support/resistance level (a 4-hour swing) giving at
-//     least 2R.
+//   - Target: the first support/resistance level (a cluster of major swings,
+//     her yellow lines) giving at least 2R.
 //   - One trade per trend line.
 //
 // Measuring "45 degrees on a 3-month chart": over the last 90 days of bars (N
@@ -32,43 +37,49 @@ import (
 // slope per bar times N/R is below 1.6.
 
 const (
-	toriStrategy  = "tori_trendline"
-	toriStep      = 4 * time.Hour
-	toriMinTaps   = 3
-	toriSpacing   = 6
-	toriTapTol    = 0.25 // ATRs
-	toriWickTol   = 0.5  // ATRs a wick may poke through the line
-	toriMaxScreen = 1.6
-	toriWatchGap  = 5.0 // ATRs: lines farther from the price aren't watched
-	toriStopAfter = 4
-	toriMinRR     = 2.0
+	toriStrategy     = "tori_trendline"
+	toriStep         = 4 * time.Hour
+	toriMinTaps      = 3
+	toriSpacing      = 6
+	toriTapTol       = 0.3 // ATRs
+	toriWickTol      = 0.5 // ATRs a wick may poke through the line
+	toriMaxScreen    = 1.6
+	toriStopAfter    = 4
+	toriMinRR        = 2.0
+	toriMaxStopATR   = 8.0 // a safety line farther than this: the 10-bar swing instead
+	toriWatchPerSide = 2
+	toriLevelsEach   = 3 // levels shown above and below the price
 )
 
 // ToriTF is one timeframe the strategy runs on. The 4-hour one is Tori's; the
 // 15-minute one (the owner's request of 2026-12-30, for more data) scales her
 // time rules by 16 (3 weeks -> 1.3 days, the 3-month chart -> 5.6 days, the
-// 30-day hold -> 45 hours) and keeps the candle counts (taps, spacing, the
-// 4th candle for the stop).
+// 30-day hold -> 45 hours, two years of history -> 45 days) and keeps the
+// candle counts.
 type ToriTF struct {
-	ID         string        `json:"id"` // "4h", "15m"
-	Label      string        `json:"label"`
-	Strategy   string        `json:"strategy"`
-	Title      string        `json:"title"`
-	Step       time.Duration `json:"-"`
-	Resolution string        `json:"-"`
-	Bars       int           `json:"-"`
-	MinSpan    time.Duration `json:"-"`
-	Window     time.Duration `json:"-"` // the "3-month chart"
-	HoldMin    int           `json:"-"`
-	Key        string        `json:"-"` // the setting holding its watch
+	ID          string        `json:"id"` // "4h", "15m"
+	Label       string        `json:"label"`
+	Strategy    string        `json:"strategy"`
+	Title       string        `json:"title"`
+	Step        time.Duration `json:"-"`
+	Resolution  string        `json:"-"`
+	History     time.Duration `json:"-"` // read once, then kept up to date
+	MinSpan     time.Duration `json:"-"`
+	Window      time.Duration `json:"-"` // the "3-month chart"
+	RecentBreak time.Duration `json:"-"` // broken lines kept on the chart this long
+	MajorK      int           `json:"-"` // a major swing: the extreme of k bars each side
+	HoldMin     int           `json:"-"`
+	Key         string        `json:"-"` // the setting holding its watch
 }
 
 // ToriTFs are the timeframes, Tori's first.
 var ToriTFs = []ToriTF{
 	{ID: "4h", Label: "4-hour", Strategy: toriStrategy, Title: "Tori Trades trend line (4h)", Step: 4 * time.Hour,
-		Resolution: "HOUR_4", Bars: 700, MinSpan: 21 * 24 * time.Hour, Window: 90 * 24 * time.Hour, HoldMin: 30 * 24 * 60, Key: "tori_watch"},
+		Resolution: "HOUR_4", History: 730 * 24 * time.Hour, MinSpan: 21 * 24 * time.Hour, Window: 90 * 24 * time.Hour,
+		RecentBreak: 30 * 24 * time.Hour, MajorK: 12, HoldMin: 30 * 24 * 60, Key: "tori_watch"},
 	{ID: "15m", Label: "15-minute", Strategy: toriStrategy + "_15m", Title: "Tori Trades trend line (15m)", Step: 15 * time.Minute,
-		Resolution: "MINUTE_15", Bars: 800, MinSpan: 21 * 24 * time.Hour / 16, Window: 90 * 24 * time.Hour / 16, HoldMin: 30 * 24 * 60 / 16, Key: "tori_watch_15m"},
+		Resolution: "MINUTE_15", History: 730 * 24 * time.Hour / 16, MinSpan: 21 * 24 * time.Hour / 16, Window: 90 * 24 * time.Hour / 16,
+		RecentBreak: 30 * 24 * time.Hour / 16, MajorK: 12, HoldMin: 30 * 24 * 60 / 16, Key: "tori_watch_15m"},
 }
 
 // toriTF finds a timeframe by id (the 4-hour one by default).
@@ -96,26 +107,36 @@ func toriTFOfTeam(team string) (ToriTF, bool) {
 // screened). Only this strategy reads them, on paper.
 var ToriExtraMarkets = []string{"US30", "PLATINUM"}
 
-// ToriLine is a trend line on the 4-hour chart: price at bar index i is
-// P1 + (i - index of T1) * Slope.
+// ToriLine is a trend line: price at bar index i is P1 + (i - index of T1) *
+// Slope. Side "resistance" runs through swing highs (the price below it; a
+// close above breaks it, a buy), "support" through swing lows.
 type ToriLine struct {
-	Side   string      `json:"side"` // "resistance" (above price) or "support"
-	Kind   string      `json:"kind"` // "trend" or "safety"
-	T1     time.Time   `json:"t1"`
-	P1     float64     `json:"p1"`
-	T2     time.Time   `json:"t2"`
-	P2     float64     `json:"p2"`
-	Slope  float64     `json:"slope_per_bar"`
-	Taps   []time.Time `json:"taps"`
-	Days   float64     `json:"days"`
-	Grade  string      `json:"grade"`   // "A+" (3+ taps) or "B" (2 taps)
-	Now    float64     `json:"now"`     // the line's price at the last closed bar
-	Gap    float64     `json:"gap_atr"` // last close to the line, in ATRs (positive: not broken)
-	Key    string      `json:"key"`
-	i1, i2 int
+	Side     string      `json:"side"`
+	Kind     string      `json:"kind"` // "trend" or "safety"
+	T1       time.Time   `json:"t1"`
+	P1       float64     `json:"p1"`
+	T2       time.Time   `json:"t2"`
+	P2       float64     `json:"p2"`
+	Slope    float64     `json:"slope_per_bar"`
+	Taps     []time.Time `json:"taps"`
+	Days     float64     `json:"days"`
+	Grade    string      `json:"grade"`
+	Now      float64     `json:"now"`     // the line's price at the last closed bar
+	Gap      float64     `json:"gap_atr"` // last close to the line, in ATRs (positive: not broken)
+	Key      string      `json:"key"`
+	BrokenAt *time.Time  `json:"broken_at,omitempty"` // the bar that closed through it
+	i1, i2   int
+	broke    int // index of the breaking bar, -1 if holding
 }
 
 func (l ToriLine) at(i int) float64 { return l.P1 + float64(i-l.i1)*l.Slope }
+
+// ToriLevel is a horizontal support/resistance level: a cluster of major
+// swings (Tori's yellow lines).
+type ToriLevel struct {
+	Price   float64 `json:"price"`
+	Touches int     `json:"touches"`
+}
 
 // ToriSetup is a break of an A+ line on the last closed bar.
 type ToriSetup struct {
@@ -131,18 +152,28 @@ type ToriSetup struct {
 	Why        string    `json:"why"`
 }
 
-// toriScan finds the A+ lines still holding at the last closed bar (to
-// watch) and a break on that bar, if any, given entry prices for each side.
-func toriScan(cs []capital.Candle, now time.Time, buyPx, sellPx float64) (watch []ToriLine, setup *ToriSetup) {
-	return toriScanTF(ToriTFs[0], cs, now, buyPx, sellPx)
+// toriFound is the heavy part of a scan (every line and level), kept until a
+// new bar closes.
+type toriFound struct {
+	lastBar time.Time
+	n       int
+	atr     float64
+	winLo   float64 // the 3-month chart's price range
+	winHi   float64
+	lines   []ToriLine
+	levels  []ToriLevel
+	cs      []capital.Candle // the completed bars it was built from
 }
 
-func toriScanTF(tf ToriTF, cs []capital.Candle, now time.Time, buyPx, sellPx float64) (watch []ToriLine, setup *ToriSetup) {
-	cs = completed(cs, tf.Step, now)
+// toriFind builds every A+ line (holding, or broken at some bar) and the
+// levels from completed bars.
+func toriFind(tf ToriTF, cs []capital.Candle) *toriFound {
 	n := len(cs)
+	f := &toriFound{n: n, cs: cs}
 	if n < 130 {
-		return nil, nil
+		return f
 	}
+	f.lastBar = cs[n-1].Time
 	hs, ls, cl := make([]float64, n), make([]float64, n), closes(cs)
 	for i, c := range cs {
 		hs[i], ls[i] = c.High, c.Low
@@ -150,36 +181,31 @@ func toriScanTF(tf ToriTF, cs []capital.Candle, now time.Time, buyPx, sellPx flo
 	atrs := analysis.ATR(hs, ls, cl, 14)
 	atr := atrs[n-1]
 	if math.IsNaN(atr) || atr <= 0 {
-		return nil, nil
+		return f
 	}
-	// The 3-month chart's scale.
+	f.atr = atr
 	w0 := n - 1
 	for w0 > 0 && cs[n-1].Time.Sub(cs[w0-1].Time) <= tf.Window {
 		w0--
 	}
-	rng := 0.0
-	{
-		hi, lo := math.Inf(-1), math.Inf(1)
-		for i := w0; i < n; i++ {
-			hi, lo = math.Max(hi, hs[i]), math.Min(ls[i], lo)
-		}
-		rng = hi - lo
+	hi, lo := math.Inf(-1), math.Inf(1)
+	for i := w0; i < n; i++ {
+		hi, lo = math.Max(hi, hs[i]), math.Min(ls[i], lo)
 	}
+	rng, nWin := hi-lo, float64(n-w0)
 	if rng <= 0 {
-		return nil, nil
+		return f
 	}
-	nWin := float64(n - w0)
-	phi, plo := pivots(cs, 2)
+	f.winLo, f.winHi = lo, hi
+	majHi, majLo := pivots(cs, tf.MajorK)
+	minHi, minLo := pivots(cs, 3)
 
-	// lines tries every pair of swings on one side and keeps the lines that
-	// hold (no close beyond, wicks within tolerance) from their first tap to
-	// bar `until` (inclusive).
-	lines := func(side string, piv []int, until int, minTaps int) []ToriLine {
+	build := func(side string, anchors, taps []int) []ToriLine {
 		var out []ToriLine
-		for a := 0; a < len(piv); a++ {
-			for b := a + 1; b < len(piv); b++ {
-				i1, i2 := piv[a], piv[b]
-				if i2-i1 < toriSpacing || i2 > until-1 {
+		for a := 0; a < len(anchors); a++ {
+			for b := a + 1; b < len(anchors); b++ {
+				i1, i2 := anchors[a], anchors[b]
+				if i2-i1 < toriSpacing {
 					continue
 				}
 				p1, p2 := hs[i1], hs[i2]
@@ -187,38 +213,43 @@ func toriScanTF(tf ToriTF, cs []capital.Candle, now time.Time, buyPx, sellPx flo
 					p1, p2 = ls[i1], ls[i2]
 				}
 				l := ToriLine{Side: side, Kind: "trend", T1: cs[i1].Time, P1: p1, T2: cs[i2].Time, P2: p2,
-					Slope: (p2 - p1) / float64(i2-i1), i1: i1, i2: i2}
+					Slope: (p2 - p1) / float64(i2-i1), i1: i1, i2: i2, broke: -1}
 				if math.Abs(l.Slope)*nWin/rng >= toriMaxScreen {
 					continue
 				}
-				// Tori's trend lines: a falling (or flat) line above the price
-				// and a rising (or flat) one below it. Safety lines (minTaps 2)
-				// may slope either way.
-				if minTaps >= toriMinTaps && ((side == "resistance" && l.Slope > 0) || (side == "support" && l.Slope < 0)) {
-					continue
-				}
 				ok := true
-				for k := i1; k <= until && ok; k++ {
+				for k := i1; k < n; k++ {
 					v := l.at(k)
+					var through, wick bool
 					if side == "resistance" {
-						ok = cl[k] <= v && hs[k] <= v+toriWickTol*atr
+						through, wick = cl[k] > v, hs[k] > v+toriWickTol*atr
 					} else {
-						ok = cl[k] >= v && ls[k] >= v-toriWickTol*atr
+						through, wick = cl[k] < v, ls[k] < v-toriWickTol*atr
+					}
+					if through {
+						if k <= i2 {
+							ok = false
+						} else {
+							l.broke = k
+						}
+						break
+					}
+					if wick {
+						ok = false
+						break
 					}
 				}
 				if !ok {
 					continue
 				}
-				// Taps: swings touching the line, 6+ candles apart, and for a
-				// trend line spread along it (an eighth of its length apart),
-				// so two touches side by side count once.
-				gap := toriSpacing
-				if minTaps >= toriMinTaps {
-					gap = max(gap, (until-i1)/8)
+				end := n
+				if l.broke >= 0 {
+					end = l.broke
 				}
+				gap := max(toriSpacing, (end-i1)/8)
 				last := -gap
-				for _, k := range piv {
-					if k < i1 || k > until {
+				for _, k := range taps {
+					if k < i1 || k >= end {
 						continue
 					}
 					px := hs[k]
@@ -229,33 +260,29 @@ func toriScanTF(tf ToriTF, cs []capital.Candle, now time.Time, buyPx, sellPx flo
 						l.Taps, last = append(l.Taps, cs[k].Time), k
 					}
 				}
-				if len(l.Taps) < minTaps {
+				if len(l.Taps) < toriMinTaps || cs[end-1].Time.Sub(l.T1) < tf.MinSpan {
 					continue
 				}
-				l.Days = cs[until].Time.Sub(cs[i1].Time).Hours() / 24
-				l.Grade = "B"
-				if len(l.Taps) >= toriMinTaps {
-					l.Grade = "A+"
-				}
+				l.Days = cs[end-1].Time.Sub(l.T1).Hours() / 24
+				l.Grade = "A+"
 				l.Key = fmt.Sprintf("%s:%d:%d", side, cs[i1].Time.Unix(), cs[i2].Time.Unix())
+				if l.broke >= 0 {
+					t := cs[l.broke].Time
+					l.BrokenAt = &t
+				}
 				out = append(out, l)
 			}
 		}
-		// Best first: most taps, then the longest; one line per first tap.
+		// Best first: most taps, then the longest. The same line through
+		// slightly different swings counts once (two shared taps).
 		sort.SliceStable(out, func(x, y int) bool {
 			if len(out[x].Taps) != len(out[y].Taps) {
 				return len(out[x].Taps) > len(out[y].Taps)
 			}
 			return out[x].i1 < out[y].i1
 		})
-		// The same line drawn through slightly different swings counts once:
-		// skip a line sharing two taps with a better one already kept.
-		seen := map[int]bool{}
 		var best []ToriLine
 		for _, l := range out {
-			if seen[l.i1] {
-				continue
-			}
 			dup := false
 			for _, k := range best {
 				shared := 0
@@ -271,165 +298,300 @@ func toriScanTF(tf ToriTF, cs []capital.Candle, now time.Time, buyPx, sellPx flo
 					break
 				}
 			}
-			if dup {
-				continue
+			if !dup {
+				best = append(best, l)
 			}
-			seen[l.i1] = true
-			best = append(best, l)
 		}
 		return best
 	}
-	aplus := func(l ToriLine, until int) bool {
-		return len(l.Taps) >= toriMinTaps && cs[until].Time.Sub(l.T1) >= tf.MinSpan
+	f.lines = append(build("resistance", majHi, minHi), build("support", majLo, minLo)...)
+
+	// Levels: major swing prices clustered within 1.5 ATR, touched twice or more.
+	var px []float64
+	for _, k := range majHi {
+		px = append(px, hs[k])
 	}
+	for _, k := range majLo {
+		px = append(px, ls[k])
+	}
+	sort.Float64s(px)
+	for i := 0; i < len(px); {
+		j, sum := i, 0.0
+		for j < len(px) && px[j]-px[i] <= 1.5*atr {
+			sum += px[j]
+			j++
+		}
+		if j-i >= 2 {
+			f.levels = append(f.levels, ToriLevel{Price: sum / float64(j-i), Touches: j - i})
+		}
+		i = j
+	}
+	return f
+}
+
+// toriView is what a scan shows and trades.
+type toriView struct {
+	Watch  []ToriLine
+	Broken []ToriLine
+	Levels []ToriLevel
+	Setup  *ToriSetup
+}
+
+// toriEvaluate turns the found lines into the watch list, the recent breaks,
+// the nearby levels and a trade on a break of the last bar.
+func toriEvaluate(tf ToriTF, f *toriFound, buyPx, sellPx float64) toriView {
+	var v toriView
+	n := f.n
+	if f.atr <= 0 || n < 130 {
+		return v
+	}
+	cs, atr := f.cs, f.atr
+	last := cs[n-1].Close
 	finish := func(l ToriLine, i int) ToriLine {
 		l.Now = l.at(i)
 		if l.Side == "resistance" {
-			l.Gap = (l.Now - cl[i]) / atr
+			l.Gap = (l.Now - cs[i].Close) / atr
 		} else {
-			l.Gap = (cl[i] - l.Now) / atr
+			l.Gap = (cs[i].Close - l.Now) / atr
 		}
 		return l
 	}
-
-	// Lines still holding at the last bar: what we watch.
+	// Holding lines: the nearest two on each side.
 	for _, side := range []string{"resistance", "support"} {
-		piv := phi
-		if side == "support" {
-			piv = plo
-		}
-		k := 0
-		for _, l := range lines(side, piv, n-1, toriMinTaps) {
-			if f := finish(l, n-1); aplus(l, n-1) && f.Gap <= toriWatchGap && k < 3 {
-				watch, k = append(watch, f), k+1
+		var hold []ToriLine
+		for _, l := range f.lines {
+			if l.Side != side || l.broke >= 0 {
+				continue
 			}
+			// Only lines on the 3-month chart's view (its range plus as much
+			// again above and below): a line the price left far behind isn't
+			// one she'd watch.
+			if v := l.at(n - 1); v < f.winLo-(f.winHi-f.winLo) || v > f.winHi+(f.winHi-f.winLo) {
+				continue
+			}
+			hold = append(hold, finish(l, n-1))
+		}
+		sort.SliceStable(hold, func(a, b int) bool { return hold[a].Gap < hold[b].Gap })
+		if len(hold) > toriWatchPerSide {
+			hold = hold[:toriWatchPerSide]
+		}
+		v.Watch = append(v.Watch, hold...)
+	}
+	// Recent breaks (the latest three), for the chart.
+	for _, l := range f.lines {
+		if l.broke >= 0 && cs[n-1].Time.Sub(cs[l.broke].Time) <= tf.RecentBreak {
+			v.Broken = append(v.Broken, finish(l, l.broke))
 		}
 	}
-
-	// A break: the last bar closes past a line that held through the bar
-	// before it.
-	for _, side := range []string{"resistance", "support"} {
-		piv := phi
-		if side == "support" {
-			piv = plo
-		}
-		for _, l := range lines(side, piv, n-2, toriMinTaps) {
-			if !aplus(l, n-1) {
-				continue
-			}
-			v := l.at(n - 1)
-			dir, px := "", 0.0
-			if side == "resistance" && cl[n-1] > v {
-				dir, px = "BUY", buyPx
-			}
-			if side == "support" && cl[n-1] < v {
-				dir, px = "SELL", sellPx
-			}
-			if dir == "" || px <= 0 {
-				continue
-			}
-			s := &ToriSetup{Dir: dir, Line: finish(l, n-1), BreakAt: cs[n-1].Time, BreakClose: cl[n-1]}
-			sign := 1.0
-			if dir == "SELL" {
-				sign = -1
-			}
-			// The safety line on the other side, nearest to the price 4 bars on.
-			other, opiv := "support", plo
-			if dir == "SELL" {
-				other, opiv = "resistance", phi
-			}
-			at := n - 1 + toriStopAfter
-			for _, sl := range lines(other, opiv, n-1, 2) {
-				stop := sl.at(at)
-				if (px-stop)*sign < 0.3*atr {
-					continue // the safety line is too close (or past the price)
-				}
-				if s.Safety == nil || (stop-s.Stop)*sign > 0 {
-					c := finish(sl, n-1)
-					c.Kind = "safety"
-					s.Safety, s.Stop = &c, stop
-				}
-			}
-			if s.Safety != nil {
-				s.StopHow = fmt.Sprintf("safety line where the 4th candle after the break would touch it (%s)", num(s.Stop))
-			} else {
-				// No safety line: the extreme of the last 10 bars.
-				x := cl[n-1]
-				for k := n - 10; k < n; k++ {
-					if dir == "BUY" {
-						x = math.Min(x, ls[k])
-					} else {
-						x = math.Max(x, hs[k])
-					}
-				}
-				s.Stop = x - sign*0.1*atr
-				s.StopHow = fmt.Sprintf("no safety line found: beyond the 10-bar swing (%s)", num(s.Stop))
-			}
-			risk := (px - s.Stop) * sign
-			if risk <= 0 {
-				continue
-			}
-			// The first swing level giving 2R or more.
-			best := math.NaN()
-			for _, k := range append(append([]int{}, phi...), plo...) {
-				for _, lvl := range []float64{hs[k], ls[k]} {
-					if (lvl-px)*sign >= toriMinRR*risk && (math.IsNaN(best) || (lvl-best)*sign < 0) {
-						best = lvl
-					}
-				}
-			}
-			if !math.IsNaN(best) {
-				s.Target = best
-				s.TargetHow = fmt.Sprintf("first support/resistance at %.1fR (%s)", (best-px)*sign/risk, num(best))
-			} else {
-				s.Target = px + sign*toriMinRR*risk
-				s.TargetHow = "no level 2R away: 2R"
-			}
-			word := "falling"
-			if l.Slope > 0 {
-				word = "rising"
-			}
-			cross := "above"
-			if dir == "SELL" {
-				cross = "below"
-			}
-			s.Why = fmt.Sprintf(tf.ID+" close %s a %s trend line (%d taps over %.0f days); stop on the %s, target %s",
-				cross, word, len(l.Taps), s.Line.Days, map[bool]string{true: "safety line", false: "10-bar swing"}[s.Safety != nil], s.TargetHow)
-			return watch, s
+	sort.SliceStable(v.Broken, func(a, b int) bool { return v.Broken[a].broke > v.Broken[b].broke })
+	if len(v.Broken) > 3 {
+		v.Broken = v.Broken[:3]
+	}
+	// Levels: the nearest three above and below the price.
+	var above, below []ToriLevel
+	for _, lv := range f.levels {
+		if lv.Price >= last {
+			above = append(above, lv)
+		} else {
+			below = append(below, lv)
 		}
 	}
-	return watch, nil
+	sort.Slice(above, func(a, b int) bool { return above[a].Price < above[b].Price })
+	sort.Slice(below, func(a, b int) bool { return below[a].Price > below[b].Price })
+	pick := func(ls []ToriLevel) []ToriLevel {
+		var out []ToriLevel
+		for _, lv := range ls {
+			if len(out) == toriLevelsEach {
+				break
+			}
+			if len(out) > 0 && math.Abs(lv.Price-out[len(out)-1].Price) < 2*atr {
+				continue
+			}
+			out = append(out, lv)
+		}
+		return out
+	}
+	v.Levels = append(pick(above), pick(below)...)
+
+	// A break on the last closed bar.
+	for _, l := range f.lines {
+		if l.broke != n-1 {
+			continue
+		}
+		dir, px := "BUY", buyPx
+		if l.Side == "support" {
+			dir, px = "SELL", sellPx
+		}
+		if px <= 0 {
+			continue
+		}
+		s := &ToriSetup{Dir: dir, Line: finish(l, n-1), BreakAt: cs[n-1].Time, BreakClose: cs[n-1].Close}
+		sign := 1.0
+		if dir == "SELL" {
+			sign = -1
+		}
+		other := "support"
+		if dir == "SELL" {
+			other = "resistance"
+		}
+		at := n - 1 + toriStopAfter
+		for _, sl := range f.lines {
+			if sl.Side != other || sl.broke >= 0 {
+				continue
+			}
+			stop := sl.at(at)
+			if (px-stop)*sign < 0.3*atr || (px-stop)*sign > toriMaxStopATR*atr {
+				continue
+			}
+			if s.Safety == nil || (stop-s.Stop)*sign > 0 {
+				c := finish(sl, n-1)
+				c.Kind = "safety"
+				s.Safety, s.Stop = &c, stop
+			}
+		}
+		if s.Safety != nil {
+			s.StopHow = fmt.Sprintf("safety line where the 4th candle after the break would touch it (%s)", num(s.Stop))
+		} else {
+			x := cs[n-1].Close
+			for k := n - 10; k < n; k++ {
+				if dir == "BUY" {
+					x = math.Min(x, cs[k].Low)
+				} else {
+					x = math.Max(x, cs[k].High)
+				}
+			}
+			s.Stop = x - sign*0.1*atr
+			s.StopHow = fmt.Sprintf("no safety line within %.0f ATR: beyond the 10-bar swing (%s)", toriMaxStopATR, num(s.Stop))
+		}
+		risk := (px - s.Stop) * sign
+		if risk <= 0 {
+			continue
+		}
+		best := math.NaN()
+		for _, lv := range f.levels {
+			if (lv.Price-px)*sign >= toriMinRR*risk && (math.IsNaN(best) || (lv.Price-best)*sign < 0) {
+				best = lv.Price
+			}
+		}
+		if !math.IsNaN(best) {
+			s.Target = best
+			s.TargetHow = fmt.Sprintf("first support/resistance at %.1fR (%s)", (best-px)*sign/risk, num(best))
+		} else {
+			s.Target = px + sign*toriMinRR*risk
+			s.TargetHow = "no level 2R away: 2R"
+		}
+		word := "falling"
+		if l.Slope > 0 {
+			word = "rising"
+		}
+		cross := "above"
+		if dir == "SELL" {
+			cross = "below"
+		}
+		s.Why = fmt.Sprintf(tf.ID+" close %s a %s trend line (%d taps over %.0f days); stop on the %s, target %s",
+			cross, word, len(l.Taps), l.Days, map[bool]string{true: "safety line", false: "10-bar swing"}[s.Safety != nil], s.TargetHow)
+		v.Setup = s
+		break
+	}
+	return v
+}
+
+// toriScan and toriScanTF: the watch list and a break, from candles (tests).
+func toriScan(cs []capital.Candle, now time.Time, buyPx, sellPx float64) (watch []ToriLine, setup *ToriSetup) {
+	return toriScanTF(ToriTFs[0], cs, now, buyPx, sellPx)
+}
+
+func toriScanTF(tf ToriTF, cs []capital.Candle, now time.Time, buyPx, sellPx float64) (watch []ToriLine, setup *ToriSetup) {
+	v := toriEvaluate(tf, toriFind(tf, completed(cs, tf.Step, now)), buyPx, sellPx)
+	return v.Watch, v.Setup
 }
 
 type toriCandles struct {
 	cs      []capital.Candle
 	fetched time.Time
+	found   *toriFound
 }
 
-// toriCandlesFor reads a market's candles for a timeframe, again only once a
-// newer bar has closed.
-func (e *Engine) toriCandlesFor(ctx context.Context, b brokers.Client, tf ToriTF, epic string, now time.Time) ([]capital.Candle, error) {
+// toriCandlesFor reads a market's candles for a timeframe: the whole history
+// once, then the latest bars once a bar has closed (or, for the live chart,
+// at most every 10 seconds).
+func (e *Engine) toriCandlesFor(ctx context.Context, b brokers.Client, tf ToriTF, epic string, now time.Time, live bool) ([]capital.Candle, error) {
 	key := tf.ID + "|" + epic
 	e.toriMu.Lock()
 	c, ok := e.toriCache[key]
 	e.toriMu.Unlock()
 	if ok && len(c.cs) > 0 {
 		last := c.cs[len(c.cs)-1].Time
-		if now.Before(last.Add(tf.Step)) && now.Sub(c.fetched) < tf.Step { // the newest (forming) bar hasn't closed
+		fresh := now.Before(last.Add(tf.Step)) && now.Sub(c.fetched) < tf.Step
+		if live {
+			fresh = now.Sub(c.fetched) < 10*time.Second
+		}
+		if fresh {
 			return c.cs, nil
 		}
+		recent, err := b.Candles(ctx, epic, tf.Resolution, 60)
+		if err != nil {
+			return c.cs, nil // keep what we have
+		}
+		c.cs = mergeCandles(c.cs, recent)
+	} else {
+		cs, err := b.CandlesRange(ctx, epic, tf.Resolution, now.Add(-tf.History), now)
+		if err != nil || len(cs) < 130 {
+			if cs2, err2 := b.Candles(ctx, epic, tf.Resolution, 1000); err2 == nil && len(cs2) > len(cs) {
+				cs, err = cs2, nil
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		c = toriCandles{cs: cs}
 	}
-	cs, err := b.Candles(ctx, epic, tf.Resolution, tf.Bars)
-	if err != nil {
-		return nil, err
-	}
+	c.fetched = now
 	e.toriMu.Lock()
 	if e.toriCache == nil {
 		e.toriCache = map[string]toriCandles{}
 	}
-	e.toriCache[key] = toriCandles{cs: cs, fetched: now}
+	if old, ok := e.toriCache[key]; ok && c.found == nil {
+		c.found = old.found
+	}
+	e.toriCache[key] = c
 	e.toriMu.Unlock()
-	return cs, nil
+	return c.cs, nil
+}
+
+// toriFoundFor is the lines and levels for a market, rebuilt only when a new
+// bar has closed.
+func (e *Engine) toriFoundFor(tf ToriTF, epic string, cs []capital.Candle, now time.Time) *toriFound {
+	done := completed(cs, tf.Step, now)
+	key := tf.ID + "|" + epic
+	e.toriMu.Lock()
+	c := e.toriCache[key]
+	e.toriMu.Unlock()
+	if c.found != nil && len(done) > 0 && c.found.lastBar.Equal(done[len(done)-1].Time) && c.found.n == len(done) {
+		return c.found
+	}
+	f := toriFind(tf, done)
+	e.toriMu.Lock()
+	if cc, ok := e.toriCache[key]; ok {
+		cc.found = f
+		e.toriCache[key] = cc
+	}
+	e.toriMu.Unlock()
+	return f
+}
+
+// mergeCandles adds newer bars (and the latest version of the forming one).
+func mergeCandles(old, recent []capital.Candle) []capital.Candle {
+	if len(recent) == 0 {
+		return old
+	}
+	first := recent[0].Time
+	k := len(old)
+	for k > 0 && !old[k-1].Time.Before(first) {
+		k--
+	}
+	out := append(append([]capital.Candle{}, old[:k]...), recent...)
+	return out
 }
 
 // ToriWatch is what the strategy watches, saved at each scan for the page.
@@ -440,11 +602,14 @@ type ToriWatch struct {
 
 // ToriMarket is one market's lines.
 type ToriMarket struct {
-	LastClose float64    `json:"last_close"`
-	LastBar   time.Time  `json:"last_bar"`
-	Lines     []ToriLine `json:"lines"`
-	Break     *ToriSetup `json:"break,omitempty"` // the last bar's break, if any
-	Error     string     `json:"error,omitempty"` // why the market couldn't be read
+	LastClose float64     `json:"last_close"`
+	LastBar   time.Time   `json:"last_bar"`
+	ATR       float64     `json:"atr"`
+	Lines     []ToriLine  `json:"lines"`           // holding: the nearest two above and below
+	Broken    []ToriLine  `json:"broken"`          // broken lately (the latest three)
+	Levels    []ToriLevel `json:"levels"`          // support/resistance near the price
+	Break     *ToriSetup  `json:"break,omitempty"` // the last bar's break, if any
+	Error     string      `json:"error,omitempty"` // why the market couldn't be read
 }
 
 // runTori checks every screened market (and Tori's own) for trend line
@@ -508,13 +673,15 @@ func (e *Engine) runTori(ctx context.Context, uid string, s Season, views map[st
 			if v == nil || v.Bid <= 0 {
 				continue
 			}
-			cs, err := e.toriCandlesFor(ctx, b, tf, epic, now)
+			cs, err := e.toriCandlesFor(ctx, b, tf, epic, now, false)
 			if err != nil {
 				w.Markets[epic] = ToriMarket{Error: tf.Label + " candles: " + err.Error()}
 				continue
 			}
-			watch, setup := toriScanTF(tf, cs, now, v.Offer, v.Bid)
-			m := ToriMarket{Lines: watch, Break: setup}
+			f := e.toriFoundFor(tf, epic, cs, now)
+			tv := toriEvaluate(tf, f, v.Offer, v.Bid)
+			setup := tv.Setup
+			m := ToriMarket{Lines: tv.Watch, Broken: tv.Broken, Levels: tv.Levels, Break: setup, ATR: f.atr}
 			if done := completed(cs, tf.Step, now); len(done) > 0 {
 				m.LastClose, m.LastBar = done[len(done)-1].Close, done[len(done)-1].Time
 			}
@@ -581,14 +748,13 @@ type ToriBoard struct {
 
 // ToriRules are the checklist as the strategy applies it.
 var ToriRules = []string{
-	"Runs on the 4-hour chart (Tori's) and on the 15-minute chart with her time rules divided by 16 (3 weeks -> 1.3 days, 3-month chart -> 5.6 days, 30-day hold -> 45 hours)",
-	"Trend lines through swing highs (above price) or swing lows (below price)",
-	"Only a falling line above the price (a break up buys) or a rising line below it (a break down sells), within 5 ATR of the price",
-	"A+ line: 3+ taps (wicks within a quarter ATR), 6+ candles between taps and spread along the line (an eighth of its length apart), more than 3 weeks of data, under 45 degrees on a 3-month chart, no 4-hour close beyond it",
-	"Entry: the first 4-hour close past an A+ line",
-	"Stop: on the safety line (the supporting line on the other side) where the 4th candle after the break would touch it",
-	"Target: the first support/resistance (4-hour swing) giving at least 2R",
+	"Lines through the major 4-hour swing highs (above the price) or lows (below it), from about two years of history, at any slope; the two nearest on each side are watched, however far",
+	"A+ line: 3+ taps (wicks within 0.3 ATR), 6+ candles between taps and spread along the line (an eighth of its length apart), more than 3 weeks long, under 45 degrees on a 3-month chart, no 4-hour close beyond it (wicks may poke 0.5 ATR)",
+	"Entry: the first 4-hour close past an A+ line (a close above a line over the price buys, below a line under the price sells)",
+	"Stop: on the safety line (the nearest line on the other side) where the 4th candle after the break would touch it; if none within 8 ATR, beyond the 10-bar swing",
+	"Target: the first support/resistance level (a cluster of major swings, the yellow lines) giving at least 2R",
 	"One trade per trend line; paper only; at most 30 days",
+	"Also on the 15-minute chart with her time rules divided by 16 (3 weeks -> 1.3 days, 3-month chart -> 5.6 days, two years of history -> 45 days, 30-day hold -> 45 hours)",
 }
 
 func (e *Engine) toriTrades(ctx context.Context, uid, epic string, now time.Time) []ToriTrade {
@@ -644,18 +810,25 @@ type ToriBar struct {
 	C float64   `json:"c"`
 }
 
-// ToriChart is one market's 4-hour chart with its lines and trades.
+// ToriChart is one market's chart with its lines, levels and trades. With
+// since set, only the bars from then on (the live chart's refresh).
 type ToriChart struct {
-	Epic   string      `json:"epic"`
-	TF     string      `json:"tf"`
-	Bars   []ToriBar   `json:"bars"`
-	Lines  []ToriLine  `json:"lines"`
-	Trades []ToriTrade `json:"trades"`
+	Epic    string      `json:"epic"`
+	TF      string      `json:"tf"`
+	Bars    []ToriBar   `json:"bars"`
+	Partial bool        `json:"partial"` // only the bars since the time asked
+	Lines   []ToriLine  `json:"lines"`
+	Broken  []ToriLine  `json:"broken"`
+	Levels  []ToriLevel `json:"levels"`
+	Trades  []ToriTrade `json:"trades"`
+	Updated time.Time   `json:"updated"` // when the lines were last checked
+	Fetched time.Time   `json:"fetched"` // when the candles were read
 }
 
-// ToriChartFor reads a market's 4-hour candles (the strategy's own cache) and
-// adds the watched lines and the trades.
-func (e *Engine) ToriChartFor(ctx context.Context, uid, epic, tfID string) (*ToriChart, error) {
+// ToriChartFor reads a market's candles (the strategy's own cache; live
+// refreshes the latest bars, at most every 10 seconds) and adds the lines,
+// levels and trades.
+func (e *Engine) ToriChartFor(ctx context.Context, uid, epic, tfID string, since time.Time, live bool) (*ToriChart, error) {
 	tf := toriTF(tfID)
 	if e.Brokers == nil {
 		return nil, fmt.Errorf("no broker connected")
@@ -665,23 +838,35 @@ func (e *Engine) ToriChartFor(ctx context.Context, uid, epic, tfID string) (*Tor
 		return nil, err
 	}
 	now := e.now().UTC()
-	cs, err := e.toriCandlesFor(ctx, b, tf, epic, now)
+	cs, err := e.toriCandlesFor(ctx, b, tf, epic, now, live)
 	if err != nil {
 		return nil, err
 	}
-	out := &ToriChart{Epic: epic, TF: tf.ID, Lines: []ToriLine{}, Trades: []ToriTrade{}}
+	out := &ToriChart{Epic: epic, TF: tf.ID, Lines: []ToriLine{}, Broken: []ToriLine{}, Levels: []ToriLevel{},
+		Trades: []ToriTrade{}, Bars: []ToriBar{}, Partial: !since.IsZero(), Fetched: now}
 	for _, t := range e.toriTrades(ctx, uid, epic, now) {
 		if t.TF == tf.ID {
 			out.Trades = append(out.Trades, t)
 		}
 	}
 	for _, c := range cs {
-		out.Bars = append(out.Bars, ToriBar{c.Time, c.Open, c.High, c.Low, c.Close})
+		if since.IsZero() || !c.Time.Before(since) {
+			out.Bars = append(out.Bars, ToriBar{c.Time, c.Open, c.High, c.Low, c.Close})
+		}
 	}
 	var w ToriWatch
 	if _, err := e.Store.Setting(ctx, uid, tf.Key, &w); err == nil {
-		if m, ok := w.Markets[epic]; ok && m.Lines != nil {
-			out.Lines = m.Lines
+		out.Updated = w.Updated
+		if m, ok := w.Markets[epic]; ok {
+			if m.Lines != nil {
+				out.Lines = m.Lines
+			}
+			if m.Broken != nil {
+				out.Broken = m.Broken
+			}
+			if m.Levels != nil {
+				out.Levels = m.Levels
+			}
 		}
 	}
 	return out, nil
