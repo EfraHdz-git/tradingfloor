@@ -102,7 +102,8 @@ export default function TrendlinesPage() {
         sub="Tori Trades' trend line strategy, on paper: the A+ lines watched on each market, and the trade each break opens. Her 4-hour rules, and the same rules scaled to 15 minutes for more data."
         meta={watch?.updated ? `Checked ${when(watch.updated)}` : "Not checked yet"}
       />
-      <div className="tabs" role="tablist">
+      <div className="seg" role="tablist" aria-label="Chart timeframe">
+        <span className="seg-label">Chart</span>
         {b.timeframes.map((x) => (
           <button key={x.id} role="tab" aria-selected={tf === x.id} className={tf === x.id ? "on" : ""} onClick={() => (setTf(x.id), setTrade(null))}>
             {x.label}
@@ -110,7 +111,7 @@ export default function TrendlinesPage() {
         ))}
       </div>
       <div className="stack">
-        <Section title="Markets" meta="Pick one to see its chart">
+        <Section title={`Markets · ${tfLabel(tf)} lines`} meta="Pick one to see its chart">
           {markets.length === 0 ? (
             <Empty hint="The strategy checks every market at each scan while trading is on.">No markets checked yet.</Empty>
           ) : (
@@ -118,8 +119,11 @@ export default function TrendlinesPage() {
               {markets.map(([k, m]) => {
                 const n = nearest(m);
                 return (
-                  <button key={k} className={`tl-market${k === epic ? " on" : ""}`} onClick={() => (setEpic(k), setTrade(null))}>
-                    <span className="tl-name">{k}</span>
+                  <button key={k} aria-pressed={k === epic} className={`tl-market${k === epic ? " on" : ""}`} onClick={() => (setEpic(k), setTrade(null))}>
+                    <span className="tl-name">
+                      {k}
+                      {k === epic && <span className="tl-showing">On chart</span>}
+                    </span>
                     <span className="tl-sub">
                       {m.error
                         ? "Couldn't read this market"
@@ -127,7 +131,7 @@ export default function TrendlinesPage() {
                           ? `Broke a line: ${m.break.direction === "BUY" ? "buy" : "sell"}`
                           : n
                             ? `${(m.lines ?? []).length} line${(m.lines ?? []).length > 1 ? "s" : ""} · nearest ${n.gap_atr.toFixed(1)} ATR away`
-                            : "No A+ line now"}
+                            : "No A+ line near the price"}
                     </span>
                   </button>
                 );

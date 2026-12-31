@@ -17,11 +17,15 @@ func toriChart(n int, lastAbove float64) []capital.Candle {
 }
 
 func toriChartStep(step time.Duration, n int, lastAbove float64) []capital.Candle {
+	return toriChartSlope(step, n, lastAbove, -0.1)
+}
+
+func toriChartSlope(step time.Duration, n int, lastAbove, slope float64) []capital.Candle {
 	start := stratNow.Truncate(step).Add(-time.Duration(n) * step)
 	out := make([]capital.Candle, n)
 	prev := 0.0
 	for i := 0; i < n; i++ {
-		l := 200 - 0.1*float64(i)
+		l := 200 + slope*float64(i)
 		c := l - 4*(1-math.Cos(2*math.Pi*float64(i)/40))/2 - 0.3
 		if i == n-1 && lastAbove != 0 {
 			c = l + lastAbove
@@ -122,5 +126,20 @@ func TestToriFifteenMinutes(t *testing.T) {
 	}
 	if got, ok := toriTFOfTeam(StrategyTeam(tf.Strategy)); !ok || got.ID != "15m" {
 		t.Fatal("team to timeframe")
+	}
+}
+
+// A rising line above the price isn't Tori's setup: not watched, not traded.
+func TestToriIgnoresRisingResistance(t *testing.T) {
+	cs := toriChartSlope(toriStep, 200, 2, 0.1)
+	px := cs[len(cs)-1].Close
+	watch, s := toriScan(cs, stratNow, px, px)
+	if s != nil && s.Dir == "BUY" {
+		t.Fatalf("rising resistance traded: %+v", s)
+	}
+	for _, l := range watch {
+		if l.Side == "resistance" && l.Slope > 0 {
+			t.Fatalf("rising resistance watched: %+v", l)
+		}
 	}
 }
