@@ -1501,7 +1501,7 @@ func (e *Engine) runRound(ctx context.Context, uid string, b brokers.Client, pol
 	case winner.Team == BaselineRule && h.Setup != "" && !pol.setupLive(h.Setup):
 		r.LiveStatus, r.LiveNote = "skipped", strings.ToLower(SetupName(h.Setup))+" is a paper-only setup; paper only"
 	case winner.Team == BaselineRule && pol.OneRuleTradePerMarketDay && e.ruleTradedToday(ctx, uid, pol, r, winner.Action):
-		r.LiveStatus, r.LiveNote = "skipped", fmt.Sprintf("the rule already traded %s %s today (one trade per market and direction per day); paper only",
+		r.LiveStatus, r.LiveNote = "skipped", fmt.Sprintf("the rule already traded %s %s this market day (one trade per market and direction until the daily close, 22:00 UTC); paper only",
 			strings.ToLower(winner.Action), r.Epic)
 	case st.Mode != ModeLive:
 		r.LiveNote = "paper mode"
@@ -1843,12 +1843,7 @@ func (e *Engine) championPick(ctx context.Context, uid string, s Season, answers
 // on this round's market in this direction today (policy time zone),
 // ChatGPT's and the owner's own trades aside.
 func (e *Engine) ruleTradedToday(ctx context.Context, uid string, pol Policy, r *store.Round, direction string) bool {
-	loc, err := time.LoadLocation(pol.Timezone)
-	if err != nil {
-		loc = time.UTC
-	}
-	lt := e.now().In(loc)
-	rs, err := e.Store.Rounds(ctx, uid, time.Date(lt.Year(), lt.Month(), lt.Day(), 0, 0, 0, 0, loc), "", 1000)
+	rs, err := e.Store.Rounds(ctx, uid, MarketDayStart(e.now()), "", 1000)
 	if err != nil {
 		return false
 	}

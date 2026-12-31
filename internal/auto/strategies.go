@@ -269,14 +269,9 @@ func bollingerSqueeze(h, _ []capital.Candle, _ float64, now time.Time) (string, 
 
 // runStrategies checks every strategy on every screened market and opens a
 // paper trade for each new signal: at most one per strategy, market and
-// direction per day (policy time zone).
+// direction per market trading day (it resets at the daily close).
 func (e *Engine) runStrategies(ctx context.Context, uid string, pol Policy, s Season, views map[string]*marketView, now time.Time) int {
-	loc, err := time.LoadLocation(pol.Timezone)
-	if err != nil {
-		loc = time.UTC
-	}
-	lt := now.In(loc)
-	dayStart := time.Date(lt.Year(), lt.Month(), lt.Day(), 0, 0, 0, 0, loc)
+	dayStart := MarketDayStart(now)
 	done := map[string]bool{}
 	if ps, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, Kind: store.KindStrategy, Since: dayStart}); err == nil {
 		for _, p := range ps {
