@@ -46,7 +46,7 @@ const (
 	toriMaxScreen    = 1.6
 	toriStopAfter    = 4
 	toriMinRR        = 2.0
-	toriMaxStopATR   = 8.0 // a safety line farther than this: the 10-bar swing instead
+	toriMaxStopATR   = 5.0 // a safety line farther than this: the 10-bar swing instead (8 until 2026-12-31: stops ran weeks wide)
 	toriWatchPerSide = 2
 	toriLevelsEach   = 3 // levels shown above and below the price
 )
@@ -107,10 +107,13 @@ func toriTFOfTeam(team string) (ToriTF, bool) {
 	return ToriTF{}, false
 }
 
-// ToriExtraMarkets are Tori's markets that the screener doesn't trade (her
-// list: Platinum, WTI crude, Gold and the Dow; crude and gold are already
-// screened). Only this strategy reads them, on paper.
-var ToriExtraMarkets = []string{"US30", "PLATINUM"}
+// ToriMarkets are the markets the strategy trades: commodities only, as Tori
+// does (the owner's decision of 2026-12-31: no forex, no indices).
+var ToriMarkets = map[string]bool{"GOLD": true, "SILVER": true, "OIL_CRUDE": true, "NATURALGAS": true, "COPPER": true, "PLATINUM": true}
+
+// ToriExtraMarkets are the strategy's markets that the screener doesn't read
+// (Platinum, one of Tori's); only this strategy reads them, on paper.
+var ToriExtraMarkets = []string{"PLATINUM"}
 
 // ToriLine is a trend line: price at bar index i is P1 + (i - index of T1) *
 // Slope. Side "resistance" runs through swing highs (the price below it; a
@@ -660,11 +663,15 @@ func (e *Engine) runTori(ctx context.Context, uid string, s Season, views map[st
 	if err != nil || b == nil {
 		return 0
 	}
-	traded := map[string]bool{} // team|line key
+	traded := map[string]bool{}  // team|line key
+	openNow := map[string]bool{} // team|market|direction with a paper trade still open
 	if ps, err := e.Store.Proposals(ctx, store.ProposalFilter{UserID: uid, Kind: store.KindStrategy, Since: now.Add(-200 * 24 * time.Hour)}); err == nil {
 		for _, p := range ps {
 			if _, ok := toriTFOfTeam(p.Team); !ok {
 				continue
+			}
+			if p.PaperStatus == "open" || p.PaperStatus == "waiting" || p.PaperStatus == "none" {
+				openNow[p.Team+"|"+p.Epic+"|"+p.Action] = true
 			}
 			var d struct {
 				Tori *ToriSetup `json:"tori"`
@@ -677,7 +684,9 @@ func (e *Engine) runTori(ctx context.Context, uid string, s Season, views map[st
 	// Tori's own markets that the screener doesn't read: a quote is enough.
 	all := map[string]*marketView{}
 	for k, v := range views {
-		all[k] = v
+		if ToriMarkets[k] {
+			all[k] = v
+		}
 	}
 	quoteErr := map[string]string{}
 	for _, epic := range ToriExtraMarkets {
@@ -702,6 +711,11 @@ func (e *Engine) runTori(ctx context.Context, uid string, s Season, views map[st
 			w.Markets = map[string]ToriMarket{}
 		}
 		w.Updated = now
+		for k := range w.Markets {
+			if !ToriMarkets[k] {
+				delete(w.Markets, k) // forex and indices: no longer traded
+			}
+		}
 		for epic, msg := range quoteErr {
 			w.Markets[epic] = ToriMarket{Error: msg}
 		}
@@ -724,10 +738,14 @@ func (e *Engine) runTori(ctx context.Context, uid string, s Season, views map[st
 			}
 			w.Markets[epic] = m
 			// Only a break on the bar that closed last (within one bar), once per line.
-			if setup == nil || traded[team+"|"+setup.Line.Key] || now.Sub(setup.BreakAt.Add(tf.Step)) > tf.Step {
+			// One trade per line, and one open trade per market and direction:
+			// two lines breaking together are one setup, not two.
+			if setup == nil || traded[team+"|"+setup.Line.Key] || openNow[team+"|"+epic+"|"+setup.Dir] ||
+				now.Sub(setup.BreakAt.Add(tf.Step)) > tf.Step {
 				continue
 			}
 			traded[team+"|"+setup.Line.Key] = true
+			openNow[team+"|"+epic+"|"+setup.Dir] = true
 			if e.openToriTrade(ctx, uid, s, tf, v, setup, now) == nil {
 				n++
 			}
@@ -785,10 +803,12 @@ type ToriBoard struct {
 
 // ToriRules are the checklist as the strategy applies it.
 var ToriRules = []string{
+	"Commodities only, as Tori trades: gold, silver, crude oil, natural gas, copper and platinum",
+	"One open trade per market and direction: lines breaking together are one setup",
 	"Lines through the major 4-hour swing highs (above the price) or lows (below it), from about two years of history, at any slope; the two nearest on each side are watched, however far",
 	"A+ line: 3+ taps (wicks within 0.3 ATR), 6+ candles between taps and spread along the line (an eighth of its length apart), more than 3 weeks long, under 45 degrees on a 3-month chart, no 4-hour close beyond it (wicks may poke 0.5 ATR)",
 	"Entry: the first 4-hour close past an A+ line (a close above a line over the price buys, below a line under the price sells)",
-	"Stop: on the safety line (the nearest line on the other side) where the 4th candle after the break would touch it; if none within 8 ATR, beyond the 10-bar swing",
+	"Stop: on the safety line (the nearest line on the other side) where the 4th candle after the break would touch it; if none within 5 ATR, beyond the 10-bar swing",
 	"Target: the first support/resistance level (a cluster of major swings, the yellow lines) giving at least 2R",
 	"One trade per trend line; paper only; at most 30 days",
 	"Also on the 15-minute chart with her time rules divided by 16 (3 weeks -> 1.3 days, 3-month chart -> 5.6 days, two years of history -> 45 days, 30-day hold -> 45 hours)",
