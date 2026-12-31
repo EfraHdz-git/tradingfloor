@@ -130,7 +130,7 @@ export default function TrendlinesPage() {
                         : m.break
                           ? `Broke a line: ${m.break.direction === "BUY" ? "buy" : "sell"}`
                           : n
-                            ? `${(m.lines ?? []).length} line${(m.lines ?? []).length > 1 ? "s" : ""} · nearest ${n.gap_atr.toFixed(1)} ATR away`
+                            ? `${(m.lines ?? []).length} line${(m.lines ?? []).length > 1 ? "s" : ""} · ${n.gap_atr.toFixed(1)} ATR away`
                             : "No A+ line near the price"}
                     </span>
                   </button>
@@ -146,7 +146,7 @@ export default function TrendlinesPage() {
         <Section title="Trades" meta="Paper · one per trend line" flush>
           {b.trades.length === 0 ? (
             <div className="section-body">
-              <Empty hint="A trade opens at the first 4-hour close past an A+ line.">No breaks traded yet.</Empty>
+              <Empty hint="A trade opens at the first candle close past an A+ line.">No breaks traded yet.</Empty>
             </div>
           ) : (
             <div className="scroll-x">
@@ -332,7 +332,9 @@ function TrendChart({ c, trade }: { c: Chart; trade: Trade | null }) {
         ))}
         {dateTicks.map((i) => (
           <text key={i} x={x(i)} y={H - 8} className="tl-axis" textAnchor="middle" fontSize={FONT}>
-            {new Date(bars[i].t).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+            {c.tf === "15m"
+              ? new Date(bars[i].t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+              : new Date(bars[i].t).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
           </text>
         ))}
         {view.map((b, k) => {

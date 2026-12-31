@@ -209,8 +209,14 @@ func toriScanTF(tf ToriTF, cs []capital.Candle, now time.Time, buyPx, sellPx flo
 				if !ok {
 					continue
 				}
-				// Taps: swings touching the line, 6+ candles apart.
-				last := -toriSpacing
+				// Taps: swings touching the line, 6+ candles apart, and for a
+				// trend line spread along it (an eighth of its length apart),
+				// so two touches side by side count once.
+				gap := toriSpacing
+				if minTaps >= toriMinTaps {
+					gap = max(gap, (until-i1)/8)
+				}
+				last := -gap
 				for _, k := range piv {
 					if k < i1 || k > until {
 						continue
@@ -219,7 +225,7 @@ func toriScanTF(tf ToriTF, cs []capital.Candle, now time.Time, buyPx, sellPx flo
 					if side == "support" {
 						px = ls[k]
 					}
-					if math.Abs(px-l.at(k)) <= toriTapTol*atr && k-last >= toriSpacing {
+					if math.Abs(px-l.at(k)) <= toriTapTol*atr && k-last >= gap {
 						l.Taps, last = append(l.Taps, cs[k].Time), k
 					}
 				}
@@ -578,7 +584,7 @@ var ToriRules = []string{
 	"Runs on the 4-hour chart (Tori's) and on the 15-minute chart with her time rules divided by 16 (3 weeks -> 1.3 days, 3-month chart -> 5.6 days, 30-day hold -> 45 hours)",
 	"Trend lines through swing highs (above price) or swing lows (below price)",
 	"Only a falling line above the price (a break up buys) or a rising line below it (a break down sells), within 5 ATR of the price",
-	"A+ line: 3+ taps (wicks within a quarter ATR), 6+ candles between taps, more than 3 weeks of data, under 45 degrees on a 3-month chart, no 4-hour close beyond it",
+	"A+ line: 3+ taps (wicks within a quarter ATR), 6+ candles between taps and spread along the line (an eighth of its length apart), more than 3 weeks of data, under 45 degrees on a 3-month chart, no 4-hour close beyond it",
 	"Entry: the first 4-hour close past an A+ line",
 	"Stop: on the safety line (the supporting line on the other side) where the 4th candle after the break would touch it",
 	"Target: the first support/resistance (4-hour swing) giving at least 2R",
