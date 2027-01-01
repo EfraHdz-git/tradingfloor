@@ -70,6 +70,7 @@ func (f *fakeEngine) WatchPrices(string, string) (<-chan auto.Tick, func(), erro
 	return nil, nil, errors.New("no stream")
 }
 func (f *fakeEngine) Pause(context.Context, string, string) error                   { return nil }
+func (f *fakeEngine) PaperOnly(context.Context, string, string) error               { return nil }
 func (f *fakeEngine) RequestResume(context.Context, string, string) (string, error) { return "", nil }
 func (f *fakeEngine) RequestSchedule(context.Context, string, auto.Schedule) (string, error) {
 	return "", nil

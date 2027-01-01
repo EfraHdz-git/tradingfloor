@@ -29,7 +29,7 @@ export function convert(hhmm: string, from: string, to: string): string {
 
 const modeText: Record<string, string> = {
   LIVE: "Trading live",
-  PAPER: "Paper only (no real orders)",
+  PAPER: "Paper only: no real orders, paper tests running",
   PAUSED: "Paused: no new trades",
 };
 
@@ -85,36 +85,54 @@ export function TradingScheduleCard({ d }: { d: Dashboard }) {
             </span>
           )}
         </span>
-        {mode === "PAUSED" ? (
-          <span className="actions sched-btns" style={{ margin: 0 }}>
+        <span className="actions sched-btns" style={{ margin: 0 }}>
+          {mode !== "LIVE" && (
             <button className="btn" disabled={busy} onClick={() => send("/api/app/trading/resume", { mode: "LIVE" })}>
               Resume live, with passkey
             </button>
-            <button className="btn secondary" disabled={busy} onClick={() => send("/api/app/trading/resume", { mode: "PAPER" })}>
+          )}
+          {mode !== "PAPER" && (
+            <button
+              className="btn secondary"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: "Switch to paper only?",
+                    body: "No new real trades. The rule, the strategies and Tori's trend lines keep trading on paper. Open real trades stay open with their stops and targets. Going back to live needs your passkey.",
+                    confirm: "Paper only",
+                  })
+                )
+                  send("/api/app/trading/paper", {});
+              }}
+            >
               Paper only
             </button>
-          </span>
-        ) : (
-          <button
-            className="btn"
-            disabled={busy}
-            onClick={async () => {
-              if (
-                await confirm({
-                  title: "Pause trading now?",
-                  body: "No new trades start. Open trades stay open with their stops and targets. Resuming needs your passkey.",
-                  confirm: "Pause trading",
-                  danger: true,
-                })
-              )
-                send("/api/app/trading/pause", {});
-            }}
-          >
-            Pause trading now
-          </button>
-        )}
+          )}
+          {mode !== "PAUSED" && (
+            <button
+              className="btn secondary"
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: "Pause everything now?",
+                    body: "No new trades at all, real or paper. Open trades stay open with their stops and targets. Resuming needs your passkey.",
+                    confirm: "Pause everything",
+                    danger: true,
+                  })
+                )
+                  send("/api/app/trading/pause", {});
+              }}
+            >
+              Pause everything
+            </button>
+          )}
+        </span>
       </div>
-      <div className="sub">Pausing takes effect at once. Resuming needs your passkey.</div>
+      <div className="sub">
+        Paper only stops real orders but keeps every paper test running. Pause stops everything. Both take effect at once; going live needs your passkey.
+      </div>
 
       <div className="row" style={{ marginTop: 16 }}>
         <span className="grow">
