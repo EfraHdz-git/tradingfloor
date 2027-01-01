@@ -213,6 +213,7 @@ From the owner's checklist (Tori Trades, swing trading), made mechanical in `int
 ## Trading schedule (Settings page)
 - **Default sizes** (`POST /api/app/sizes`, `{"sizes": {"GOLD": 1}}`): the size per market (above 0), checked against Capital.com's minimum, maximum and size step, then saved with the passkey (`autopilot_sizes`). The rule trades them exactly; ChatGPT's orders default to them.
 
+- **Paper only** (`POST /api/app/trading/paper`): instant, no passkey. Real orders stop; the rounds, the rule, the strategies and Tori's trend lines keep trading on paper; open real trades keep their stops.
 - **Pause trading now** (`POST /api/app/trading/pause`): instant, no passkey. Open trades keep their stops; no new trades start.
 - **Resume** (`POST /api/app/trading/resume`, mode LIVE or PAPER): passkey (`autopilot_resume`).
 - **Trading hours** (`POST /api/app/trading/schedule`): start and end entered in the browser's time zone and stored with it (`Timezone`, `EntryWindowStart`, `EntryWindowEnd`); passkey (`autopilot_schedule`). The window is checked in that zone, so daylight saving and the server's clock never shift it. Overnight windows (start after end) work. Empty start and end mean all broker hours. Broker hours and the 22:00 to 23:00 UTC maintenance break always apply. The page shows the UTC equivalent for reference.

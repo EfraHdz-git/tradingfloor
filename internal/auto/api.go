@@ -110,6 +110,22 @@ func (e *Engine) Pause(ctx context.Context, uid, reason string) error {
 	return e.Store.PutSetting(ctx, uid, "autopilot_state", st)
 }
 
+// PaperOnly stops real orders at once but keeps everything else running on
+// paper (no passkey: it only reduces risk). Going back to live needs it.
+func (e *Engine) PaperOnly(ctx context.Context, uid, reason string) error {
+	st, err := loadState(ctx, e.Store, uid)
+	if err != nil {
+		return err
+	}
+	st.Mode, st.Since, st.Reason = ModePaper, e.now().UTC(), reason
+	if err := e.Store.PutSetting(ctx, uid, "autopilot_state", st); err != nil {
+		return err
+	}
+	_ = e.Store.Audit(ctx, uid, "user:"+uid, "autopilot.mode", map[string]any{"mode": ModePaper})
+	e.publish(ctx, uid, "autopilot_mode", "Autopilot on paper only", "Real orders stopped; paper trading continues.", "")
+	return nil
+}
+
 // ModeChange is the state to store once the passkey approves PAPER or LIVE.
 func (e *Engine) ModeChange(ctx context.Context, uid, mode string) (State, []string, error) {
 	mode = strings.ToUpper(mode)

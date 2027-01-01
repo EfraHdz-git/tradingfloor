@@ -31,6 +31,7 @@ type Engine interface {
 	RequestRuleOnly(ctx context.Context, uid string) (string, error)
 	RequestRiskLimits(ctx context.Context, uid string, in auto.RiskLimits) (string, error)
 	Pause(ctx context.Context, uid, reason string) error
+	PaperOnly(ctx context.Context, uid, reason string) error
 	RequestResume(ctx context.Context, uid, mode string) (string, error)
 	RequestSchedule(ctx context.Context, uid string, s auto.Schedule) (string, error)
 	ToriBoardFor(ctx context.Context, uid string) (*auto.ToriBoard, error)
@@ -132,6 +133,7 @@ func (a *API) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/app/rule-only", post(a.ruleOnly))
 	mux.HandleFunc("POST /api/app/risk-limits", post(a.riskLimits))
 	mux.HandleFunc("POST /api/app/trading/pause", post(a.pauseTrading))
+	mux.HandleFunc("POST /api/app/trading/paper", post(a.paperTrading))
 	mux.HandleFunc("GET /api/app/tori", a.tori)
 	mux.HandleFunc("GET /api/app/tori/{epic}", a.toriChart)
 	mux.HandleFunc("GET /api/app/tori/{epic}/ticks", a.toriTicks)
@@ -365,6 +367,21 @@ func (a *API) pauseTrading(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"mode": "PAUSED"}, false)
+}
+
+// paperTrading stops real orders at once and keeps paper trading running
+// (owner only, no passkey: it only reduces risk).
+func (a *API) paperTrading(w http.ResponseWriter, r *http.Request) {
+	u, owner := a.owner(r)
+	if u == nil || !owner {
+		http.Error(w, "owner only", http.StatusForbidden)
+		return
+	}
+	if err := a.Engine.PaperOnly(r.Context(), u.ID, "paper only, from the Settings page"); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]string{"mode": "PAPER"}, false)
 }
 
 // resumeTrading asks for the passkey to switch to LIVE or PAPER.
