@@ -1,16 +1,48 @@
-# Tests for pull requests and branches other than main (main runs them in deploy.yml).
+# Tests for pull requests (main runs them in deploy.yml).
+# Runs once per PR update (it used to run twice: on push AND on pull_request), cancels a
+# superseded run when a new commit arrives, and skips the Go or ML job when its code did not change.
 name: ci
 
 on:
   pull_request:
-  push:
-    branches-ignore: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.f.outputs.go }}
+      ml: ${{ steps.f.outputs.ml }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: f
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            go:
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - 'internal/**'
+              - 'cmd/**'
+              - 'web/**'
+              - 'Dockerfile'
+              - '.github/workflows/**'
+            ml:
+              - 'ml/**'
+              - '.github/workflows/**'
+
   go:
+    needs: changes
+    if: needs.changes.outputs.go == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -36,6 +68,8 @@ jobs:
         run: docker build -t tradingbud .
 
   ml:
+    needs: changes
+    if: needs.changes.outputs.ml == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -45,6 +79,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: ml/pyproject.toml
       - run: pip install -e .[dev]
       - run: ruff check .
       - run: pytest -q
